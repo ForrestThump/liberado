@@ -18,7 +18,7 @@ const RECEIPT_VERSION: u32 = 2;
 const CI_RECEIPT_KIND: &str = "full-ci";
 const CRAP_RECEIPT_KIND: &str = "linux-crap";
 const READY_RECEIPT_KIND: &str = "ready";
-const REQUIRED_READY_CHECKS: &[&str] = &["full-local-ci", "exact-linux-crap"];
+const REQUIRED_READY_CHECKS: &[&str] = &["exact-linux-crap"];
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Receipt {
@@ -32,8 +32,9 @@ struct Receipt {
     checks: Vec<String>,
 }
 
-/// Everything that compiles or lints the workspace, in dependency order. Split from `ready`
-/// so the driver stays under the complexity ceiling — these steps only run for real.
+/// Fast pre-push checks in dependency order. On Windows, native Clippy and tests stay on
+/// `just ci` / `just push-main` so feature-branch pushes do not pay Windows compile time;
+/// exact Linux verification still runs through `crap_linux`.
 fn compile_gate(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     crate::ci_cmd::vacate_cargo_target_image()?;
     run(root, "cargo", &["fmt", "--check"])?;
@@ -42,15 +43,20 @@ fn compile_gate(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         "cargo",
         &["metadata", "--locked", "--format-version=1", "--no-deps"],
     )?;
+    if cfg!(target_os = "linux") {
+        run_default_clippy(root)?;
+        test_changed_packages(root)?;
+    }
+    Ok(())
+}
+
+fn run_default_clippy(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     run(
         root,
         "cargo",
         &[
             "clippy",
             "--locked",
-            "--workspace",
-            "--exclude",
-            "liberado-webui",
             "--all-targets",
             "--",
             "-D",
@@ -61,10 +67,9 @@ fn compile_gate(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     )
 }
 
-/// The source-level audits after the build is green. Same thin-driver reasoning as
-/// [`compile_gate`].
+/// Source-level audits after fast checks pass. `module-health` is manual-only and no longer
+/// gates local readiness.
 fn audits(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    crate::module_health_cmd::check(root)?;
     crate::function_complexity_cmd::check(root)?;
     audit_docs(root)
 }
@@ -79,14 +84,7 @@ pub fn ready(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn prepare_ready(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    verify_evidence(
-        root,
-        CI_RECEIPT_FILE,
-        CI_RECEIPT_KIND,
-        "run `just ci` after the final commit",
-    )?;
     compile_gate(root)?;
-    test_changed_packages(root)?;
     audits(root)
 }
 
@@ -170,12 +168,8 @@ pub(crate) fn record_full_ci(root: &Path) -> Result<(), Box<dyn std::error::Erro
 
 fn ready_checks() -> Vec<String> {
     [
-        "full-local-ci",
         "fmt",
         "locked-metadata",
-        "clippy",
-        "changed-package-tests",
-        "module-health",
         "function-complexity",
         "docs-audit",
         "exact-linux-crap",

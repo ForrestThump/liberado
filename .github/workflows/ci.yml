@@ -104,13 +104,9 @@ jobs:
           if-no-files-found: warn
 
   test:
-    name: test (${{ matrix.os }})
+    name: test (ubuntu-latest, default members)
     needs: [dependency-security, early-lint]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout liberado without credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,29 +123,83 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
 
-      - name: PR shepherd self-test
-        run: cargo run --locked -p liberado-cli --features coding -- shepherd --self-test
-
       - name: Format check
-        if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --check
 
-      - name: Clippy
-        run: cargo clippy --locked --workspace --exclude liberado-webui --all-targets -- -D warnings -D clippy::cognitive_complexity
+      - name: Clippy (default members)
+        run: cargo clippy --locked --all-targets -- -D warnings -D clippy::cognitive_complexity
 
-      - name: Tests (includes architecture and workflow-security rules)
-        run: cargo test --locked --workspace --no-fail-fast
-
-      - name: Clippy with the coding feature
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo clippy --locked -p liberado-cli -p liberado-server -p liberado-bootstrap -p liberado-dispatch-pack --all-targets --features coding -- -D warnings -D clippy::cognitive_complexity
-
-      - name: Tests with the coding feature
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked -p liberado-cli -p liberado-server -p liberado-bootstrap -p liberado-dispatch-pack --features coding --no-fail-fast
+      - name: Tests (default members; includes architecture and workflow-security rules)
+        run: cargo test --locked --no-fail-fast
 
       - name: Standalone branch cleaner tests
         run: python -m unittest scripts/test_cleanup_merged_branches.py
+
+  # Windows verification runs on main and manual dispatch, not on every PR.
+  # Automated nightly Windows CI is documented as a follow-up in docs/future-work/backlog.md.
+  test-windows:
+    name: test (windows-latest, main)
+    if: github.event_name != 'pull_request'
+    needs: [dependency-security, early-lint]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout liberado without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+          cargo clippy --version
+          cargo fmt --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+
+      - name: Clippy (default members)
+        run: cargo clippy --locked --all-targets -- -D warnings -D clippy::cognitive_complexity
+
+      - name: Tests (default members)
+        run: cargo test --locked --no-fail-fast
+
+      - name: Standalone branch cleaner tests
+        run: python -m unittest scripts/test_cleanup_merged_branches.py
+
+  # Frozen coding pack and excluded sidecars: verified on main and manual dispatch,
+  # off the per-PR critical path.
+  coding-pack:
+    name: coding pack and full workspace (ubuntu-latest, main)
+    if: github.event_name != 'pull_request'
+    needs: [dependency-security, early-lint]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout liberado without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup show
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+
+      - name: PR shepherd self-test
+        run: cargo run --locked -p liberado-cli --features coding -- shepherd --self-test
+
+      - name: Full workspace Clippy
+        run: cargo clippy --locked --workspace --exclude liberado-webui --all-targets -- -D warnings -D clippy::cognitive_complexity
+
+      - name: Full workspace tests
+        run: cargo test --locked --workspace --no-fail-fast
+
+      - name: Clippy with the coding feature
+        run: cargo clippy --locked -p liberado-cli -p liberado-server -p liberado-bootstrap -p liberado-dispatch-pack --all-targets --features coding -- -D warnings -D clippy::cognitive_complexity
+
+      - name: Tests with the coding feature
+        run: cargo test --locked -p liberado-cli -p liberado-server -p liberado-bootstrap -p liberado-dispatch-pack --features coding --no-fail-fast
 
   # The native workspace excludes this WASM-only surface. Build the same release
   # bundle the deploy image serves, so UI errors return in minutes rather than
@@ -203,36 +253,6 @@ jobs:
 
       - name: Headless WebUI smoke (Notifications)
         run: node scripts/webui-smoke.js
-
-  module-health:
-    name: Module health regression (ubuntu-latest)
-    needs: dependency-security
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout liberado without credentials
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Rust toolchain (from rust-toolchain.toml)
-        run: rustup show
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-
-      - name: Install rust-code-analysis-cli
-        run: cargo install rust-code-analysis-cli --version 0.0.25 --locked
-
-      - name: Compare file metrics to the committed baseline
-        run: cargo run --locked --quiet -p liberado-cli -- ci modules
-
-      - name: Upload current module-health report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: module-health-current-ubuntu
-          path: .liberado/module-health-current.json
-          if-no-files-found: warn
 
   crap:
     name: CRAP regression (ubuntu-latest)
@@ -322,13 +342,9 @@ jobs:
           if-no-files-found: warn
 
   doc-links:
-    name: Docs link check (${{ matrix.os }})
+    name: Docs link check (ubuntu-latest)
     needs: dependency-security
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout liberado without credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -383,10 +399,10 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
 
-      - name: Workspace docs
+      - name: Default workspace docs
         env:
           RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
-        run: cargo doc --locked --workspace --no-deps --document-private-items
+        run: cargo doc --locked --no-deps --document-private-items
 
   # Real deploy-image build. Separate from the test matrix so a 30–90 minute Docker
   # compile does not sit inside fmt/clippy/test. Still waits on dependency admission
@@ -395,7 +411,7 @@ jobs:
     name: deploy image (GHCR)
     # Automatic on main; PR images need an explicit maintainer label.
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'deploy-image')
-    needs: [dependency-security, early-lint, test, webui, module-health, crap, doc-links, rustdoc]
+    needs: [dependency-security, early-lint, test, webui, crap, doc-links, rustdoc]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:

@@ -1,6 +1,6 @@
 # Module health ratchet
 
-**Status**: current
+**Status**: manual-only (removed from CI, `just ci`, and `just ready` on 2026-11-28)
 
 `just module-health` uses `rust-code-analysis-cli` 0.0.25 to measure production
 Rust files under `crates/*/src/`. It tracks physical lines, logical lines,

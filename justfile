@@ -12,44 +12,32 @@ default:
 
 # ── Build ────────────────────────────────────────────────────────────────────
 
-# Build the full native workspace (webui is WASM-only and excluded).
+# Build the default product workspace (excludes frozen coding pack, sidecars, and WASM webui).
 build:
-    cargo build --locked --workspace
+    cargo build --locked
+
+# Build the full native workspace including frozen coding pack and sidecars.
+build-all:
+    cargo build --locked --workspace --exclude liberado-webui
 
 # Release build of the `liberado` binary.
 build-release:
     cargo build --locked --release --bin liberado
 
-# Build the day-to-day slim workspace. Fences the sidecars the slim build does
-# not need (sysmap + free-proxy) while keeping them in the workspace so CI /
-# `just sysmap` / the free-proxy binary still build via `just build`. See
+# Build the day-to-day slim workspace (alias of default-members build). See
 # docs/spec/reference/slim-build.md.
 build-slim:
-    cargo build --locked --workspace \
-        --exclude liberado-webui \
-        --exclude liberado-sysmap \
-        --exclude liberado-sysmap-cli \
-        --exclude liberado-sysmap-gui \
-        --exclude sysmap-core \
-        --exclude liberado-provider-free-proxy
+    cargo build --locked
 
-# Release variant of `build-slim` — useful when you want optimized binaries for
-# every remaining workspace member (e.g. `liberado-conformance`). The single
-# `liberado` release binary is still `just build-release`.
+# Release variant of `build-slim` — optimized binaries for every default workspace member.
 build-slim-release:
-    cargo build --locked --release --workspace \
-        --exclude liberado-webui \
-        --exclude liberado-sysmap \
-        --exclude liberado-sysmap-cli \
-        --exclude liberado-sysmap-gui \
-        --exclude sysmap-core \
-        --exclude liberado-provider-free-proxy
+    cargo build --locked --release
 
 # ── Test ─────────────────────────────────────────────────────────────────────
 
-# Run the whole workspace test suite (includes the layer-rules gate).
+# Run the default workspace test suite (includes the layer-rules gate).
 test:
-    cargo test --locked --workspace --no-fail-fast
+    cargo test --locked --no-fail-fast
 
 # Run tests for one crate: `just test-p dispatcher`
 test-p name:
@@ -61,16 +49,14 @@ test-t1:
 
 # ── Quality gates (what CI runs) ─────────────────────────────────────────────
 
-# CI gate: fmt + clippy. Green is required before every commit.
+# CI gate: fmt + clippy on default workspace members. Green is required before every commit.
 check:
     cargo fmt --check
-    cargo clippy --locked --workspace --exclude liberado-webui --all-targets -- -D warnings -D clippy::cognitive_complexity
+    cargo clippy --locked --all-targets -- -D warnings -D clippy::cognitive_complexity
 
-# Full local CI. Runs the CRAP diff gate on every host. The gate scores only
-# functions the diff touched. It does not rewrite a committed baseline.
-# Module-health and unwrap baselines still write only on Linux.
-# `just ready` then runs the exact Linux CRAP diff gate, natively or through
-# Debian WSL. Console: log path, one ok/FAILED per gate, extracted errors on red.
+# Full local CI on the current host (including Windows checks when run on Windows).
+# Runs the CRAP diff gate on every host. Does not run module-health.
+# Console: log path, one ok/FAILED per gate, extracted errors on red.
 # Full child output: `.liberado/ci.log`.
 ci:
     cargo run --locked --quiet -p liberado-cli --features ci-unwraps -- ci
@@ -93,9 +79,9 @@ dependency-security:
 preflight:
     cargo run --locked --quiet -p liberado-cli -- ci check
 
-# Final cross-platform pre-push gate. Requires a current full-CI receipt, runs
-# the exact Linux CRAP check (native on Linux, Debian WSL on Windows), and writes
-# one receipt bound to HEAD and the complete tree.
+# Final pre-push gate. Runs fmt, locked metadata, complexity, docs-audit, and the
+# exact Linux CRAP check (native on Linux, Debian WSL on Windows), and writes one
+# receipt bound to HEAD and the complete tree. Does not require Windows CI on feature branches.
 ready: setup-hooks
     cargo run --locked --quiet -p liberado-cli -- ci ready
 
@@ -103,9 +89,13 @@ ready: setup-hooks
 verify-ready:
     cargo run --locked --quiet -p liberado-cli -- ci verify-ready
 
-# Canonical ship path: full local CI, final platform-neutral readiness, receipt
-# verification, then push. This also installs the committed pre-push hook.
-push: ci ready verify-ready
+# Canonical feature-branch push path: Linux readiness receipt verification, then push.
+# Does not require Windows CI on feature branches.
+push: ready verify-ready
+    git push
+
+# Pre-main push path: full local CI (including Windows on Windows hosts), readiness, then push.
+push-main: ci ready verify-ready
     git push
 
 # Install the committed cross-platform pre-push receipt verifier. `just ready`

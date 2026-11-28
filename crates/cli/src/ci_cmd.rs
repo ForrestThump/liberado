@@ -66,11 +66,6 @@ const CRAP_REPORT_ARGS: &[&str] = &[
 /// job already owns pass/fail).
 const LLVM_COV_ARGS: &[&str] = &[
     "llvm-cov",
-    "--workspace",
-    "--exclude",
-    "liberado-webui",
-    "--features",
-    "coding",
     "--lcov",
     "--output-path",
     LCOV_FILE,

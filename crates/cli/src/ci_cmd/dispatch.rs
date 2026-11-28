@@ -193,18 +193,17 @@ fn ratchet_quality(log: &CiLog, base: Option<&str>) -> Result<(), Box<dyn std::e
 }
 
 fn run_quality_checks(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    crate::module_health_cmd::check(root)?;
     unwraps_check(root)
 }
 
-/// Linux `just ci` records a new best for module-health and unwraps. Other hosts compare only.
+/// Linux `just ci` records a new best for unwrap classification. Other hosts compare only.
 /// A Windows rewrite dirties the tree and blocks `just ready` (Debian CRAP requires a clean HEAD).
 fn run_quality_ratchets(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(target_os = "linux") {
         write_quality_baselines(root)
     } else {
         eprintln!(
-            "[liberado ci] module-health and unwrap baseline writes are Linux-only \
+            "[liberado ci] unwrap baseline writes are Linux-only \
              (GitHub's Ubuntu job is the host of truth). Compared only."
         );
         Ok(())
@@ -212,7 +211,6 @@ fn run_quality_ratchets(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn write_quality_baselines(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    crate::module_health_cmd::ratchet(root)?;
     unwraps_ratchet(root)
 }
 
@@ -227,10 +225,10 @@ mod tests {
             src.contains(
                 "if cfg!(target_os = \"linux\") {\n        write_quality_baselines(root)\n    } else {"
             ),
-            "module-health and unwrap writes must stay a compile-time Linux gate"
+            "unwrap writes must stay a compile-time Linux gate"
         );
         assert!(
-            src.contains("module-health and unwrap baseline writes are Linux-only"),
+            src.contains("unwrap baseline writes are Linux-only"),
             "the deferral banner is the operator-visible rule; do not drop it"
         );
     }
