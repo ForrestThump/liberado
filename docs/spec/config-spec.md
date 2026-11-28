@@ -400,6 +400,78 @@ which case they are civil time in that zone. Set `deliver = false` on these sche
 Telegram-bound chat, and it does not start a session. If the reminder variables are unset, the
 job still runs and the text is logged.
 
+### Task hierarchy in the digest
+
+`task-ping` reads the list structure of a note as well as the lines. A task that
+sits inside another task is a child of it. The rules follow the Obsidian Tasks
+plugin:
+
+- The parent of a task is the closest task that holds it.
+- Plain bullets, and checkboxes the global filter rejects, are skipped on the
+  way up to that parent.
+- A heading ends the nesting. So does a line that is not a list item, at an
+  indent of its own or less.
+- A fenced code block holds no list items.
+- The hierarchy never crosses a note.
+
+A task that is done is still a parent. Its open child names it, so a child of a
+finished task still says where it came from.
+
+The digest keeps the tasks flat, like Tasks does by default. A nested task is an
+entry of its own, in the same ranking as every other task. Two hints carry the
+structure:
+
+- a child entry ends with `under:` and the texts of its ancestors, outermost
+  first, for example `under: Plan trip › Book flights`;
+- a task that holds open tasks says how many, for example `2 subtasks`.
+
+This note:
+
+```markdown
+- [ ] Plan trip #task 📅 2026-12-01
+    - plain note bullet
+    - [ ] Book flights #task 🕘 09:00 📅 2026-11-30
+        - [ ] Pick dates #task
+```
+
+reads as:
+
+```text
+1. Book flights — due 2026-11-30 at 09:00 — under: Plan trip — Tasks/Trip.md
+2. Plan trip — due 2026-12-01 — 2 subtasks — Tasks/Trip.md
+3. Pick dates — under: Plan trip › Book flights — Tasks/Trip.md
+```
+
+A task without hierarchy reads exactly as it did before: no `under:` hint, and no
+subtask count.
+
+### Intentional differences from the Obsidian Tasks plugin
+
+Liberado reads the same lines as the Obsidian Tasks plugin, with two deliberate
+differences.
+
+**The global filter is a token match, not a substring.** The Tasks plugin takes
+its global filter as a case-sensitive substring of the task text, so `#task`
+also picks up `#taskforce`, `#tasks`, and `#task/sub`. Liberado matches the
+whole `#task` token, so those three stay out of the digest. A `#task` followed
+by other text, or by a wikilink, still counts, because the token itself is
+there.
+
+**Times of day are read.** Tasks does not support a time of day: it stores
+midnight, and a clock after `📅 YYYY-MM-DD` keeps the plugin from reading the
+date at all. Liberado reads a clock after `📅`, `⏳`, or `🛫`, shows it as
+`at HH:MM`, and fires the reminder tick on the minute.
+
+Write the clock before the date when one line has to work in both places:
+
+```markdown
+- [ ] Book flights #task 🕘 09:00 📅 2026-11-30
+```
+
+Tasks reads the date from that line, and so does Liberado, which also reads the
+clock. A line that ends with the date and carries the clock after it
+(`📅 2026-11-30 🕘 09:00`) is read by Liberado and loses its date in Tasks.
+
 ### Obsidian deep links — `obsidian_vault_name`
 
 Optional top-level string in `topology.toml`. The notification detail API and WebUI embed it in
