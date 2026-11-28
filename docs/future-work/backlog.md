@@ -13,107 +13,129 @@ This file is the only queue from which an agent should select implementation wor
 open work only. Code, tests, specifications, validation records, and git history describe work
 that has landed.
 
-**Operator note (2026-11-01).** One active track. Polish notifications fully before other substrate
-rows. **[#332](https://github.com/ForrestThump/liberado/pull/332)** (accounts + passkey login) is
-in flight on another branch — the **last** accounts PR. Planned "PR3" (account-owned devices /
-notifications / conversations) is **dropped**; device identity is the push subscription, and
-outbox ack uses per-row tokens.
+**Operator note (2026-11-28 — proposed active plan, pending review).** The November 1 notifications
+track and several October 2026 foundational rows have already landed on `main`:
 
-While #332 is open, finish #332 only; do not start the notifications track or other rows here in
-parallel on `main`. **After #332 merges, take work only from [Active track — notifications](#active-track--notifications-polish-after-332)** until that track is daily-driver on Forrest's Pixel. Do not select rows from the October 2026 table below until then.
+- Runtime authority fixes **A0** ([#319](https://github.com/ForrestThump/liberado/pull/319))
+- Control-plane lockdown **Step 1** ([#320](https://github.com/ForrestThump/liberado/pull/320), [#322](https://github.com/ForrestThump/liberado/pull/322))
+- CRAP/cyclomatic diff gate & `coding` feature gate (**Step 3** partial: [#326](https://github.com/ForrestThump/liberado/pull/326), [#327](https://github.com/ForrestThump/liberado/pull/327))
+- Durable reminder outbox **Step 4** + mechanical reminder catch-up cursor ([#329](https://github.com/ForrestThump/liberado/pull/329))
+- Notifications UI, accounts + passkeys, rich push payloads, notification detail (`/notifications/<id>`), Done/Snooze push actions, completion log, and weekly spending push (**#331**, **#332**, **N1–N3**: [#334](https://github.com/ForrestThump/liberado/pull/334), [#335](https://github.com/ForrestThump/liberado/pull/335), [#338](https://github.com/ForrestThump/liberado/pull/338), [#341](https://github.com/ForrestThump/liberado/pull/341), [#317](https://github.com/ForrestThump/liberado/pull/317))
 
-The order below is the October 2026 merged roadmap: first-review steps 1–12, plus agent-runtime items
-A0–A10, in the slot-table order 1–14. The reviews are historical evidence:
+**Active track:** [Refactor and daily life integration (2026-11-28)](#active-track--refactor-and-daily-life-integration-2026-11-28)
+below. **Do not start implementing rows R1–L4 until Forrest approves and tweaks this plan.**
+The remaining October 2026 table stays deferred until L1–L4 are complete and daily-driver.
+
+The deferred order below preserves the October 2026 merged roadmap (first-review steps 1–12 plus
+agent-runtime items A0–A10) for historical continuity and later pickup. The reviews are historical
+evidence:
 
 - [2026-10-opus-review.md](../reviews/2026-10-opus-review.md)
 - [2026-10-opus-agent-runtime.md](../reviews/2026-10-opus-agent-runtime.md)
 
-Where a review and this file disagree, this file wins. The first review's step 3 says "cut the
-gate tax". This queue does not. Use the step 3 title in the table.
+Where a review and this file disagree, this file wins.
 
 When no dated operator note overrides selection, take the first open row whose dependency is met
 and that is not already in progress. Do not choose a later row because it is easier. Use one item
 per PR. Before implementation, verify the item against current code and recent git history.
 
-**A0 is in progress.** The pull request is "fix: runtime authority defects (A0)", on branch
-`fix/runtime-authority-a0`. Do not open a second branch for A0a, A0b, or A0c.
+**A9 is parked.** Jev and group rooms stay parked. Do not start them.
 
-**A9 is parked.** Jev and group rooms stay at order 14. Do not start them.
-
-**Step 3 needs Forrest's approval of the full design before implementation.** Forrest approved
-the legacy-code rule on 2026-10-25: a touched function that is already over a limit must not
-get worse than its score on `main`, and it does not have to be fixed under the limit. New
-functions must meet the limits in full. Do not open that work from this row alone.
-
-An operator note that names one behavior change becomes the next PR for that change. It does not
-reopen the parked coding-pack rows, and it does not sit in front of order 1.
+An operator note that names one behavior change (or a daily-use gripe from `gripes.md`) becomes
+the next PR for that change. It does not reopen the parked coding-pack rows.
 
 If an item is blocked only by another repository or an external service, record the exact blocker
 in the local `current_unmerged_work.md` (repo root, never committed) and take the next unblocked
 item. Do not skip a code dependency.
 
-Already landed, and not rows: wire stamp
+Already landed, and not open rows: wire stamp
 [#274](https://github.com/ForrestThump/liberado/pull/274), WebUI shelves
 [#276](https://github.com/ForrestThump/liberado/pull/276), tunable `agent_profiles`
 [#277](https://github.com/ForrestThump/liberado/pull/277), example `chat-default` hat
-[#278](https://github.com/ForrestThump/liberado/pull/278). Contract:
+[#278](https://github.com/ForrestThump/liberado/pull/278), A0 (#319), Step 1 (#320), CRAP diff
+gate (#326), coding feature gate (#327), Step 4 durable outbox (#329), accounts + passkeys (#332),
+and notifications polish N1–N3 (#334, #335, #338, #341). Contract:
 [`../spec/architecture/chat-agent-surface-mode.md`](../spec/architecture/chat-agent-surface-mode.md).
 
-## Active track — notifications polish (after #332)
+## Active track — refactor and daily life integration (2026-11-28)
 
-Selectable only after #332 merges. One PR per step. Live-test on Forrest's Pixel; use it for a few
-days before opening the next step.
+**Status: proposed plan — updated after 2026-11-28 review; ready to approve and start at R1.**
 
-| Step | Item | Dependency |
+Goal: cut build/CI drag, fix the small coupling defects that actually hurt daily work, wire real
+Obsidian life tools behind one MCP adapter, make live daemon testing one command, and move into a
+14-day gripe-driven daily-use loop. One PR per item.
+
+| Step | Phase | Item | Dependency |
+|---:|---|---|---|
+| **R1** | 1 — Cut drag | **Cut workspace and CI drag** — add `default-members` to root `Cargo.toml` excluding `coder-*`, `acp-bridge`, `harness-eval`, `heuristics-tuner`, `provider-free-proxy`, and `sysmap*`; switch per-PR CI off `--workspace`; move `--features coding` and `shepherd --self-test` off per-PR CI; remove `windows-latest` from per-PR GitHub Actions (`test` and `doc-links`), running Windows checks before/on `main` only (document future automated nightly Windows CI without setting up the cron yet); remove the Windows-CI requirement from `just push` on feature branches; drop the `module-health` file-splitting ratchet. | Plan approved |
+| **R2** | 1 — Cut drag | **Delete `liberado-policy` and add an orphan-crate rule** — remove the uncalled `crates/policy` crate (2,071 lines, zero dependents; recoverable from git) and add `every_non_binary_crate_has_a_reverse_dependency` to `crates/test-support/tests/layer_rules.rs`. Evolve real policy and approval rules from daily dogfooding instead of a parallel unused crate (reversible vault edits should not cause blind-approval fatigue). | R1 |
+| **R3** | 2 — Coupling | **One Telegram HTTP transport in `liberado-notify`** — expose a shared Telegram send helper in `liberado-notify` (matching `web_push::post_push`) and delete the duplicate `reqwest` POST client in `crates/daemon/src/reminders/delivery.rs`. Do **not** touch `acp-bridge` (its Telegram URLs are secret-redaction unit tests only). | R1 |
+| **R4** | 2 — Coupling | **Tighten `OutboxDelivery` channel dispatch** — replace string-matched `"webpush"` / `"telegram"` / `"matrix"` dispatch in `crates/daemon/src/reminders/delivery.rs` with a typed channel enum sharing `liberado-notify` transports. Do **not** rewrite `Notifier` and `MessagingChannel` into one mega-trait. | R3 |
+| **L1** | 3 — Life loop | **One-command hermetic live test harness (`just e2e`)** — boot a real `liberado` daemon against a temp vault, temp `liberado.db`, and `MockProvider`, and exercise real HTTP auth, outbox/reminder routes, real MCP tool calls, and headless WebUI flows (closing the stub-only gap in `scripts/webui-smoke.js`). | R1 |
+| **L2** | 3 — Life loop | **Ship `liberado-life` MCP over Liberado's typed capability API** — one local `stdio` MCP server (and Tailscale bridge to homelab) exposing five real Obsidian-backed life domains: **tasks** (list, create, complete, snooze with stable IDs), **reminders** (list, snooze, outbox status), **habits** (check in, view streak), **events** (read/write calendar notes), and **daily note** (read, append). All writes reuse `vault_pings`/`outbox` and run through Liberado's runtime boundary, usable by both Liberado's own agent and subscription assistants (Claude, ChatGPT, Grok, Cursor). *(Future idea, not in L2: a `metrics` domain — see below.)* | R4, L1 |
+| **L3** | 3 — Life loop | **Daily-driver trust: `doctor`, `backup`/`restore`/`export`, and full schedule catch-up** — real `/api/health/ready` dependency checks, `liberado doctor`, `liberado backup` / `restore` / `export` with a CI restore-and-boot test, dead-man alert, and catch-up + DST tests for remaining non-reminder schedules. | R4, L1 |
+| **L4** | 4 — Daily use | **14-day gripe-driven integration loop** — connect `liberado-life` MCP to both WebUI and one daily subscription assistant; live in one daily morning loop (tasks, reminders, habits, events, daily note) for 14 days; log every real friction point (including noisy approval cards) in a local `gripes.md`; freeze speculative architecture work and merge only PRs driven by real daily gripes. | L2, L3 |
+
+### Done when (Active track)
+
+- **R1:** Default `cargo build` and `cargo test` skip the excluded crates (~100k LOC); per-PR CI runs Linux-only on default members in under 5–10 minutes with no `module-health` file-splitting churn; `just push` no longer requires Windows CI on feature branches; Windows CI runs on/before `main` and future nightly automation is documented.
+- **R2:** `crates/policy` is removed cleanly from the workspace and `layer_rules.rs` fails if any non-binary workspace crate has zero reverse dependencies.
+- **R3:** Only `liberado-notify` posts to `api.telegram.org`; `crates/daemon/src/reminders/delivery.rs` calls the shared helper; existing delivery fault tests stay green.
+- **R4:** Adding or changing a delivery channel touches one typed channel enum instead of parallel string `match` blocks, while `Notifier` stays simple.
+- **L1:** `just e2e` runs cleanly from a fresh checkout against a real `liberado-server` process (no stubbed `/api/*` handlers for core paths) and fails when an HTTP auth, outbox, MCP, or WebUI path breaks.
+- **L2:** You can use tasks, reminders, habits, events, and daily note from both Liberado chat and a subscription AI client; every write lands cleanly in Obsidian/outbox and survives a daemon restart.
+- **L3:** Revoking a channel credential turns `liberado doctor` red and `/api/health/ready` 503; a CI test backs up `<data_dir>` + vault ref, restores into a fresh dir, and boots; one real restore drill is timed and verified.
+- **L4:** 14 days of daily morning use complete; every PR merged during the sprint maps to a real entry in `gripes.md`.
+
+### Future ideas (documented, do not ship yet)
+
+- **Life `metrics` domain (post-L4).** A user-owned store for personal life metrics (body weight, bank account balances, etc.) with a deterministic report generator that returns a compact summary for an agent to include in a daily digest. Do not build until L2–L4 are daily-driver.
+- **Automated nightly Windows CI (post-R1).** Scheduled GitHub Actions workflow running the Windows test matrix nightly, complementing the pre-`main` Windows check. Documented in R1; hold off on wiring the cron workflow until needed.
+- **Approval/policy redesign from real dogfooding (post-L4).** Replace blind-approval friction with simple rules earned from real `gripes.md` notes: auto-allow easily reversible vault edits, and keep approval cards for irreversible or external actions.
+
+### Explicitly deferred coupling refactors (do not start now)
+
+These findings came from the November 2026 axiomatic design audit. Keep them parked until their trigger occurs:
+
+| Item | Why parked now | Reopen trigger |
+|---|---|---|
+| Extract `pr_review_observer` / `pr_review_dispatch` from `liberado-server` | Already behind `#[cfg(feature = "coding")]`; extracting now spends time on the frozen coding pack. | Coding pack unfreezes and PR review code is next edited. |
+| Decouple `liberado-chat-search` from JSONL via a `SessionIndex` trait | Only one session format exists; speculative abstraction before a second backend. | Session storage format changes or a second backend is added. |
+| Split `liberado-common` (`capability.rs`, `proposal.rs`) | Rewrites ~30 crates for zero daily life value right now. | `liberado-common` rebuild time still hurts *after* R1 cuts ~100k LOC. |
+| Move provider endpoint strings out of `config-loader` | Six string literals; negligible daily cost. | Provider config defaults are next edited. |
+
+## Deferred October 2026 roadmap
+
+**Deferred** while the [active track](#active-track--refactor-and-daily-life-integration-2026-11-28)
+is running. Rows already shipped in October–November 2026 are marked **Landed** so the queue
+matches `main`.
+
+| Order | Item | Status / Dependency |
 |---:|---|---|
-| **N1** | **Richer daemon Web Push payload** — `title` and `body` answer "what is this and why now" on their own; set `url` to the detail route (e.g. `/notifications/<id>`). Backward compatible: `crates/webui/public/sw.js` already defaults missing fields and stores the full JSON in `notification.data`. Today `reminder_payload` supports `url` but `OutboxDelivery` sends `"/"`; vault rows often use title `"Reminder"` and a single `body` line, not a standalone summary. | #332 merged |
-| **N2** | **WebUI notification detail** — new `Route` variant and page at `/notifications/<id>` that loads the outbox row (trigger, source note or goal, due time) and actions: Done, Snooze, open related session. The existing `Route::Notifications` page (#331) is push settings and device list only; there is no per-id route yet. | N1 merged and lived-with |
-| **N3** | **Done / Snooze on the system notification** — handle in `sw.js` `notificationclick` (after detail page is good). Today click acks all `rows` via `/api/outbox/ack` then navigates to `payload.url`. | N2 merged and lived-with |
-
-### N1 done when
-
-- Push shows human-readable title/body without opening the app; `url` opens the N2 detail route when present.
-- Old clients still work (missing `url` defaults to `/` in the service worker).
-
-### N2 done when
-
-- From a push (or the notifications settings page), `/notifications/<id>` shows the outbox record and the three actions work against the real API.
-- Forrest uses detail for real reminders for several days before N3 starts.
-
-### N3 done when
-
-- Done and Snooze from the tray notification behave like the detail page, without regressing ack/navigation.
-
-## Implementation order
-
-**Deferred** while the [notifications track](#active-track--notifications-polish-after-332) is active (2026-11-01). Resume at order 1 when that track is daily-driver.
-
-| Order | Item | Dependency |
-|---:|---|---|
-| **1** | **A0a, A0b, A0c — fix the three runtime authority defects** | **In progress.** PR "fix: runtime authority defects (A0)", branch `fix/runtime-authority-a0`. |
-| **1** | **Step 1 — close the control plane** | None. Same order as A0. The A0 branch does not by itself close this row. |
-| **2** | **Step 2 — make the docs agree with the direction** | None. The prose alignment is this documentation change. The mechanical `docs-audit` test below is still open. |
-| **3** | **Step 3 — Freeze the coding pack, and make the quality gates cheaper without weakening them** | Step 2 prose (this change). Legacy-code rule approved 2026-10-25. **Needs Forrest's approval of the full design before implementation.** |
-| **3** | **A1 — agent registry** | Step 2 prose (this change). May run in parallel with step 3. It does not need the outbox. The unbuilt `docs-audit` rule does not block this row. |
-| **4** | **Step 4 — durable delivery outbox** | Step 1. The mailbox in A2 shares this store. |
-| **5** | **Step 5 — schedule catch-up and last-fire state** | Step 4. |
-| **6** | **A2 — mailbox store** | Step 4 and A1. First of A2, then A3, then A4. |
-| **6** | **A3 — router and policy** | A2. |
-| **6** | **A4 — agent tools and the envelope** | A3 and A0. |
-| **7** | **Step 6 — readiness, `liberado doctor`, and a dead-man alert** | Step 4. Do this before A5. |
-| **7** | **A5 — activity view and cascade cancel by root** | A3 and step 6. |
-| **8** | **A8 — cost governor** | A3. You can fold this into A3 if A3 stays under size M. Do it before more autonomy. |
-| **9** | **Step 7 — backup, restore, and export** | Step 6. The mailbox is data worth restoring by this point. |
-| **10** | **A6 — per-agent routines and memory** | A3 and step 5. |
-| **10** | **A7 — durable async workers** | A3 and step 5. |
-| **11** | **Step 8 — task and reminder write API with stable IDs** | Steps 4 and 5. E4 only if the inbox depends on it. |
-| **12** | **Step 9 — scoped outside-agent access** | Steps 1 and 8. |
-| **12** | **A10 — outside agents as mailbox clients** | A4 and steps 1 and 9. Merged with step 9. |
-| **13** | **Step 10 — interactive journal** | Step 8. Step 12 helps and is not required. |
-| **13** | **Step 11 — budget in the substrate (rework PR #317)** | Steps 4 and 5. Step 9 for the outside-agent tools. |
-| **14** | **Step 12 — cheaper, simpler native loop (fallback only)** | Step 3. |
-| **14** | **A9 — group rooms, and Jev** | **Parked.** Depends on A5, A6, and two weeks of use. Do not start. This row absorbs the old JEV1 / CAS5 row. |
-| — | **Shorten AGENTS.md** | Does not outrank order 1. Do not do it inside the October 2026 docs alignment. |
+| **1** | **A0a, A0b, A0c — fix the three runtime authority defects** | **Landed** ([#319](https://github.com/ForrestThump/liberado/pull/319)). |
+| **1** | **Step 1 — close the control plane** | **Landed** ([#320](https://github.com/ForrestThump/liberado/pull/320), [#322](https://github.com/ForrestThump/liberado/pull/322)). |
+| **2** | **Step 2 — make the docs agree with the direction** | Prose landed; mechanical `docs-audit` order check still optional. |
+| **3** | **Step 3 — Freeze the coding pack, and make the quality gates cheaper** | Partial (**#326**, **#327** landed). Remainder folded into **R1** above. |
+| **3** | **A1 — agent registry** | Deferred until after L4. |
+| **4** | **Step 4 — durable delivery outbox** | **Landed** ([#329](https://github.com/ForrestThump/liberado/pull/329)). |
+| **5** | **Step 5 — schedule catch-up and last-fire state** | Partial (`OutboxScheduleCursor` landed for reminders). Remainder folded into **L3** above. |
+| **6** | **A2 — mailbox store** | Deferred until after L4. |
+| **6** | **A3 — router and policy** | Deferred until after L4. |
+| **6** | **A4 — agent tools and the envelope** | Deferred until after L4. |
+| **7** | **Step 6 — readiness, `liberado doctor`, and a dead-man alert** | Promoted to **L3** above. |
+| **7** | **A5 — activity view and cascade cancel by root** | Deferred until after L4. |
+| **8** | **A8 — cost governor** | Deferred until after L4. |
+| **9** | **Step 7 — backup, restore, and export** | Promoted to **L3** above. |
+| **10** | **A6 — per-agent routines and memory** | Deferred until after L4. |
+| **10** | **A7 — durable async workers** | Deferred until after L4. |
+| **11** | **Step 8 — task and reminder write API with stable IDs** | Promoted into **L2** above. |
+| **12** | **Step 9 — scoped outside-agent access** | Promoted into **L2** above (local stdio / Tailscale first; threat model before any public HTTPS endpoint). |
+| **12** | **A10 — outside agents as mailbox clients** | Deferred until after A4 and L4. |
+| **13** | **Step 10 — interactive journal** | Daily-note capture promoted into **L2**; full two-way journal linking after L4. |
+| **13** | **Step 11 — budget in the substrate (rework PR #317)** | #317 landed; read-only budget summary tool folded into **L2**; cleanup/config extraction on next touch. |
+| **14** | **Step 12 — cheaper, simpler native loop (fallback only)** | Deferred until after L4. |
+| **14** | **A9 — group rooms, and Jev** | **Parked.** Do not start. |
+| — | **Shorten AGENTS.md** | Low priority; do not outrank R1–L4. |
 
 ## Done when
 
