@@ -44,7 +44,6 @@ default-members = [
     "crates/ops",
     "crates/orchestrator",
     "crates/outbox",
-    "crates/policy",
     "crates/provider",
     "crates/provider-openai-compat",
     "crates/scratchpad",
@@ -152,7 +151,6 @@ liberado-outbox = { path = "crates/outbox" }
 liberado-messaging = { path = "crates/messaging" }
 liberado-mcp = { path = "crates/mcp" }
 liberado-orchestrator = { path = "crates/orchestrator" }
-liberado-policy = { path = "crates/policy" }
 liberado-main-agent = { path = "crates/main-agent" }
 liberado-daemon = { path = "crates/daemon" }
 liberado-server = { path = "crates/server" }
