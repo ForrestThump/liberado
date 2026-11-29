@@ -16,10 +16,23 @@ pub const MECHANICAL_REMINDER_JOBS: &[&str] = &[
     "event-ping",
     "habit-ping",
     "vault-reminder-tick",
+    "dead-man-ping",
 ];
+
+/// Per-schedule catch-up behavior across daemon restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleCatchUp {
+    /// Never replay missed fires.
+    Skip,
+    /// Replay only the latest missed fire if it occurred within this window.
+    OnceWithin(SignedDuration),
+    /// Replay every missed fire within the configured boot window (capped by `max_per_boot`).
+    All,
+}
 
 pub struct CatchUpSettings {
     pub window: SignedDuration,
+    pub max_per_boot: usize,
     pub store: Arc<dyn ScheduleCursorStore>,
     pub floor: Arc<Mutex<HashMap<String, UtcStamp>>>,
 }
@@ -28,6 +41,7 @@ impl std::fmt::Debug for CatchUpSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CatchUpSettings")
             .field("window", &self.window)
+            .field("max_per_boot", &self.max_per_boot)
             .finish_non_exhaustive()
     }
 }
@@ -35,6 +49,47 @@ impl std::fmt::Debug for CatchUpSettings {
 pub fn mechanical_reminder(job: &Option<MechanicalJob>) -> bool {
     job.as_ref()
         .is_some_and(|row| MECHANICAL_REMINDER_JOBS.contains(&row.kind.as_str()))
+}
+
+pub fn effective_policy(
+    job: &Option<MechanicalJob>,
+    override_policy: Option<ScheduleCatchUp>,
+    default_window: SignedDuration,
+) -> ScheduleCatchUp {
+    if let Some(policy) = override_policy {
+        return policy;
+    }
+    if mechanical_reminder(job) {
+        return ScheduleCatchUp::OnceWithin(default_window);
+    }
+    ScheduleCatchUp::Skip
+}
+
+/// Decide which missed fire instants (chronological) should emit immediately on boot.
+pub fn plan_boot_catch_up(
+    parsed: &jiff_cron::Schedule,
+    zone: Option<&TimeZone>,
+    policy: ScheduleCatchUp,
+    cursor: UtcStamp,
+    now: UtcStamp,
+    default_window: SignedDuration,
+    max_per_boot: usize,
+) -> Vec<UtcStamp> {
+    match policy {
+        ScheduleCatchUp::Skip => Vec::new(),
+        ScheduleCatchUp::OnceWithin(window) => {
+            let missed = missed_fires_in_window(parsed, zone, cursor, now, window);
+            missed.last().copied().into_iter().collect()
+        }
+        ScheduleCatchUp::All => {
+            let mut missed = missed_fires_in_window(parsed, zone, cursor, now, default_window);
+            if missed.len() > max_per_boot {
+                let drop_n = missed.len() - max_per_boot;
+                missed.drain(0..drop_n);
+            }
+            missed
+        }
+    }
 }
 
 /// Civil-time fires strictly after `cursor` and at or before `now`, inside `window`.

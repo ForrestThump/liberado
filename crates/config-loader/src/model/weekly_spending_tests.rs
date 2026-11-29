@@ -24,6 +24,7 @@ fn schedule(name: &str, job: &str, enabled: bool) -> CronSchedule {
         git_user_email: None,
         run_on_start: None,
         direct: None,
+        catch_up: None,
         days: vec![
             "mon".into(),
             "tue".into(),

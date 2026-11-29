@@ -50,11 +50,12 @@ pub use liberado_config_loader::{
     CredentialRef, CronSchedule, DEFAULT_BIND, DEFAULT_POOL, DispatchTuning, Grant, HookConfig,
     LifeConfig, MainAgentConfig, MaintenanceTuning, McpConfig, McpPoolingTuning, McpTransport,
     ModelCompactionSettings, Policy, PoolConfig, ProjectConfig, ProviderFallback, ProviderProfile,
-    RemindersConfig, ResolvedProfile, RoleOverride, ScheduleTiming, SessionProfile,
-    ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig, ShepherdReviewConfig,
-    SubagentIsolation, TelegramApprovalsTuning, ToolImpact, Topology, Tuning, UnmappedPolicy,
-    VaultRemindersConfig, WEEKLY_SPENDING_JOB, WebAuthnConfig, WeeklySpendingConfig, ZonePolicy,
-    has_enabled_weekly_schedule, managed_binary_path, resolve_declared_zone, weekly_open_clock,
+    RemindersConfig, ResolvedProfile, RoleOverride, ScheduleCatchUpSpec, ScheduleTiming,
+    SessionProfile, ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig,
+    ShepherdReviewConfig, SubagentIsolation, TelegramApprovalsTuning, ToolImpact, Topology, Tuning,
+    UnmappedPolicy, VaultRemindersConfig, WEEKLY_SPENDING_JOB, WebAuthnConfig,
+    WeeklySpendingConfig, ZonePolicy, has_enabled_weekly_schedule, managed_binary_path,
+    resolve_declared_zone, weekly_open_clock,
 };
 
 /// Records which source file contributed each section of a loaded [`Config`],

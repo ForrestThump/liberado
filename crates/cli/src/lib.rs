@@ -56,6 +56,7 @@
 //! prompt a chat would actually be given from that same config — the model's-eye view, without a
 //! daemon. Reactions are logged to stderr by the server; stdout is left for data.
 
+mod backup_cmd;
 mod branch_cleaner_ci;
 mod chat_client;
 mod ci_cmd;
@@ -70,6 +71,7 @@ mod docs_audit_cmd;
 mod docs_cmd;
 mod docs_meta_cmd;
 mod docs_site_cmd;
+mod doctor_cmd;
 mod function_complexity_cmd;
 mod module_health_cmd;
 mod mutants_cmd;
@@ -115,6 +117,7 @@ async fn dispatch(
 ) -> Result<(), Box<dyn std::error::Error>> {
     match args.next().as_deref() {
         Some("chat") => chat_client::run(args.next()).await,
+        Some("doctor") => doctor_cmd::run(args).await,
         // `prompt [profile]` — what a chat under that profile is actually told, composed from
         // config alone. No daemon, so it runs mid-debug and in CI, which is the point: the prompt
         // and the tool list disagreeing is a class of bug that otherwise costs a deploy to see.
@@ -194,6 +197,9 @@ fn route_sync(
         "ci" => cmd_ci(args),
         "docs" => cmd_docs(args),
         "config" => config_cmd::run(args),
+        "backup" => backup_cmd::run_backup(args),
+        "restore" => backup_cmd::run_restore(args),
+        "export" => backup_cmd::run_export(args),
         _ => return None,
     };
     Some(route)

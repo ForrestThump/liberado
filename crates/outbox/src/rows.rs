@@ -245,9 +245,10 @@ impl Outbox {
             .query_row(
                 "SELECT MIN(created_at) FROM outbox WHERE state IN ('pending', 'delivering')",
                 [],
-                |row| row.get(0),
+                |row| row.get::<_, Option<String>>(0),
             )
-            .optional()?;
+            .optional()?
+            .flatten();
         let oldest_pending_secs = match oldest {
             Some(text) => Some(age_secs(&text, now)?),
             None => None,

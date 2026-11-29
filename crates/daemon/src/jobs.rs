@@ -138,6 +138,7 @@ pub(crate) fn execute_on(
             Some(text) => JobEffect::Remind(text.to_string()),
             None => JobEffect::Remind(format!("{} has no habit text", job.name)),
         },
+        "dead-man-ping" => JobEffect::Remind(dead_man_ping_message(job, today, zone)),
         "inbox-if-present" => {
             if capture_is_empty(root, &job.capture_path) {
                 JobEffect::Quiet
@@ -410,6 +411,18 @@ pub fn capture_is_empty(root: &Path, rel: &str) -> bool {
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
 mod jobs_tests;
+
+fn dead_man_ping_message(job: &JobRequest, today: Date, zone: &str) -> String {
+    if let Some(custom) = job
+        .habit_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return custom.to_string();
+    }
+    format!("Liberado alive ({today} {zone})")
+}
 
 fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = rel.trim().trim_start_matches('/');

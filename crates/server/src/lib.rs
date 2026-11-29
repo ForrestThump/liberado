@@ -12,6 +12,9 @@ mod approvals;
 mod auth;
 mod control_plane_boot;
 
+pub use api::readiness::{
+    ReadinessCheck, ReadinessOutbox, ReadinessReport, check_disk_space, check_telegram_channels,
+};
 pub(crate) use app_router::build_app_router;
 pub(crate) mod browser_redirect;
 mod chat_agent_spawn;

@@ -101,7 +101,7 @@ impl RemindersConfig {
     }
 }
 
-fn parse_duration(text: &str) -> Option<u64> {
+pub fn parse_duration(text: &str) -> Option<u64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;

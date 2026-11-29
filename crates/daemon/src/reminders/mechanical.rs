@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 
 use liberado_common::UtcStamp;
 use liberado_outbox::{
-    EVENT_LIST, EVENT_START, HABIT, JOB_ERROR, OutboxSource, TASK_DUE, TASK_LIST, copy,
+    EVENT_LIST, EVENT_START, HABIT, JOB_ERROR, OutboxSource, REMINDER, TASK_DUE, TASK_LIST, copy,
 };
 
 use crate::jobs::JobRequest;
@@ -50,6 +50,7 @@ pub fn from_text(
             copy::habit_title(&job.name),
             copy::habit_body(text, &job.name),
         ),
+        "dead-man-ping" => (REMINDER, "Liberado alive".into(), text.to_string()),
         "git-snapshot" => (
             JOB_ERROR,
             copy::job_error_title(&job.name),

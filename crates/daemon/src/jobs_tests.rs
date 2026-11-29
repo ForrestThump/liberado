@@ -433,3 +433,22 @@ async fn the_weekly_spending_job_does_not_use_the_reminder_channel() {
     assert!(reminder.lock().unwrap().is_empty());
     assert!(sticky.lock().unwrap().is_empty());
 }
+
+#[test]
+fn dead_man_ping_emits_alive_reminder_with_default_or_custom_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let default_effect = execute(dir.path(), &job("dead-man-ping"));
+    match default_effect {
+        JobEffect::Remind(msg) => {
+            assert!(msg.starts_with("Liberado alive ("), "unexpected: {msg}");
+        }
+        other => panic!("expected Remind, got {other:?}"),
+    }
+
+    let mut custom = job("dead-man-ping");
+    custom.habit_text = Some("Homelab Liberado heartbeat OK".into());
+    assert_eq!(
+        execute(dir.path(), &custom),
+        JobEffect::Remind("Homelab Liberado heartbeat OK".into())
+    );
+}

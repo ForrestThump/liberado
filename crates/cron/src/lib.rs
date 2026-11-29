@@ -22,13 +22,15 @@ use std::str::FromStr;
 use tokio::sync::mpsc::UnboundedSender;
 
 mod catch_up;
+#[cfg(test)]
+mod catch_up_dst_tests;
 mod cursor;
 mod english;
 mod fire_at;
 mod next_fires;
 mod run_loop;
 mod zoned;
-pub use catch_up::CatchUpSettings;
+pub use catch_up::{CatchUpSettings, ScheduleCatchUp};
 pub use cursor::ScheduleCursorStore;
 pub use english::{cron_to_english, cron_to_english_at, cron_to_english_civil};
 pub use next_fires::{FireInstant, next_fires, next_fires_after};
@@ -78,6 +80,10 @@ pub struct Schedule {
     /// the grant (the hat runs the goal; the router never picks the hat). Default
     /// `false` — today's behaviour.
     pub direct: Option<bool>,
+    /// Optional per-schedule catch-up policy override (`Skip`, `OnceWithin(window)`, or `All`).
+    /// `None` keeps the default: mechanical reminder jobs use `OnceWithin(settings.window)`,
+    /// other schedules use `Skip`.
+    pub catch_up: Option<ScheduleCatchUp>,
 }
 
 /// Data for a schedule that must not call a model. The daemon interprets `kind`.
@@ -123,6 +129,7 @@ struct ParsedSchedule {
     max_turns: Option<u32>,
     job: Option<MechanicalJob>,
     direct: Option<bool>,
+    catch_up: Option<ScheduleCatchUp>,
     zone: Option<TimeZone>,
     parsed: jiff_cron::Schedule,
 }
@@ -169,16 +176,19 @@ impl CronEventSource {
         let Some(cu) = &self.catch_up else {
             return (scheduled, false);
         };
-        if !catch_up::mechanical_reminder(&schedule.job) {
-            return (scheduled, false);
-        }
+        let policy = catch_up::effective_policy(&schedule.job, schedule.catch_up, cu.window);
+        let window = match policy {
+            catch_up::ScheduleCatchUp::Skip => return (scheduled, false),
+            catch_up::ScheduleCatchUp::OnceWithin(w) => w,
+            catch_up::ScheduleCatchUp::All => cu.window,
+        };
         let cursor = cu.store.ensure(&schedule.name, now);
         let missed = catch_up::missed_fires_in_window(
             &schedule.parsed,
             schedule.zone.as_ref(),
             cursor,
             now,
-            cu.window,
+            window,
         );
         catch_up::pick_emit_fire(scheduled, &missed, now)
     }
@@ -187,7 +197,8 @@ impl CronEventSource {
         let Some(cu) = &self.catch_up else {
             return false;
         };
-        if !catch_up::mechanical_reminder(&schedule.job) {
+        let policy = catch_up::effective_policy(&schedule.job, schedule.catch_up, cu.window);
+        if policy == catch_up::ScheduleCatchUp::Skip {
             return false;
         }
         catch_up::floor_blocks(&cu.floor, &schedule.name, emit_at)
@@ -217,6 +228,7 @@ fn parse_schedule(schedule: Schedule) -> Result<ParsedSchedule, CronError> {
         max_turns: schedule.max_turns,
         job: schedule.job,
         direct: schedule.direct,
+        catch_up: schedule.catch_up,
         zone,
         parsed: expr,
     })
@@ -235,7 +247,9 @@ impl EventSource for CronEventSource {
         }
 
         let now = UtcStamp::now();
-        self.seed_mechanical_cursors(now);
+        if !self.run_boot_catch_up(now, &tx) {
+            return;
+        }
 
         // One next-fire time per schedule, kept in a min-heap (via `Reverse`) so the loop always
         // sleeps exactly until the earliest one, regardless of how many schedules are attached.
@@ -360,6 +374,7 @@ mod tests {
             max_turns: None,
             job: None,
             direct: None,
+            catch_up: None,
         }
     }
 

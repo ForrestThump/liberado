@@ -72,4 +72,69 @@ impl Outbox {
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|err| err.into_inner())
     }
+
+    /// Write an atomic, consistent standalone SQLite snapshot to `dest` via `VACUUM INTO`.
+    ///
+    /// Unlike copying `liberado.db` directly, `VACUUM INTO` works safely while WAL transactions
+    /// are active and produces a self-contained database file requiring no `-wal`/`-shm` sidecars.
+    pub fn backup_to(&self, dest: &Path) -> Result<()> {
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|err| Error::Invalid(err.to_string()))?;
+        }
+        if dest.exists() {
+            std::fs::remove_file(dest).map_err(|err| Error::Invalid(err.to_string()))?;
+        }
+        let target = dest
+            .to_str()
+            .ok_or_else(|| Error::Invalid("backup destination path is not valid UTF-8".into()))?;
+        self.lock().execute("VACUUM INTO ?1", [target])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::*;
+    use crate::{NewReminder, OutboxSource};
+    use liberado_common::UtcStamp;
+
+    #[test]
+    fn backup_to_writes_consistent_snapshot_with_rows_and_cursors() {
+        let src_dir = tempfile::tempdir().unwrap();
+        let dst_dir = tempfile::tempdir().unwrap();
+        let outbox = Outbox::open(&src_dir.path().join("liberado.db")).unwrap();
+        let now = UtcStamp::now();
+        let empty = outbox.counts(now).unwrap();
+        assert_eq!(empty.pending, 0);
+        assert_eq!(empty.oldest_pending_secs, None);
+        outbox
+            .enqueue(
+                &NewReminder {
+                    idempotency_key: "snap-key-1".into(),
+                    channel: crate::DeliveryChannel::Telegram.as_str().into(),
+                    target: "chat".into(),
+                    title: "Pay electric".into(),
+                    body: "Due today".into(),
+                    due_at: now,
+                    catch_up: false,
+                    kind: Some(crate::REMINDER.into()),
+                    source: Some(OutboxSource::Schedule {
+                        name: "daily".into(),
+                    }),
+                },
+                now,
+            )
+            .unwrap();
+        outbox.record_cursor("daily", now).unwrap();
+
+        let snap = dst_dir.path().join("snapshot.db");
+        outbox.backup_to(&snap).unwrap();
+
+        let restored = Outbox::open(&snap).unwrap();
+        let counts = restored.counts(now).unwrap();
+        assert_eq!(counts.pending, 1);
+        assert!(restored.cursor("daily").unwrap().is_some());
+    }
 }

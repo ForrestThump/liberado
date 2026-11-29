@@ -110,6 +110,20 @@ pub struct CronSchedule {
     /// Default `false` (today's behaviour).
     #[serde(default)]
     pub direct: Option<bool>,
+    /// Per-schedule catch-up override: `"skip"`, `"all"`, `"once_within"`, or
+    /// `"once_within(<duration>)"` (e.g. `"once_within(6h)"`). Omitted keeps the default:
+    /// mechanical reminder jobs use `[reminders].once_within`, all other schedules use `"skip"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catch_up: Option<String>,
+}
+
+/// Parsed per-schedule catch-up policy from `[[schedules]].catch_up`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleCatchUpSpec {
+    Skip,
+    /// `None` inherits `[reminders].once_within`; `Some(secs)` overrides the window.
+    OnceWithin(Option<u64>),
+    All,
 }
 
 /// Cron expression plus how its fields are read.
@@ -139,6 +153,41 @@ impl CronSchedule {
         classify(self)?;
         Ok(())
     }
+
+    /// Parse optional `catch_up` string (`"skip"`, `"all"`, `"once_within"`, or
+    /// `"once_within(<duration>)"`).
+    pub fn parsed_catch_up(&self) -> Result<Option<ScheduleCatchUpSpec>, String> {
+        let Some(raw) = self.catch_up.as_deref() else {
+            return Ok(None);
+        };
+        parse_schedule_catch_up(&self.name, raw).map(Some)
+    }
+}
+
+fn parse_schedule_catch_up(name: &str, raw: &str) -> Result<ScheduleCatchUpSpec, String> {
+    let trimmed = raw.trim();
+    match trimmed {
+        "skip" => Ok(ScheduleCatchUpSpec::Skip),
+        "all" => Ok(ScheduleCatchUpSpec::All),
+        "once_within" => Ok(ScheduleCatchUpSpec::OnceWithin(None)),
+        _ => parse_once_within_arg(name, trimmed),
+    }
+}
+
+fn parse_once_within_arg(name: &str, trimmed: &str) -> Result<ScheduleCatchUpSpec, String> {
+    let invalid = || {
+        format!(
+            "topology.schedules['{name}'].catch_up '{trimmed}' must be skip, all, once_within, or once_within(<duration>)"
+        )
+    };
+    let inner = trimmed
+        .strip_prefix("once_within(")
+        .and_then(|s| s.strip_suffix(')'))
+        .ok_or_else(invalid)?;
+    let secs = super::reminders::parse_duration(inner)
+        .filter(|s| *s > 0)
+        .ok_or_else(invalid)?;
+    Ok(ScheduleCatchUpSpec::OnceWithin(Some(secs)))
 }
 
 enum Form {

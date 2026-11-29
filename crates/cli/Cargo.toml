@@ -33,6 +33,7 @@ liberado-config = { workspace = true }
 liberado-config-loader = { workspace = true }
 liberado-server = { workspace = true }
 liberado-notify = { workspace = true }
+liberado-outbox = { workspace = true }
 liberado-coder-core = { workspace = true, optional = true }
 liberado-harness-eval = { workspace = true, optional = true }
 liberado-ops = { workspace = true }
@@ -52,9 +53,6 @@ sha2 = { workspace = true }
 ulid = { workspace = true }
 tree-sitter = { workspace = true, optional = true }
 tree-sitter-rust = { workspace = true, optional = true }
-
-[dev-dependencies]
-liberado-outbox = { workspace = true }
 
 [package.metadata.liberado]
 # Layer role for the layer-rules test + crate-map generator (docs/architecture/contracts.md)

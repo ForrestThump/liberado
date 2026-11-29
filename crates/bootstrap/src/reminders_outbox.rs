@@ -54,6 +54,7 @@ pub fn cron_source_with_catch_up(
     let floor = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     cron_source.with_catch_up(liberado_cron::CatchUpSettings {
         window,
+        max_per_boot: config.tuning.reminders.max_catchup_per_boot as usize,
         store,
         floor,
     })

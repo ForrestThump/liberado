@@ -18,4 +18,10 @@ impl ScheduleCursorStore for OutboxScheduleCursor {
     fn ensure(&self, schedule: &str, now: UtcStamp) -> UtcStamp {
         self.outbox.ensure_cursor(schedule, now).unwrap_or(now)
     }
+
+    fn record(&self, schedule: &str, fire: UtcStamp) {
+        if let Err(err) = self.outbox.record_cursor(schedule, fire) {
+            tracing::warn!(schedule = %schedule, error = %err, "failed to record schedule cursor");
+        }
+    }
 }

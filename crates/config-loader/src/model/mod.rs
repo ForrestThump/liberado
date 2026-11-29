@@ -38,7 +38,7 @@ pub use life::{
 };
 pub use policy::{Grant, Policy, ZonePolicy};
 pub use reminders::{CatchUpPolicy, ReminderChannelsConfig, RemindersConfig};
-pub use schedule_form::ScheduleTiming;
+pub use schedule_form::{ScheduleCatchUpSpec, ScheduleTiming};
 pub use shepherd::{
     ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig, ShepherdReviewConfig,
 };
