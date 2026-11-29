@@ -267,3 +267,44 @@ async fn deliver_telegram_retries_on_ok_false_and_redacts_token_on_transport_err
         other => panic!("expected Retryable, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn deliver_dispatches_typed_channels_and_rejects_unwired_names() {
+    use liberado_outbox::{DeliveryChannel, DeliveryOutcome};
+
+    let delivery = OutboxDelivery::new(open_outbox(), None, None);
+    assert_eq!(
+        delivery.channel_readiness(DeliveryChannel::Matrix, "!room:example"),
+        Err("matrix reminders are disabled".into())
+    );
+    assert_eq!(
+        delivery.channel_readiness(DeliveryChannel::Telegram, "reminder"),
+        Err("reminder Telegram bot is not configured".into())
+    );
+
+    let mut matrix_batch = sample_telegram_batch();
+    matrix_batch.channel = DeliveryChannel::Matrix.as_str().into();
+    assert_eq!(
+        delivery.deliver(&matrix_batch).await,
+        DeliveryOutcome::Unconfigured("matrix reminders are disabled".into())
+    );
+
+    let mut sms_batch = sample_telegram_batch();
+    sms_batch.channel = "sms".into();
+    assert_eq!(
+        delivery.deliver(&sms_batch).await,
+        DeliveryOutcome::Unconfigured("channel 'sms' is not wired".into())
+    );
+
+    assert_eq!(
+        delivery.deliver(&sample_telegram_batch()).await,
+        DeliveryOutcome::Unconfigured("reminder Telegram bot is not configured".into())
+    );
+
+    let mut webpush_batch = sample_telegram_batch();
+    webpush_batch.channel = DeliveryChannel::WebPush.as_str().into();
+    assert!(matches!(
+        delivery.deliver(&webpush_batch).await,
+        DeliveryOutcome::Unconfigured(msg) if msg.contains("LIBERADO_VAPID_PUBLIC_KEY")
+    ));
+}

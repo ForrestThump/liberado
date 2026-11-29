@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use liberado_notify::TelegramNotifier;
 use liberado_notify::web_push::{self, PushDelivery, REMINDER_TTL};
-use liberado_outbox::{DeliveryBatch, DeliveryOutcome, DeliverySink, Outbox};
+use liberado_outbox::{DeliveryBatch, DeliveryChannel, DeliveryOutcome, DeliverySink, Outbox};
 
 const TELEGRAM_REMINDER_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -73,40 +73,70 @@ impl TelegramReminderSender {
 #[async_trait]
 impl DeliverySink for OutboxDelivery {
     fn readiness(&self, channel: &str, target: &str) -> std::result::Result<(), String> {
-        match channel {
-            "webpush" => {
-                if self.vapid.is_none() {
-                    return Err(
-                        "set LIBERADO_VAPID_PUBLIC_KEY, LIBERADO_VAPID_PRIVATE_KEY, LIBERADO_VAPID_SUBJECT"
-                            .into(),
-                    );
-                }
-                if target.is_empty() || target == "sub:" {
-                    return Err("no push subscriptions".into());
-                }
-                Ok(())
-            }
-            "telegram" => {
-                if self.telegram.is_none() {
-                    return Err("reminder Telegram bot is not configured".into());
-                }
-                Ok(())
-            }
-            "matrix" => Err("matrix reminders are disabled".into()),
-            other => Err(format!("unknown channel '{other}'")),
-        }
+        let Some(channel) = DeliveryChannel::parse(channel) else {
+            return Err(format!("unknown channel '{channel}'"));
+        };
+        self.channel_readiness(channel, target)
     }
 
     async fn deliver(&self, batch: &DeliveryBatch) -> DeliveryOutcome {
-        match batch.channel.as_str() {
-            "webpush" => self.deliver_webpush(batch).await,
-            "telegram" => self.deliver_telegram(batch).await,
-            other => DeliveryOutcome::Unconfigured(format!("channel '{other}' is not wired")),
-        }
+        let Some(channel) = batch.delivery_channel() else {
+            return DeliveryOutcome::Unconfigured(format!(
+                "channel '{}' is not wired",
+                batch.channel
+            ));
+        };
+        self.deliver_channel(channel, batch).await
     }
 }
 
 impl OutboxDelivery {
+    pub fn channel_readiness(
+        &self,
+        channel: DeliveryChannel,
+        target: &str,
+    ) -> std::result::Result<(), String> {
+        match channel {
+            DeliveryChannel::WebPush => self.webpush_readiness(target),
+            DeliveryChannel::Telegram => self.telegram_readiness(),
+            DeliveryChannel::Matrix => Err("matrix reminders are disabled".into()),
+        }
+    }
+
+    fn webpush_readiness(&self, target: &str) -> std::result::Result<(), String> {
+        if self.vapid.is_none() {
+            return Err(
+                "set LIBERADO_VAPID_PUBLIC_KEY, LIBERADO_VAPID_PRIVATE_KEY, LIBERADO_VAPID_SUBJECT"
+                    .into(),
+            );
+        }
+        if target.is_empty() || target == "sub:" {
+            return Err("no push subscriptions".into());
+        }
+        Ok(())
+    }
+
+    fn telegram_readiness(&self) -> std::result::Result<(), String> {
+        if self.telegram.is_none() {
+            return Err("reminder Telegram bot is not configured".into());
+        }
+        Ok(())
+    }
+
+    async fn deliver_channel(
+        &self,
+        channel: DeliveryChannel,
+        batch: &DeliveryBatch,
+    ) -> DeliveryOutcome {
+        match channel {
+            DeliveryChannel::WebPush => self.deliver_webpush(batch).await,
+            DeliveryChannel::Telegram => self.deliver_telegram(batch).await,
+            DeliveryChannel::Matrix => {
+                DeliveryOutcome::Unconfigured("matrix reminders are disabled".into())
+            }
+        }
+    }
+
     async fn deliver_webpush(&self, batch: &DeliveryBatch) -> DeliveryOutcome {
         let Some(keys) = self.vapid.as_ref() else {
             return DeliveryOutcome::Unconfigured(
