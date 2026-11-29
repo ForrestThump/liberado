@@ -283,6 +283,7 @@ async fn assemble_daemon(
     let dispatcher_capabilities = config.policy.capabilities_for("dispatcher");
 
     let outbox = daemon.outbox();
+    let outbox_for_life = outbox.clone();
     let outbox_delivery = daemon.outbox_delivery();
 
     let state = Arc::new(AppState {
@@ -319,6 +320,7 @@ async fn assemble_daemon(
         outbox,
         outbox_delivery,
         spending: None,
+        life: open_life_service(&vault_path, outbox_for_life, &config).await,
     });
 
     channels::spawn_configured_channels(
@@ -337,6 +339,25 @@ async fn assemble_daemon(
 
     let app = build_app_router(&state, &guard);
     Ok((daemon_handle, app, state))
+}
+
+async fn open_life_service(
+    vault_path: &str,
+    outbox: Option<Arc<liberado_outbox::Outbox>>,
+    config: &liberado_config::Config,
+) -> Option<Arc<liberado_life::LifeService>> {
+    match liberado_vault::Vault::open("liberado-life", vault_path).await {
+        Ok(vault) => Some(Arc::new(liberado_life::LifeService::new(
+            vault,
+            outbox,
+            config.topology.life.clone(),
+            config.topology.timezone.clone(),
+        ))),
+        Err(err) => {
+            tracing::warn!(error = %err, vault_path, "failed to open life vault service");
+            None
+        }
+    }
 }
 
 /// The converged Session store (S5′ / D7): ONE store under `<data_dir>/sessions/`, handed to

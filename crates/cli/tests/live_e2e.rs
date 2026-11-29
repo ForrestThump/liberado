@@ -901,6 +901,242 @@ async fn assert_live_webui_if_available(client: &Client, daemon: &LiveDaemon) {
     );
 }
 
+fn ensure_sibling_bin(name: &str) -> PathBuf {
+    let exe_name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    let liberado = PathBuf::from(env!("CARGO_BIN_EXE_liberado"));
+    let sibling = liberado.parent().unwrap().join(exe_name);
+    if sibling.is_file() {
+        return sibling;
+    }
+    let status = Command::new("cargo")
+        .args(["build", "--locked", "--bin", name])
+        .current_dir(workspace_root())
+        .status()
+        .unwrap_or_else(|e| panic!("invoke cargo build for {name}: {e}"));
+    assert!(
+        status.success() && sibling.is_file(),
+        "failed to build {name} at {}",
+        sibling.display()
+    );
+    sibling
+}
+
+async fn post_life_mcp(client: &Client, daemon: &LiveDaemon, body: Value) -> Value {
+    let agent = format!("Bearer {AGENT_TOKEN}");
+    let resp = client
+        .post(daemon.url("/mcp/life"))
+        .header(AUTHORIZATION, &agent)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    resp.json().await.unwrap()
+}
+
+async fn assert_life_http_mcp_five_domains(client: &Client, daemon: &LiveDaemon) -> String {
+    let init = post_life_mcp(
+        client,
+        daemon,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+    )
+    .await;
+    assert_eq!(init["result"]["serverInfo"]["name"], "liberado-life");
+
+    let list = post_life_mcp(
+        client,
+        daemon,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    )
+    .await;
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 13);
+
+    // 1) Task create + snooze via Streamable HTTP MCP.
+    let task_res = post_life_mcp(
+        client,
+        daemon,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "life_create_task",
+                "arguments": {
+                    "text": "Review live MCP task",
+                    "due_date": "2026-12-01",
+                    "idempotency_key": "e2e-life-task"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(task_res["result"]["isError"], false);
+    let task_id = task_res["result"]["structuredContent"]["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 2) Durable reminder via Streamable HTTP MCP.
+    let rem_res = post_life_mcp(
+        client,
+        daemon,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "life_create_reminder",
+                "arguments": {
+                    "title": "Evening stretch",
+                    "due_at": "2026-12-01T23:00:00Z",
+                    "channel": "telegram",
+                    "idempotency_key": "e2e-life-rem"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(rem_res["result"]["isError"], false);
+
+    // 3) Habit check-in, 4) Event create, 5) Daily note append.
+    for (id, name, arguments) in [
+        (
+            5,
+            "life_checkin_habit",
+            json!({"habit": "Hydrate", "date": "2026-11-29", "note": "2L"}),
+        ),
+        (
+            6,
+            "life_create_event",
+            json!({"title": "Team Sync", "date": "2026-12-02", "start_time": "10:00"}),
+        ),
+        (
+            7,
+            "life_append_daily_note",
+            json!({"text": "- Verified live MCP", "date": "2026-11-29", "heading": "Notes", "idempotency_key": "e2e-daily-1"}),
+        ),
+    ] {
+        let out = post_life_mcp(
+            client,
+            daemon,
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            }),
+        )
+        .await;
+        assert_eq!(out["result"]["isError"], false, "{name} failed: {out}");
+    }
+
+    task_id
+}
+
+fn assert_life_stdio_mcp_bridge(daemon: &LiveDaemon, expected_task_id: &str) {
+    use std::io::{BufRead, BufReader, Write};
+
+    let bin = ensure_sibling_bin("liberado-life-mcp");
+    let mut child = Command::new(&bin)
+        .env("LIBERADO_SERVER", &daemon.origin)
+        .env("LIBERADO_API_TOKEN", AGENT_TOKEN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn liberado-life-mcp");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "live-e2e", "version": "0.1.0" }
+        }
+    });
+    writeln!(stdin, "{init}").unwrap();
+    stdin.flush().unwrap();
+    let mut line = String::new();
+    let n = reader.read_line(&mut line).unwrap();
+    assert!(n > 0, "expected initialize response from liberado-life-mcp");
+    let init_resp: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(init_resp["id"], 1, "unexpected init_resp: {init_resp}");
+    assert_eq!(
+        init_resp["result"]["serverInfo"]["name"], "liberado-life",
+        "unexpected init_resp: {init_resp}"
+    );
+    line.clear();
+
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "life_list_tasks", "arguments": { "status": "open" } }
+        })
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+    let n2 = reader.read_line(&mut line).unwrap();
+    assert!(n2 > 0, "expected stdio life_list_tasks response");
+    let tasks_resp: Value = serde_json::from_str(line.trim()).unwrap();
+    line.clear();
+
+    writeln!(
+        stdin,
+        "{}",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "life_read_daily_note", "arguments": { "date": "2026-11-29" } }
+        })
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+    let n3 = reader.read_line(&mut line).unwrap();
+    assert!(n3 > 0, "expected stdio life_read_daily_note response");
+    let daily_resp: Value = serde_json::from_str(line.trim()).unwrap();
+    drop(stdin);
+    let _ = child.wait();
+
+    assert_eq!(tasks_resp["id"], 2, "unexpected tasks_resp: {tasks_resp}");
+    let tasks_text = tasks_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        tasks_text.contains(expected_task_id),
+        "stdio bridge did not see HTTP-MCP created task {expected_task_id}: resp={tasks_resp}"
+    );
+
+    assert_eq!(daily_resp["id"], 3, "unexpected daily_resp: {daily_resp}");
+    let daily_text = daily_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        daily_text.contains("Verified live MCP"),
+        "stdio bridge did not see HTTP-MCP daily note append: {daily_text}"
+    );
+}
+
 #[tokio::test]
 async fn live_daemon_http_auth_outbox_mcp_and_webui_e2e() {
     let daemon = LiveDaemon::start().await;
@@ -912,5 +1148,7 @@ async fn live_daemon_http_auth_outbox_mcp_and_webui_e2e() {
     assert_auth_and_csrf_bands(&client, &daemon).await;
     assert_outbox_and_reminder_routes(&client, &daemon).await;
     assert_real_mcp_tool_call(&client, &daemon).await;
+    let life_task_id = assert_life_http_mcp_five_domains(&client, &daemon).await;
+    assert_life_stdio_mcp_bridge(&daemon, &life_task_id);
     assert_live_webui_if_available(&client, &daemon).await;
 }

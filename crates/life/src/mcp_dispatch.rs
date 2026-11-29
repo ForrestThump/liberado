@@ -1,0 +1,377 @@
+//! Canonical MCP tool definitions and dispatch shared by the Streamable HTTP `/mcp/life`
+//! endpoint and aligned 1:1 with the `liberado-life-mcp` stdio bridge.
+
+use liberado_common::WriteProvenance;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::daily::AppendDailyNoteRequest;
+use crate::error::{LifeError, LifeResult};
+use crate::events::{CreateEventRequest, ListEventsQuery};
+use crate::habits::CheckinHabitRequest;
+use crate::reminders::{CreateReminderRequest, ListRemindersQuery, SnoozeReminderRequest};
+use crate::store::LifeService;
+use crate::tasks::{CompleteTaskRequest, CreateTaskRequest, ListTasksQuery, SnoozeTaskRequest};
+
+pub const LIFE_MCP_SERVER_NAME: &str = "liberado-life";
+pub const LIFE_MCP_SERVER_VERSION: &str = "0.1.0";
+
+/// JSON-RPC `tools/list` schema descriptors for all 12 life tools.
+pub fn tool_schemas() -> Vec<Value> {
+    vec![
+        tool_def(
+            "life_list_tasks",
+            "List Obsidian tasks from the vault with stable ^lib- IDs.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "status": { "type": "string", "enum": ["open", "done", "all"] },
+                    "note_path": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
+                }
+            }),
+        ),
+        tool_def(
+            "life_create_task",
+            "Create a new Obsidian task with a stable ^lib- block ID (idempotent when idempotency_key is provided).",
+            json!({
+                "type": "object",
+                "required": ["text"],
+                "properties": {
+                    "text": { "type": "string" },
+                    "due_date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "scheduled_date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "priority": { "type": "string", "enum": ["highest", "high", "medium", "normal", "low", "lowest"] },
+                    "note_path": { "type": "string" },
+                    "idempotency_key": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_complete_task",
+            "Mark an Obsidian task done by its stable ^lib- ID and stamp its completion date.",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "note_path": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_snooze_task",
+            "Reschedule an Obsidian task's due date by its stable ^lib- ID.",
+            json!({
+                "type": "object",
+                "required": ["id", "due_date"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "due_date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "note_path": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_list_reminders",
+            "List durable reminders and delivery counts from the Liberado outbox.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "status": { "type": "string", "enum": ["pending", "all"] },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+                }
+            }),
+        ),
+        tool_def(
+            "life_create_reminder",
+            "Queue a durable reminder in the Liberado outbox (survives daemon restart).",
+            json!({
+                "type": "object",
+                "required": ["title", "due_at"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "body": { "type": "string" },
+                    "due_at": { "type": "string", "description": "RFC 3339 UTC timestamp" },
+                    "channel": { "type": "string", "enum": ["webpush", "telegram", "matrix"] },
+                    "target": { "type": "string" },
+                    "idempotency_key": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_snooze_reminder",
+            "Snooze an existing outbox reminder by a number of minutes (1..10080).",
+            json!({
+                "type": "object",
+                "required": ["id", "minutes"],
+                "properties": {
+                    "id": { "type": "integer" },
+                    "minutes": { "type": "integer", "minimum": 1, "maximum": 10080 }
+                }
+            }),
+        ),
+        tool_def(
+            "life_list_habits",
+            "List tracked habits and their current/longest streaks from Obsidian.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "date": { "type": "string", "description": "Optional YYYY-MM-DD reference date" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_checkin_habit",
+            "Record a daily habit check-in in Obsidian (idempotent per habit and date).",
+            json!({
+                "type": "object",
+                "required": ["habit"],
+                "properties": {
+                    "habit": { "type": "string" },
+                    "date": { "type": "string", "description": "Optional YYYY-MM-DD" },
+                    "note": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_list_events",
+            "List upcoming Full Calendar events from the Obsidian vault.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "from_date": { "type": "string", "description": "Optional YYYY-MM-DD" },
+                    "days": { "type": "integer", "minimum": 0, "maximum": 90 }
+                }
+            }),
+        ),
+        tool_def(
+            "life_create_event",
+            "Create a Full Calendar event note in the Obsidian vault.",
+            json!({
+                "type": "object",
+                "required": ["title", "date"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "end_date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "start_time": { "type": "string", "description": "HH:MM" },
+                    "end_time": { "type": "string", "description": "HH:MM" },
+                    "all_day": { "type": "boolean" },
+                    "notes": { "type": "string" },
+                    "idempotency_key": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_read_daily_note",
+            "Read the Obsidian daily note for today or a specified YYYY-MM-DD date.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "date": { "type": "string", "description": "Optional YYYY-MM-DD" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_append_daily_note",
+            "Append text to the Obsidian daily note (optionally under a ## heading and idempotent via idempotency_key).",
+            json!({
+                "type": "object",
+                "required": ["text"],
+                "properties": {
+                    "text": { "type": "string" },
+                    "date": { "type": "string", "description": "Optional YYYY-MM-DD" },
+                    "heading": { "type": "string" },
+                    "idempotency_key": { "type": "string" }
+                }
+            }),
+        ),
+    ]
+}
+
+/// Dispatch one MCP tool invocation against [`LifeService`].
+pub async fn dispatch_tool(
+    service: &LifeService,
+    name: &str,
+    args: Value,
+    provenance: &WriteProvenance,
+) -> LifeResult<Value> {
+    let args = if args.is_null() { json!({}) } else { args };
+    if let Some(res) = dispatch_task_tool(service, name, &args, provenance).await {
+        return res;
+    }
+    if let Some(res) = dispatch_reminder_tool(service, name, &args) {
+        return res;
+    }
+    if let Some(res) = dispatch_habit_or_event_tool(service, name, &args, provenance).await {
+        return res;
+    }
+    if let Some(res) = dispatch_daily_tool(service, name, &args, provenance).await {
+        return res;
+    }
+    Err(LifeError::NotFound(format!("unknown life tool '{name}'")))
+}
+
+async fn dispatch_task_tool(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> Option<LifeResult<Value>> {
+    Some(match name {
+        "life_list_tasks" => {
+            let query: ListTasksQuery = match parse_args(args) {
+                Ok(q) => q,
+                Err(err) => return Some(Err(err)),
+            };
+            service.list_tasks(&query).await.and_then(to_value)
+        }
+        "life_create_task" => {
+            let req: CreateTaskRequest = match parse_args(args) {
+                Ok(r) => r,
+                Err(err) => return Some(Err(err)),
+            };
+            service
+                .create_task(&req, provenance)
+                .await
+                .and_then(to_value)
+        }
+        "life_complete_task" => {
+            let id = match required_string(args, "id") {
+                Ok(id) => id,
+                Err(err) => return Some(Err(err)),
+            };
+            let req: CompleteTaskRequest = match parse_args(args) {
+                Ok(r) => r,
+                Err(err) => return Some(Err(err)),
+            };
+            service
+                .complete_task(&id, &req, provenance)
+                .await
+                .and_then(to_value)
+        }
+        "life_snooze_task" => {
+            let id = match required_string(args, "id") {
+                Ok(id) => id,
+                Err(err) => return Some(Err(err)),
+            };
+            let req: SnoozeTaskRequest = match parse_args(args) {
+                Ok(r) => r,
+                Err(err) => return Some(Err(err)),
+            };
+            service
+                .snooze_task(&id, &req, provenance)
+                .await
+                .and_then(to_value)
+        }
+        _ => return None,
+    })
+}
+
+fn dispatch_reminder_tool(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+) -> Option<LifeResult<Value>> {
+    Some(match name {
+        "life_list_reminders" => parse_args::<ListRemindersQuery>(args)
+            .and_then(|q| service.list_reminders(&q))
+            .and_then(to_value),
+        "life_create_reminder" => parse_args::<CreateReminderRequest>(args)
+            .and_then(|r| service.create_reminder(&r))
+            .and_then(to_value),
+        "life_snooze_reminder" => required_i64(args, "id")
+            .and_then(|id| {
+                let req: SnoozeReminderRequest = parse_args(args)?;
+                service.snooze_reminder(id, &req)
+            })
+            .and_then(to_value),
+        _ => return None,
+    })
+}
+
+async fn dispatch_habit_or_event_tool(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> Option<LifeResult<Value>> {
+    Some(match name {
+        "life_list_habits" => {
+            let date = args.get("date").and_then(Value::as_str);
+            service.list_habits(date).await.and_then(to_value)
+        }
+        "life_checkin_habit" => match parse_args::<CheckinHabitRequest>(args) {
+            Ok(req) => service
+                .checkin_habit(&req, provenance)
+                .await
+                .and_then(to_value),
+            Err(err) => Err(err),
+        },
+        "life_list_events" => match parse_args::<ListEventsQuery>(args) {
+            Ok(query) => service.list_events(&query).await.and_then(to_value),
+            Err(err) => Err(err),
+        },
+        "life_create_event" => match parse_args::<CreateEventRequest>(args) {
+            Ok(req) => service
+                .create_event(&req, provenance)
+                .await
+                .and_then(to_value),
+            Err(err) => Err(err),
+        },
+        _ => return None,
+    })
+}
+
+async fn dispatch_daily_tool(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> Option<LifeResult<Value>> {
+    Some(match name {
+        "life_read_daily_note" => {
+            let date = args.get("date").and_then(Value::as_str);
+            service.read_daily_note(date).await.and_then(to_value)
+        }
+        "life_append_daily_note" => match parse_args::<AppendDailyNoteRequest>(args) {
+            Ok(req) => service
+                .append_daily_note(&req, provenance)
+                .await
+                .and_then(to_value),
+            Err(err) => Err(err),
+        },
+        _ => return None,
+    })
+}
+
+fn tool_def(name: &str, description: &str, input_schema: Value) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": input_schema,
+    })
+}
+
+fn parse_args<T: DeserializeOwned>(args: &Value) -> LifeResult<T> {
+    serde_json::from_value(args.clone())
+        .map_err(|err| LifeError::BadRequest(format!("invalid tool arguments: {err}")))
+}
+
+fn required_string(args: &Value, field: &str) -> LifeResult<String> {
+    args.get(field)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| LifeError::BadRequest(format!("missing required string field '{field}'")))
+}
+
+fn required_i64(args: &Value, field: &str) -> LifeResult<i64> {
+    args.get(field)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| LifeError::BadRequest(format!("missing required integer field '{field}'")))
+}
+
+fn to_value<T: serde::Serialize>(val: T) -> LifeResult<Value> {
+    serde_json::to_value(val).map_err(|err| LifeError::Internal(err.to_string()))
+}

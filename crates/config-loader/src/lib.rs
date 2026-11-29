@@ -42,14 +42,14 @@ pub use model::{
     CaptureTuning, ChatTuning, CodingAuthError, CodingWorkspaceAuth, CompactionSettings,
     CompactionTriggerSource, ConcurrencyTuning, Config, ConfigBuilder, ContextTuning,
     CredentialRef, CronDeliveryTuning, CronSchedule, DEFAULT_BIND, DispatchTuning, EnterKey, Grant,
-    HookConfig, MainAgentConfig, MaintenanceTuning, McpConfig, McpPoolingTuning, McpTransport,
-    ModelCompactionSettings, Policy, PoolConfig, ProjectConfig, ProviderFallback, ProviderProfile,
-    RemindersConfig, ResolvedProfile, RoleOverride, ScheduleTiming, SessionProfile,
-    ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig, ShepherdReviewConfig,
-    SubagentIsolation, TelegramApprovalsTuning, ToolImpact, Topology, Tuning, UnmappedPolicy,
-    VaultRemindersConfig, WEEKLY_SPENDING_JOB, WebAuthnConfig, WebUiConfig, WeeklySpendingConfig,
-    ZonePolicy, has_enabled_weekly_schedule, managed_binary_path, resolve_declared_zone,
-    weekly_open_clock,
+    HookConfig, LifeConfig, MainAgentConfig, MaintenanceTuning, McpConfig, McpPoolingTuning,
+    McpTransport, ModelCompactionSettings, Policy, PoolConfig, ProjectConfig, ProviderFallback,
+    ProviderProfile, RemindersConfig, ResolvedProfile, RoleOverride, ScheduleTiming,
+    SessionProfile, ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig,
+    ShepherdReviewConfig, SubagentIsolation, TelegramApprovalsTuning, ToolImpact, Topology, Tuning,
+    UnmappedPolicy, VaultRemindersConfig, WEEKLY_SPENDING_JOB, WebAuthnConfig, WebUiConfig,
+    WeeklySpendingConfig, ZonePolicy, has_enabled_weekly_schedule, managed_binary_path,
+    resolve_declared_zone, weekly_open_clock,
 };
 pub use source::{ConfigLoadError, ConfigSource};
 pub use validation::validate_merged_config;

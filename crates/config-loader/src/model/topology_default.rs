@@ -30,6 +30,7 @@ impl Default for Topology {
             schedules: Vec::new(),
             vault_reminders: super::VaultRemindersConfig::default(),
             weekly_spending: super::WeeklySpendingConfig::default(),
+            life: super::LifeConfig::default(),
             pools: Vec::new(),
             session_profiles: Vec::new(),
             projects: Vec::new(),

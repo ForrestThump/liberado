@@ -16,6 +16,7 @@ mod config_profile_provider;
 mod config_readonly_delegation;
 mod config_tuning_bounds;
 mod config_turn_budgets;
+mod life;
 mod policy;
 mod reminders;
 mod schedule_form;
@@ -31,6 +32,10 @@ pub use api::{ApiClientConfig, ApiConfig, CredentialRef, DEFAULT_BIND, WebAuthnC
 pub use builder::ConfigBuilder;
 pub use config::{CodingAuthError, CodingWorkspaceAuth, Config, GrantParts, ResolvedProfile};
 pub use config_builtin_editor::BUILTIN_AUTOMATION_EDITOR_PROFILE;
+pub use life::{
+    DEFAULT_CALENDAR_DIR, DEFAULT_DAILY_NOTE_PATTERN, DEFAULT_HABITS_FILE, DEFAULT_TASKS_INBOX,
+    LifeConfig,
+};
 pub use policy::{Grant, Policy, ZonePolicy};
 pub use reminders::{CatchUpPolicy, ReminderChannelsConfig, RemindersConfig};
 pub use schedule_form::ScheduleTiming;

@@ -28,6 +28,7 @@ liberado-telegram-approvals = { workspace = true }
 liberado-commands = { workspace = true }
 liberado-memory-store = { workspace = true, optional = true }
 liberado-vault = { workspace = true }
+liberado-life = { workspace = true }
 liberado-session = { workspace = true }
 liberado-session-store = { workspace = true }
 liberado-coder-agent = { workspace = true, optional = true }
@@ -54,6 +55,7 @@ axum = { version = "0.8", features = ["json"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "compression-gzip"] }
 tower = { version = "0.5", features = ["util"] }
 thiserror = { workspace = true }
+ulid = { workspace = true }
 webauthn-rs = "=0.5.5"
 sha2 = "=0.10.9"
 url = "2.5"

@@ -258,6 +258,53 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             "/api/goals/{id}/rewind",
             axum::routing::post(api::goals_rewind),
         )
+        // Obsidian-backed life domain REST API + Streamable HTTP MCP endpoint.
+        .route(
+            "/api/life/tasks",
+            axum::routing::get(api::life_list_tasks).post(api::life_create_task),
+        )
+        .route(
+            "/api/life/tasks/{id}/complete",
+            axum::routing::post(api::life_complete_task),
+        )
+        .route(
+            "/api/life/tasks/{id}/snooze",
+            axum::routing::post(api::life_snooze_task),
+        )
+        .route(
+            "/api/life/reminders",
+            axum::routing::get(api::life_list_reminders).post(api::life_create_reminder),
+        )
+        .route(
+            "/api/life/reminders/{id}/snooze",
+            axum::routing::post(api::life_snooze_reminder),
+        )
+        .route(
+            "/api/life/habits",
+            axum::routing::get(api::life_list_habits),
+        )
+        .route(
+            "/api/life/habits/checkin",
+            axum::routing::post(api::life_checkin_habit),
+        )
+        .route(
+            "/api/life/events",
+            axum::routing::get(api::life_list_events).post(api::life_create_event),
+        )
+        .route(
+            "/api/life/daily",
+            axum::routing::get(api::life_read_daily_note),
+        )
+        .route(
+            "/api/life/daily/append",
+            axum::routing::post(api::life_append_daily_note),
+        )
+        .route(
+            "/mcp/life",
+            axum::routing::post(api::life_mcp_post)
+                .get(api::life_mcp_get)
+                .delete(api::life_mcp_delete),
+        )
         .with_state(state.clone());
 
     let auth_guard_routes = Router::new()

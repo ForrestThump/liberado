@@ -48,7 +48,7 @@ pub use liberado_config_loader::{
     CaptureTuning, CodingAuthError, CodingWorkspaceAuth, CompactionSettings,
     CompactionTriggerSource, ConcurrencyTuning, Config, ConfigBuilder, ContextTuning,
     CredentialRef, CronSchedule, DEFAULT_BIND, DEFAULT_POOL, DispatchTuning, Grant, HookConfig,
-    MainAgentConfig, MaintenanceTuning, McpConfig, McpPoolingTuning, McpTransport,
+    LifeConfig, MainAgentConfig, MaintenanceTuning, McpConfig, McpPoolingTuning, McpTransport,
     ModelCompactionSettings, Policy, PoolConfig, ProjectConfig, ProviderFallback, ProviderProfile,
     RemindersConfig, ResolvedProfile, RoleOverride, ScheduleTiming, SessionProfile,
     ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig, ShepherdReviewConfig,

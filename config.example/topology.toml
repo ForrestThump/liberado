@@ -744,3 +744,10 @@ cached_input = 0.0028
 # rp_id = "homelab-node-ai.mermaid-halfbeak.ts.net"
 # origins = ["https://homelab-node-ai.mermaid-halfbeak.ts.net:8444"]
 # rp_name = "Liberado"
+
+# Optional: vault-relative paths for the five life domains (/api/life/*, /mcp/life, liberado-life-mcp).
+# [life]
+# tasks_inbox = "Tasks/Inbox.md"
+# habits_file = "Life/Habits/Habits.md"
+# calendar_dir = "calendar"
+# daily_note_pattern = "Journal/{YYYY}/{MM}/{DD}.md"

@@ -327,10 +327,18 @@ pub fn validate_merged_config(config: &Config) -> Result<(), ConfigLoadError> {
         validate_policy_secrets,
         validate_hook_secrets,
         validate_api,
+        validate_life,
     ] {
         validate(config)?;
     }
     Ok(())
+}
+
+fn validate_life(config: &Config) -> Result<(), ConfigLoadError> {
+    match config.topology.life.problems().first() {
+        Some(problem) => Err(validation_error(problem.clone())),
+        None => Ok(()),
+    }
 }
 
 /// Validate `[api]`: one source per credential, unique client names, no `*` origin.

@@ -48,9 +48,10 @@ test-t1:
     cargo test --locked -p liberado-server -- t1_conformance
 
 # Hermetic live E2E against a real `liberado` daemon, temp vault, temp `liberado.db`,
-# local mock OpenAI provider, real stdio MCP, and headless WebUI when built.
+# local mock OpenAI provider, real stdio MCPs (`chat-search` + `life`), HTTP `/mcp/life`,
+# and headless WebUI when built.
 e2e:
-    cargo build --locked --bin liberado --bin liberado-chat-search-mcp
+    cargo build --locked --bin liberado --bin liberado-chat-search-mcp --bin liberado-life-mcp
     cargo test --locked -p liberado-cli --test live_e2e -- --nocapture
 
 # ── Quality gates (what CI runs) ─────────────────────────────────────────────
