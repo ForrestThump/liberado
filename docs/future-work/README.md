@@ -19,7 +19,7 @@ Do not edit the tables by hand — update document frontmatter and re-run genera
 ## Active documents
 
 Only root documents with `status: active` appear here. Active means current:
-the roadmap, plus evidence later work has to read. Draft plans are not selectable.
+the roadmap (above), plus evidence later work has to read. Draft plans are not selectable.
 
 | Document | Kind | Domain | Authority |
 |------|------|--------|-----------|

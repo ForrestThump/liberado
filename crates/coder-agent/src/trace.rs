@@ -37,7 +37,7 @@ pub fn snapshot_events(events: &EventLog) -> Vec<CoderEvent> {
 /// that ceiling — including the `run_command` calls, which is where failures live.
 ///
 /// A constant rather than a setting, deliberately.
-/// `docs/future-work/coder-harness-reliability-2026-08.md` records seven settings that parsed,
+/// `docs/future-work/coder-harness-reliability-2026-08.md` records ten settings that parsed,
 /// validated and reached nothing because a consumer hardcoded a literal; `CoderRunConfig` is built
 /// by thirteen separate initializers, so an eighth knob here buys tunability nobody asked for at
 /// the cost of the exact failure that band F exists to stop. Raise this number if a real trace is

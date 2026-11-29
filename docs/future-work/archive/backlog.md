@@ -1,7 +1,7 @@
 ---
 kind: plan
 status: superseded
-authority: implementation
+authority: advisory
 domain: product
 canonical_for: implementation-backlog
 superseded_by: ../../roadmap.md
@@ -14,9 +14,9 @@ open_items: false
 
 # Backlog — implement in this order
 
-This file *was* the only queue from which an agent should select implementation work. It contains
-open work only. Code, tests, specifications, validation records, and git history describe work
-that has landed.
+This file *was* the only queue from which an agent should select implementation work. It listed
+open work only while it was active. Code, tests, specifications, validation records, and git history
+describe work that has landed.
 
 **Operator note (2026-11-01, historical).** One active track. Polish notifications fully before other substrate
 rows. **[#332](https://github.com/ForrestThump/liberado/pull/332)** (accounts + passkey login) is
@@ -24,8 +24,11 @@ in flight on another branch — the **last** accounts PR. Planned "PR3" (account
 notifications / conversations) is **dropped**; device identity is the push subscription, and
 outbox ack uses per-row tokens.
 
-While #332 is open, finish #332 only; do not start the notifications track or other rows here in
-parallel on `main`. **After #332 merges, take work only from [Active track — notifications](#active-track--notifications-polish-after-332)** until that track is daily-driver on Forrest's Pixel. Do not select rows from the October 2026 table below until then.
+While #332 was open, the instruction was to finish #332 only, and not to start the notifications
+track or other rows here in parallel on `main`. **After #332 merged, work was to be taken only from
+[Active track — notifications](#active-track--notifications-polish-after-332)** until that track was
+daily-driver on Forrest's Pixel. Rows from the October 2026 table below were not selected until
+then.
 
 The order below is the October 2026 merged roadmap: first-review steps 1–12, plus agent-runtime items
 A0–A10, in the slot-table order 1–14. The reviews are historical evidence:
@@ -33,12 +36,13 @@ A0–A10, in the slot-table order 1–14. The reviews are historical evidence:
 - [2026-10-opus-review.md](../../reviews/2026-10-opus-review.md)
 - [2026-10-opus-agent-runtime.md](../../reviews/2026-10-opus-agent-runtime.md)
 
-Where a review and this file disagree, this file wins. The first review's step 3 says "cut the
-gate tax". This queue does not. Use the step 3 title in the table.
+Where a review and this file disagree, this file used to win. The first review's step 3 says "cut the
+gate tax". This queue did not. Use the step 3 title in the table.
 
-When no dated operator note overrides selection, take the first open row whose dependency is met
-and that is not already in progress. Do not choose a later row because it is easier. Use one item
-per PR. Before implementation, verify the item against current code and recent git history.
+When no dated operator note overrides selection, the rule was to take the first open row whose
+dependency is met and that is not already in progress. Do not choose a later row because it is
+easier. Use one item per PR. Before implementation, verify the item against current code and
+recent git history.
 
 **A0 is in progress.** The pull request is "fix: runtime authority defects (A0)", on branch
 `fix/runtime-authority-a0`. Do not open a second branch for A0a, A0b, or A0c.
@@ -91,7 +95,7 @@ days before opening the next step.
 
 ## Implementation order
 
-**Deferred** while the [notifications track](#active-track--notifications-polish-after-332) is active (2026-11-01). Resume at order 1 when that track is daily-driver.
+**Deferred** while the [notifications track](#active-track--notifications-polish-after-332) was active (2026-11-01). The order was to resume at order 1 when that track was daily-driver.
 
 | Order | Item | Dependency |
 |---:|---|---|
@@ -289,7 +293,7 @@ This is fallback only. For chat, remove one model role. The face calls a small p
 
 **A9 done when,** after it unparks: a three-agent room answers one human message in at most 2 rounds, with no unbounded replies. Mention routing, 2 rounds, `NO_REPLY`, and a Matrix room with puppets. Jev routing is optional and confidence-gated.
 
-`docs/future-work/archive/direction.md` still records the 2026-10-18 decision to build an unpolished Jev prototype, off by default. This queue parks that prototype at A9. Agents selected work from this file; the current queue is [docs/roadmap.md](../../roadmap.md).
+`docs/future-work/archive/direction.md` still records the 2026-10-18 decision to build an unpolished Jev prototype, off by default. This queue parked that prototype at A9. Agents selected work from this file; the current queue is [docs/roadmap.md](../../roadmap.md).
 
 ### Shorten AGENTS.md
 

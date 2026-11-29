@@ -150,7 +150,7 @@ fn generate_future_work_readme(docs: &[Document]) -> String {
         "| [archive/](archive/README.md) | Finished plans, closed audits — **not current truth** |",
         "| [CATALOG.md](../CATALOG.md) | Repository-wide document catalog |", "", "## Active documents", "",
         "Only root documents with `status: active` appear here. Active means current:",
-        "the roadmap, plus evidence later work has to read. Draft plans are not selectable.", "",
+        "the roadmap (above), plus evidence later work has to read. Draft plans are not selectable.", "",
         "| Document | Kind | Domain | Authority |", "|------|------|--------|-----------|",
     ].into_iter().map(str::to_owned).collect::<Vec<_>>();
     if active.is_empty() {

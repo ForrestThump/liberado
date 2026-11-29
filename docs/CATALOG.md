@@ -42,7 +42,7 @@ Authority model: [doc-authority.md](spec/reference/doc-authority.md).
 | [docs/future-work/2026-11-20-architecture-direction-mcp-handoff-brief.md](future-work/2026-11-20-architecture-direction-mcp-handoff-brief.md) | plan | draft | advisory | product | architecture-direction-mcp-handoff-brief |
 | [docs/future-work/README.md](future-work/README.md) | index | active | advisory | — | — |
 | [docs/future-work/archive/acp-bridge-completion-roadmap.md](future-work/archive/acp-bridge-completion-roadmap.md) | plan | superseded | advisory | acp | acp-bridge-completion |
-| [docs/future-work/archive/backlog.md](future-work/archive/backlog.md) | plan | superseded | implementation | product | implementation-backlog |
+| [docs/future-work/archive/backlog.md](future-work/archive/backlog.md) | plan | superseded | advisory | product | implementation-backlog |
 | [docs/future-work/archive/chat-search-plan.md](future-work/archive/chat-search-plan.md) | plan | implemented | advisory | chat | chat-search |
 | [docs/future-work/archive/daemon-pr-review-coupling-pass.md](future-work/archive/daemon-pr-review-coupling-pass.md) | finding | historical | advisory | coding-control-plane | daemon-pr-review-coupling-pass |
 | [docs/future-work/archive/daemon-pr-review-kickoff-grok46-critique.md](future-work/archive/daemon-pr-review-kickoff-grok46-critique.md) | finding | historical | advisory | coding-control-plane | daemon-pr-review-kickoff-grok46-critique |

@@ -142,19 +142,29 @@ Forrest placed these here.
 
 - **WebUI jump-to-bottom button.**
 
-### Small ops items (from Liberado Maintainer)
+### Small ops items
 
-- `topology.toml` permissions: `chmod 600`.
-- Backup pruning.
-- Schedule-writer backups.
-- A boot topology snapshot.
+Recorded from an operator review on 2026-11-26. This repository has no issue tracker, so each
+item names the file where the work lands.
+
+- `topology.toml` permissions: `chmod 600`. The file is
+  [`deploy/homelab/config/topology.toml`](../deploy/homelab/config/topology.toml).
+- Backup pruning. The schedule writer writes a `topology.toml.bak-<stamp>` file beside the
+  original on every edit, and nothing removes the old ones
+  ([`crates/config/src/schedule_write.rs`](../crates/config/src/schedule_write.rs)).
+- Schedule-writer backups. The write path is
+  [`crates/config/src/schedule_write.rs`](../crates/config/src/schedule_write.rs).
+- A boot topology snapshot. The topology is read from disk at load time by
+  [`crates/config/src/lib.rs`](../crates/config/src/lib.rs).
 - The flaky test `execute_direct_building_line_is_emitted_at_info_level`
   ([crates/orchestrator/src/lib.rs](../crates/orchestrator/src/lib.rs)).
-- `query_frontmatter_sql` fails with *"SQL feature not enabled"*.
+- `query_frontmatter_sql` fails with *"SQL feature not enabled"*. The tool is in the bundled
+  vault list ([crates/common/src/bundled_vault.rs](../crates/common/src/bundled_vault.rs)).
 - `.trash/` is indexed. The reminder vault walk already skips `.trash`
   ([crates/daemon/src/vault_pings/walk.rs](../crates/daemon/src/vault_pings/walk.rs)); the
   TurboVault index behaviour was not verified.
-- A detached `~/homelab/liberado` checkout makes `setup.sh` exit 1.
+- A detached `~/homelab/liberado` checkout makes `setup.sh` exit 1
+  ([deploy/homelab/setup.sh](../deploy/homelab/setup.sh)).
 
 ### Quality-gate gaps (open code items)
 
