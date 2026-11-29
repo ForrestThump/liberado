@@ -6,6 +6,7 @@ const {
   chromeLaunchArgs,
   retryChromeStartup,
   clientShellPath,
+  parseLiveOptions,
 } = require('./webui-smoke.js');
 
 test('a late Chrome answer is accepted', async () => {
@@ -100,4 +101,16 @@ test('a project or notification path is the app shell', () => {
   assert.equal(clientShellPath('/notifications/7'), true);
   assert.equal(clientShellPath('/wasm/liberado-webui_bg.wasm'), false);
   assert.equal(clientShellPath('/index.html'), false);
+});
+
+test('live options parse origin and token or return null in stub mode', () => {
+  assert.equal(parseLiveOptions([]), null);
+  assert.deepEqual(
+    parseLiveOptions(['--live-origin', 'http://127.0.0.1:43123/', '--token', 'secret-tok']),
+    { origin: 'http://127.0.0.1:43123', token: 'secret-tok', port: 43123 },
+  );
+  assert.throws(
+    () => parseLiveOptions(['--live-origin', 'http://127.0.0.1:43123']),
+    /requires --token/,
+  );
 });

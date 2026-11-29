@@ -5,7 +5,9 @@
  * Serves the dx release `public/` tree with stub `/api/*` handlers, drives the Notifications
  * flow over CDP, and fails on wasm-bindgen console noise or uncaught runtime exceptions.
  *
- * Usage: node scripts/webui-smoke.js [--bundle <path>] [--chrome <path>]
+ * Usage:
+ *   node scripts/webui-smoke.js [--bundle <path>] [--chrome <path>]
+ *   node scripts/webui-smoke.js --live-origin http://127.0.0.1:<port> --token <human-token> [--chrome <path>]
  */
 
 const http = require('node:http');
@@ -21,10 +23,45 @@ const opt = (name, fallback) => {
   return i !== -1 && argv[i + 1] ? argv[i + 1] : fallback;
 };
 
+function parseLiveOptions(args) {
+  const read = (name) => {
+    const i = args.indexOf(name);
+    return i !== -1 && args[i + 1] ? args[i + 1] : null;
+  };
+  const liveOrigin = read('--live-origin');
+  const token = read('--token');
+  if (!liveOrigin) {
+    return null;
+  }
+  const normalized = liveOrigin.replace(/\/+$/, '');
+  const parsed = new URL(normalized);
+  if (!token || !token.trim()) {
+    throw new Error('--live-origin requires --token <human-token>');
+  }
+  const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
+  return { origin: normalized, token: token.trim(), port };
+}
+
+function defaultChromePath() {
+  if (process.env.CHROME_BIN) {
+    return process.env.CHROME_BIN;
+  }
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+          'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+          'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+        ]
+      : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  return candidates.find((p) => fs.existsSync(p)) || candidates[0];
+}
+
 const BUNDLE = path.resolve(
   opt('--bundle', path.join(ROOT, 'target/dx/liberado-webui/release/web/public')),
 );
-const CHROME = opt('--chrome', process.env.CHROME_BIN || '/usr/bin/google-chrome');
+const CHROME = opt('--chrome', defaultChromePath());
 const VAPID_PUBLIC =
   'BEl62iUYgUihx49k1uTU32m-Yo3e_hQpQ5YkN8jS8M8r9s6k1uTU32m-Yo3e_hQpQ5YkN8jS8M8';
 
@@ -71,7 +108,13 @@ function smokePushShimSource() {
         endpoint: endpoint,
         getKey: function() { return new Uint8Array([4, 5, 6]); },
         toJSON: function() {
-          return { endpoint: endpoint, keys: { p256dh: 'c256', auth: 'auth' } };
+          return {
+            endpoint: endpoint,
+            keys: {
+              p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+              auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+            },
+          };
         },
         unsubscribe: async function() {
           setSubscribed(false);
@@ -2259,6 +2302,254 @@ async function runScenario(origin, debugPort, stubState, waitOpts) {
   cdp.close();
 }
 
+async function runLiveAuthLoginPhase(cdp, token) {
+  await waitFor(
+    cdp,
+    `(function(){
+      const t = document.querySelector('.login-page .grok-page-title');
+      return t && t.textContent.includes('Sign in to Liberado');
+    })()`,
+    'styled login page against live daemon',
+    20_000,
+  );
+
+  const tokenFieldVisible = await evalBool(cdp, `!!document.querySelector('.login-gate-input')`);
+  if (!tokenFieldVisible) {
+    await clickAssert(
+      cdp,
+      `(function(){
+        const btn = document.querySelector('.login-token-toggle');
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`,
+      'Use emergency token',
+    );
+    await waitFor(cdp, `!!document.querySelector('.login-gate-input')`, 'emergency token field');
+  }
+
+  await cdp.send('Runtime.evaluate', {
+    expression: `(function(){
+      const input = document.querySelector('.login-gate-input');
+      if (!input) return false;
+      input.focus();
+      return true;
+    })()`,
+  });
+  await cdp.send('Input.insertText', { text: token });
+  await sleep(200);
+
+  await clickAssert(
+    cdp,
+    `(function(){
+      const buttons = [...document.querySelectorAll('.login-gate-card button')];
+      const signIn = buttons.find((b) => (b.textContent || '').trim() === 'Sign in');
+      if (!signIn) return false;
+      signIn.click();
+      return true;
+    })()`,
+    'Sign in with human token',
+  );
+
+  await waitFor(
+    cdp,
+    `(function(){
+      if (document.querySelector('.phone-menu-fab, .sidebar-menu-btn')) return true;
+      const t = document.querySelector('.grok-page-title');
+      return !!(t && t.textContent.includes('Add a passkey'));
+    })()`,
+    'authenticated app shell or passkey prompt',
+    20_000,
+  );
+
+  const sawEnrollPrompt = await evalBool(
+    cdp,
+    `(function(){
+      const t = document.querySelector('.grok-page-title');
+      return !!(t && t.textContent.includes('Add a passkey'));
+    })()`,
+  );
+  if (sawEnrollPrompt) {
+    await clickAssert(
+      cdp,
+      `(function(){
+        const buttons = [...document.querySelectorAll('button')];
+        const skip = buttons.find((b) => (b.textContent || '').trim() === 'Not now');
+        if (!skip) return false;
+        skip.click();
+        return true;
+      })()`,
+      'Not now on passkey prompt',
+    );
+  }
+
+  await waitFor(
+    cdp,
+    `!!document.querySelector('.phone-menu-fab, .sidebar-menu-btn')`,
+    'live main app after login',
+    20_000,
+  );
+}
+
+async function runLiveScenario(origin, debugPort, token, waitOpts) {
+  const cdp = await connectCdp(debugPort, origin, waitOpts);
+
+  cdp.onEvent((msg) => {
+    if (msg.method === 'Network.responseReceived') {
+      const status = msg.params.response.status;
+      if (status === 404) {
+        notFoundUrls.push(msg.params.response.url);
+      }
+    }
+    if (msg.method === 'Runtime.exceptionThrown') {
+      const text = msg.params.exceptionDetails.text || '';
+      const desc = msg.params.exceptionDetails.exception?.description || text;
+      fail(`Runtime.exceptionThrown: ${desc}`);
+    }
+    if (msg.method === 'Log.entryAdded') {
+      const entry = msg.params.entry;
+      if (entry.level === 'error') {
+        const line = entry.text || '';
+        consoleErrors.push(line);
+        if (line.includes('wasm-bindgen')) {
+          fail(`console error contains wasm-bindgen: ${line}`);
+        }
+      }
+    }
+  });
+
+  await cdp.send('Runtime.enable');
+  await cdp.send('Log.enable');
+  await cdp.send('Page.enable');
+  await cdp.send('Network.enable');
+  await installSmokePushShim(cdp);
+  await ensureNotificationsGranted(cdp, origin);
+
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 412,
+    height: 915,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+
+  await cdp.send('Page.navigate', { url: `${origin}/` });
+  await sleep(1500);
+  await ensureNotificationsGranted(cdp, origin);
+
+  await runLiveAuthLoginPhase(cdp, token);
+
+  await openNotificationsFromHome(cdp);
+  await assertNotificationsLayout(cdp);
+  await clickAssert(
+    cdp,
+    `(function(){
+      const buttons = [...document.querySelectorAll('button')];
+      const enable = buttons.find((b) => b.textContent.includes('Turn on'));
+      if (!enable) return false;
+      enable.click();
+      return true;
+    })()`,
+    'Turn on push notifications against live daemon',
+  );
+  await waitFor(
+    cdp,
+    `[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Send test'))`,
+    'Send test button after live subscription POST',
+    15_000,
+  );
+  await clickAssert(
+    cdp,
+    `(function(){
+      const buttons = [...document.querySelectorAll('button')];
+      const testBtn = buttons.find((b) => b.textContent.includes('Send test'));
+      if (!testBtn) return false;
+      testBtn.click();
+      return true;
+    })()`,
+    'Send test against live daemon',
+  );
+  await waitFor(
+    cdp,
+    `${notificationsMessageExpr()}.includes('Test queued for this device')`,
+    'live push test queued notice',
+    15_000,
+  );
+  await assertNotificationsPill(cdp, 'On');
+  await assertNoNotificationsError(cdp, 'live notifications flow');
+
+  await clickAssert(
+    cdp,
+    `(function(){
+      const btn = document.querySelector('.phone-menu-fab') || document.querySelector('.sidebar-menu-btn');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`,
+    'menu before Projects',
+  );
+  await sleep(400);
+  await clickAssert(
+    cdp,
+    `(function(){
+      const row = document.querySelector('button[aria-label="Projects"]');
+      if (!row) return false;
+      row.click();
+      return true;
+    })()`,
+    'Projects nav',
+  );
+  await waitFor(
+    cdp,
+    `!!document.querySelector('button.project-fab[aria-label="New project"]')`,
+    'live Projects page',
+    15_000,
+  );
+  await clickAssert(
+    cdp,
+    `(function(){
+      const fab = document.querySelector('button.project-fab[aria-label="New project"]');
+      if (!fab) return false;
+      fab.click();
+      return true;
+    })()`,
+    'New project button on live daemon',
+  );
+  await waitFor(
+    cdp,
+    `document.activeElement && document.activeElement.id === 'new-project-name'`,
+    'live new project dialog',
+    10_000,
+  );
+  await evalBool(
+    cdp,
+    `(function(){
+      const input = document.getElementById('new-project-name');
+      if (!input) return false;
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      set.call(input, 'Live E2E Project');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+      return true;
+    })()`,
+  );
+  await waitFor(
+    cdp,
+    `(function(){
+      const title = document.querySelector('.project-page .grok-page-title');
+      return !!(title && title.textContent.includes('Live E2E Project'));
+    })()`,
+    'created Live E2E Project page',
+    15_000,
+  );
+
+  const banner = await evalBool(cdp, `!!document.getElementById('liberado-panic-banner')`);
+  if (banner) {
+    fail('panic banner appeared during live daemon WebUI flow');
+  }
+
+  cdp.close();
+}
+
 function reportNotFoundUrls() {
   if (notFoundUrls.length === 0) {
     return;
@@ -2294,8 +2585,18 @@ async function main() {
     throw new Error(`Chrome not found at ${CHROME} (set CHROME_BIN)`);
   }
 
-  const stubState = createStubState();
-  const { server, port, origin } = await startStaticServer(stubState);
+  const live = parseLiveOptions(argv);
+  let server = null;
+  let stubState = null;
+  let origin;
+  let port;
+  if (live) {
+    origin = live.origin;
+    port = live.port;
+  } else {
+    stubState = createStubState();
+    ({ server, port, origin } = await startStaticServer(stubState));
+  }
   const debugPort = 9333 + (port % 1000);
   let active = null;
   const stopChrome = () => {
@@ -2307,7 +2608,9 @@ async function main() {
     active = null;
   };
   const cleanup = () => {
-    server.close();
+    if (server) {
+      server.close();
+    }
     stopChrome();
   };
   process.on('exit', cleanup);
@@ -2328,12 +2631,17 @@ async function main() {
       chrome.stdout.on('data', keepLog);
       chrome.stderr.on('data', keepLog);
       await sleep(1500);
-      await runScenario(origin, debugPort, stubState, {
+      const waitOpts = {
         alive: () => chrome.exitCode === null,
         deadMessage: () =>
           `Chrome exited (${chrome.exitCode}) before debug port ${debugPort} was ready.\n${chromeLog}`,
         detail: () => chromeLog,
-      });
+      };
+      if (live) {
+        await runLiveScenario(origin, debugPort, live.token, waitOpts);
+      } else {
+        await runScenario(origin, debugPort, stubState, waitOpts);
+      }
     });
   } finally {
     cleanup();
@@ -2368,4 +2676,5 @@ module.exports = {
   isChromeStartupFailure,
   retryChromeStartup,
   clientShellPath,
+  parseLiveOptions,
 };
