@@ -50,19 +50,22 @@ pub(crate) fn task_ping_message(root: &Path, limit: u32, today: Date) -> String 
     let config = load_tasks_config(root);
     let mut tasks = Vec::new();
     for (rel, text) in markdown_notes(root) {
-        collect_tasks(&rel, &text, today, &config, &mut tasks);
+        tasks.extend(collect_tasks(&rel, &text, today, &config));
     }
     tasks.sort_by(task_rank);
     render_tasks(&tasks, limit, today)
 }
 
-fn collect_tasks(
+/// The open tasks of one note, with the hierarchy of that note.
+///
+/// The list is the one the digest reads: an open task carries the task that
+/// holds it, the tasks that hold it, and the open tasks it holds.
+pub(crate) fn collect_tasks(
     rel: &str,
     text: &str,
     today: Date,
     config: &TasksConfig,
-    out: &mut Vec<OpenTask>,
-) {
+) -> Vec<OpenTask> {
     let parsed = parse_tasks_for_jobs(text);
     let mut open = Vec::new();
     for task in &parsed {
@@ -75,7 +78,7 @@ fn collect_tasks(
     for task in &mut open {
         add_hierarchy(task, &tree, &listed);
     }
-    out.extend(open);
+    open
 }
 
 pub(super) fn load_tasks_config(root: &Path) -> TasksConfig {

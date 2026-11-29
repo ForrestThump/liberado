@@ -10,7 +10,7 @@ use jiff::civil::Date;
 
 use super::task_ping_message;
 use super::task_tree::build_task_tree;
-use super::tasks::parse_tasks_for_jobs;
+use super::tasks::{OpenTask, collect_tasks, parse_tasks_for_jobs};
 use turbovault_plugin_tasks::TasksConfig;
 
 const TASKS_DATA: &str = r##"{"globalFilter":"#task","removeGlobalFilter":false}"##;
@@ -54,6 +54,14 @@ fn digest_of(body: &str) -> String {
 
 fn tasks_config() -> TasksConfig {
     TasksConfig::from_obsidian_data(TASKS_DATA.as_bytes()).expect("tasks config")
+}
+
+/// The open task with that text.
+fn task_named<'a>(tasks: &'a [OpenTask], text: &str) -> &'a OpenTask {
+    tasks
+        .iter()
+        .find(|task| task.text == text)
+        .unwrap_or_else(|| panic!("no task named {text:?}"))
 }
 
 #[test]
@@ -279,7 +287,8 @@ fn a_flat_task_digest_is_unchanged() {
 }
 
 /// The example from the pull request: a parent, a plain bullet, a child, and
-/// a grandchild.
+/// a grandchild. The whole digest is pinned here, so the spec and the code
+/// hold each other in place.
 #[test]
 fn the_dogfood_note_reads_as_documented() {
     let message = digest_of(
@@ -291,18 +300,69 @@ fn the_dogfood_note_reads_as_documented() {
 - [ ] Unrelated #task
 ",
     );
-    assert!(
-        message.contains("Book flights — due 2026-11-30 at 09:00 — under: Plan trip"),
-        "{message}"
+    assert_eq!(
+        message,
+        "Open tasks\n\n\
+1. Book flights — due 2026-11-30 at 09:00 — under: Plan trip — 1 subtask — Tasks/Home.md\n\
+2. Plan trip — due 2026-12-01 — 2 subtasks — Tasks/Home.md\n\
+3. Pick dates — under: Plan trip › Book flights — Tasks/Home.md\n\
+4. Unrelated — Tasks/Home.md\n\n\
+Reply in Liberado when you want one done."
     );
-    assert!(
-        message.contains("Pick dates — under: Plan trip › Book flights"),
-        "{message}"
+}
+
+/// An open task carries the task that holds it, and the tasks it holds.
+#[test]
+fn an_open_task_carries_its_parent_and_its_children() {
+    let note = "\
+- [ ] Plan trip #task 📅 2026-12-01
+    - [ ] Book flights #task 🕘 09:00 📅 2026-11-30
+        - [ ] Pick dates #task
+";
+    let tasks = collect_tasks("Tasks/Home.md", note, today(), &tasks_config());
+    let trip = task_named(&tasks, "Plan trip");
+    let flights = task_named(&tasks, "Book flights");
+    let dates = task_named(&tasks, "Pick dates");
+
+    let parent = flights.parent.as_ref().expect("Book flights has a parent");
+    assert_eq!(parent.text, "Plan trip");
+    assert_eq!(parent.line, 1);
+    assert_eq!(parent.path, "Tasks/Home.md");
+
+    assert_eq!(trip.children.len(), 1);
+    assert_eq!(trip.children[0].text, "Book flights");
+    assert_eq!(trip.children[0].line, 2);
+    assert_eq!(trip.children[0].path, "Tasks/Home.md");
+
+    assert_eq!(flights.children.len(), 1);
+    assert_eq!(flights.children[0].text, "Pick dates");
+    assert_eq!(flights.children[0].line, 3);
+
+    assert_eq!(
+        dates.parent.as_ref().expect("Pick dates has a parent").text,
+        "Book flights"
     );
-    assert!(
-        message.contains("Plan trip — due 2026-12-01 — 2 subtasks"),
-        "{message}"
-    );
+    assert_eq!(dates.ancestors.len(), 2);
+    assert_eq!(dates.ancestors[0].text, "Plan trip");
+    assert_eq!(dates.ancestors[1].text, "Book flights");
+}
+
+/// A parent whose only child is done holds no open task, so the digest says
+/// nothing about subtasks.
+#[test]
+fn a_parent_whose_only_child_is_done_shows_no_subtask_count() {
+    let note = "\
+- [ ] Parent #task
+    - [x] Done child #task
+";
+    let message = digest_of(note);
+    assert!(message.contains("1. Parent — Tasks/Home.md"), "{message}");
+    assert!(!message.contains("subtask"), "{message}");
+
+    let tasks = collect_tasks("Tasks/Home.md", note, today(), &tasks_config());
+    let parent = task_named(&tasks, "Parent");
+    assert!(parent.children.is_empty());
+    assert_eq!(parent.subtasks, 0);
 }
 
 /// The tree holds the parent, the children and the ancestors of every task.

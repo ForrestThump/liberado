@@ -2,7 +2,7 @@
 
 **Status**: Resolves Tier-3 Decision 14 (single source of truth for config / topology). Actionable.
 **Owner**: Shiloh Mangus
-**Last Updated**: October 16, 2026
+**Last Updated**: November 29, 2026
 **Related**:
 - `liberado-architecture-decisions.md` (Decision 14; Decision 10 secrets; Decision 4 policy)
 - Every companion spec contributes tunables (their "Tunables — single source of truth" tables)
@@ -409,8 +409,9 @@ plugin:
 - The parent of a task is the closest task that holds it.
 - Plain bullets, and checkboxes the global filter rejects, are skipped on the
   way up to that parent.
-- A heading ends the nesting. So does a line that is not a list item, at an
-  indent of its own or less.
+- A heading ends the nesting, at every level, even when the heading is
+  indented. So does a line that is not a list item, at an indent of its own or
+  less.
 - A fenced code block holds no list items.
 - The hierarchy never crosses a note.
 
@@ -421,9 +422,11 @@ The digest keeps the tasks flat, like Tasks does by default. A nested task is an
 entry of its own, in the same ranking as every other task. Two hints carry the
 structure:
 
-- a child entry ends with `under:` and the texts of its ancestors, outermost
+- a child entry carries `under:` and the texts of its ancestors, outermost
   first, for example `under: Plan trip › Book flights`;
 - a task that holds open tasks says how many, for example `2 subtasks`.
+
+The `under:` hint is cut at 80 characters, so it stays on one line.
 
 This note:
 
@@ -432,14 +435,16 @@ This note:
     - plain note bullet
     - [ ] Book flights #task 🕘 09:00 📅 2026-11-30
         - [ ] Pick dates #task
+- [ ] Unrelated #task
 ```
 
 reads as:
 
 ```text
-1. Book flights — due 2026-11-30 at 09:00 — under: Plan trip — Tasks/Trip.md
-2. Plan trip — due 2026-12-01 — 2 subtasks — Tasks/Trip.md
-3. Pick dates — under: Plan trip › Book flights — Tasks/Trip.md
+1. Book flights — due 2026-11-30 at 09:00 — under: Plan trip — 1 subtask — Tasks/Home.md
+2. Plan trip — due 2026-12-01 — 2 subtasks — Tasks/Home.md
+3. Pick dates — under: Plan trip › Book flights — Tasks/Home.md
+4. Unrelated — Tasks/Home.md
 ```
 
 A task without hierarchy reads exactly as it did before: no `under:` hint, and no
