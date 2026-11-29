@@ -238,6 +238,39 @@ impl TelegramNotifier {
         Ok(outbound_cards::message_id_from_body(&body))
     }
 
+    /// POST plain text to `sendMessage` with a request timeout and strict `"ok": true` body check.
+    ///
+    /// Used by the durable reminder outbox, where HTTP 200 with `"ok": false` or non-JSON must be
+    /// retried rather than marked delivered. Splits overlong messages on char boundaries and drops
+    /// the bot token from transport errors.
+    pub async fn send_verified_text(
+        &self,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<(), NotifyError> {
+        for chunk in split_telegram_chunks(text) {
+            let response = self
+                .client
+                .post(self.api_url("sendMessage"))
+                .timeout(timeout)
+                .json(&serde_json::json!({
+                    "chat_id": self.chat_id,
+                    "text": chunk,
+                }))
+                .send()
+                .await
+                .map_err(|e| {
+                    NotifyError::from(http_error::transport("Telegram request failed", e))
+                })?;
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            if !telegram_send_accepted(status, &body) {
+                return Err(NotifyError(format!("telegram {status}")));
+            }
+        }
+        Ok(())
+    }
+
     /// One callback update, when it is from the configured chat and the payload parses.
     fn inbound_from_callback(&self, cq: &serde_json::Value) -> Option<InboundEvent> {
         let message = cq.get("message");

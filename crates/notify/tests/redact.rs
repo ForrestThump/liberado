@@ -56,3 +56,14 @@ async fn getupdates_decode_error_hides_the_bot_token() {
     assert!(err.0.contains("Telegram getUpdates decode"), "{}", err.0);
     assert_token_absent(&err.0);
 }
+
+#[tokio::test]
+async fn send_verified_text_transport_error_hides_the_bot_token() {
+    let notifier = TelegramNotifier::new(TOKEN, "42").with_api_base("http://127.0.0.1:1/bot");
+    let err = notifier
+        .send_verified_text("reminder", std::time::Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(err.0.contains("Telegram request failed"), "{}", err.0);
+    assert_token_absent(&err.0);
+}

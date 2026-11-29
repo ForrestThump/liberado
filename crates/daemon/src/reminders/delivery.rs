@@ -1,12 +1,14 @@
 //! [`DeliverySink`] for the outbox worker.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use liberado_notify::TelegramNotifier;
+use liberado_notify::web_push::{self, PushDelivery, REMINDER_TTL};
 use liberado_outbox::{DeliveryBatch, DeliveryOutcome, DeliverySink, Outbox};
 
-use liberado_notify::telegram_send_accepted;
-use liberado_notify::web_push::{self, PushDelivery, REMINDER_TTL};
+const TELEGRAM_REMINDER_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct OutboxDelivery {
     outbox: Arc<Outbox>,
@@ -15,9 +17,7 @@ pub struct OutboxDelivery {
 }
 
 pub struct TelegramReminderSender {
-    token: String,
-    chat_id: String,
-    client: reqwest::Client,
+    notifier: TelegramNotifier,
 }
 
 impl OutboxDelivery {
@@ -49,47 +49,24 @@ impl OutboxDelivery {
 }
 
 impl TelegramReminderSender {
+    pub fn new(notifier: TelegramNotifier) -> Self {
+        Self { notifier }
+    }
+
     pub fn from_env() -> Option<Arc<Self>> {
         let token = std::env::var("LIBERADO_TELEGRAM_REMINDER_BOT_TOKEN").ok()?;
         let chat_id = std::env::var("LIBERADO_TELEGRAM_REMINDER_CHAT_ID").ok()?;
         if token.trim().is_empty() || chat_id.trim().is_empty() {
             return None;
         }
-        Some(Arc::new(Self {
-            token,
-            chat_id,
-            client: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .ok()?,
-        }))
-    }
-
-    pub fn ready(&self) -> bool {
-        true
+        Some(Arc::new(Self::new(TelegramNotifier::new(token, chat_id))))
     }
 
     async fn send(&self, text: &str) -> Result<(), String> {
-        let response = self
-            .client
-            .post(format!(
-                "https://api.telegram.org/bot{}/sendMessage",
-                self.token
-            ))
-            .json(&serde_json::json!({
-                "chat_id": self.chat_id,
-                "text": text,
-            }))
-            .send()
+        self.notifier
+            .send_verified_text(text, TELEGRAM_REMINDER_TIMEOUT)
             .await
-            .map_err(|err| err.to_string())?;
-        let status = response.status().as_u16();
-        let body = response.text().await.unwrap_or_default();
-        if telegram_send_accepted(status, &body) {
-            Ok(())
-        } else {
-            Err(format!("telegram {status}"))
-        }
+            .map_err(|err| err.to_string())
     }
 }
 

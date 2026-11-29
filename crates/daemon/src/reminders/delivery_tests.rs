@@ -172,3 +172,98 @@ fn web_push_payload_carries_outbox_id_and_kind() {
     assert_eq!(value["outbox_id"], 42);
     assert_eq!(value["url"], "/notifications/42");
 }
+
+fn sample_telegram_batch() -> DeliveryBatch {
+    DeliveryBatch {
+        channel: "telegram".into(),
+        target: "reminder".into(),
+        title: "Due now: Call dentist".into(),
+        body: "Task due 2:00 PM".into(),
+        tag: "row-42".into(),
+        rows: vec![DeliveryRow {
+            id: 42,
+            token: "tok".into(),
+        }],
+        kind: TASK_DUE.into(),
+        outbox_id: Some(42),
+        due_at: None,
+        late: false,
+        source: None,
+        items: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn deliver_telegram_uses_shared_notify_transport_and_checks_ok_flag() {
+    use liberado_notify::TelegramNotifier;
+    use liberado_outbox::DeliveryOutcome;
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/botremtok/sendMessage"))
+        .and(body_json(serde_json::json!({
+            "chat_id": "99",
+            "text": "Due now: Call dentist\nTask due 2:00 PM",
+        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"ok": true, "result": {"message_id": 7}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let sender = Arc::new(TelegramReminderSender::new(
+        TelegramNotifier::new("remtok", "99").with_api_base(format!("{}/bot", server.uri())),
+    ));
+    let delivery = OutboxDelivery::new(open_outbox(), None, Some(sender));
+    assert_eq!(
+        delivery.deliver(&sample_telegram_batch()).await,
+        DeliveryOutcome::Accepted
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn deliver_telegram_retries_on_ok_false_and_redacts_token_on_transport_error() {
+    use liberado_notify::TelegramNotifier;
+    use liberado_outbox::DeliveryOutcome;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/botremtok/sendMessage"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"ok": false, "description": "blocked"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let sender = Arc::new(TelegramReminderSender::new(
+        TelegramNotifier::new("remtok", "99").with_api_base(format!("{}/bot", server.uri())),
+    ));
+    let delivery = OutboxDelivery::new(open_outbox(), None, Some(sender));
+    assert_eq!(
+        delivery.deliver(&sample_telegram_batch()).await,
+        DeliveryOutcome::Retryable("telegram 200".into())
+    );
+    server.verify().await;
+
+    let secret = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
+    let broken = Arc::new(TelegramReminderSender::new(
+        TelegramNotifier::new(secret, "99").with_api_base("http://127.0.0.1:1/bot"),
+    ));
+    let broken_delivery = OutboxDelivery::new(open_outbox(), None, Some(broken));
+    match broken_delivery.deliver(&sample_telegram_batch()).await {
+        DeliveryOutcome::Retryable(msg) => {
+            assert!(!msg.contains(secret), "leaked token: {msg}");
+            assert!(!msg.contains("123456789:"), "leaked token prefix: {msg}");
+        }
+        other => panic!("expected Retryable, got {other:?}"),
+    }
+}
