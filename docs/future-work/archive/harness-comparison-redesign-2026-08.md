@@ -9,8 +9,7 @@ open_items: false
 
 # Harness comparison redesign — dispatch, wake, and fairness
 
-> **Archived.** This plan is not current truth. Open work lives in [backlog.md](../backlog.md) and
-> [roadmap.md](../../roadmap.md). See [doc-authority.md](../../spec/reference/doc-authority.md).
+> **Archived.** This plan is not current truth. Open work lives in [roadmap.md](../../roadmap.md). See [doc-authority.md](../../spec/reference/doc-authority.md).
 
 **Status**: Implemented 2026-08-16 in six PRs reviewed and merged to `main` (#174 fairness pins,
 #175 metrics roll-up, #176 run order + real adapter trait, #177 per-job detached executor, #178

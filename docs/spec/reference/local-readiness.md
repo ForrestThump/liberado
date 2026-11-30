@@ -25,7 +25,7 @@ The default workspace (`default-members` in `Cargo.toml`) excludes the frozen co
 `provider-free-proxy`), and WASM-only `webui`. Per-PR GitHub Actions run Linux-only against
 default members. Windows CI (`test-windows`) and the full workspace + `--features coding` check
 (`coding-pack`) run on pushes to `main` and manual dispatch; automated nightly Windows CI is
-documented in `docs/future-work/backlog.md` as a follow-up.
+documented in `docs/roadmap.md` as a follow-up.
 
 Full CI writes `.liberado/ci-ready.json`. The exact Linux CRAP check writes
 `.liberado/crap-linux-ready.json`. Each receipt stores `completed_at` as UTC RFC 3339.

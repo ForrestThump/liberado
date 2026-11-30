@@ -8,7 +8,7 @@ canonical_for: opus-agent-runtime-2026-10
 
 # Liberado agent runtime: a focused second review (October 2026)
 
-> Point-in-time external review of `main` at `f027c155` (October 2026). It is not current truth. Where a claim here disagrees with the backlog, [the backlog](../future-work/backlog.md) wins. The slot table below is the backlog order. Step 3's backlog title is the approved wording, not "cut the gate tax".
+> Point-in-time external review of `main` at `f027c155` (October 2026). It is not current truth. Where a claim here disagrees with the backlog, [the backlog](../roadmap.md) wins. The slot table below is the backlog order. Step 3's backlog title is the approved wording, not "cut the gate tax".
 
 **Reviewer:** Claude (Anthropic).
 **Scope:** `main` at `f027c155`. This review covers multi-agent work, workers, approvals across

@@ -8,7 +8,7 @@ canonical_for: opus-review-2026-10
 
 # Liberado: an outside review (October 2026)
 
-> Point-in-time external review of `main` at `f027c155` (October 2026). It is not current truth. Where a claim here disagrees with the backlog, [the backlog](../future-work/backlog.md) wins, including step 3 (this text says "cut the gate tax"; the backlog does not).
+> Point-in-time external review of `main` at `f027c155` (October 2026). It is not current truth. Where a claim here disagrees with the backlog, [the backlog](../roadmap.md) wins, including step 3 (this text says "cut the gate tax"; the backlog does not).
 
 **Reviewer:** Claude (Anthropic), not part of the Grok model family that wrote the code.
 **Scope:** `main` at `f027c155` (2026-10-20), plus open PR #317. I read the code, docs, CI, and
