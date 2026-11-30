@@ -1393,7 +1393,8 @@ async fn live_daemon_backup_restore_and_boot_plus_export() {
         .json(&json!({
             "title": "Backup Restore Sentinel",
             "body": "Must survive restore and reboot",
-            "due_at": "2026-12-01T15:00:00Z"
+            "due_at": "2026-12-01T15:00:00Z",
+            "channel": "telegram"
         }))
         .send()
         .await

@@ -57,61 +57,16 @@ pub fn run_backup(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (dest, data_dir, vault) = parse_io_args(args, "backup")?;
     let manifest = create_backup(&data_dir, vault.as_deref(), &dest)?;
-    println!(
-        "Backup written to {} ({} files)",
-        dest.display(),
-        manifest.files.len()
-    );
-    if let Some(git) = &manifest.vault_git
-        && let Some(sha) = &git.head_sha
-    {
-        println!(
-            "Vault git ref: {} (branch={}, dirty={})",
-            sha,
-            git.branch.as_deref().unwrap_or("detached"),
-            git.dirty
-        );
-    }
+    print_backup_result(&dest, &manifest);
     Ok(())
 }
 
 pub fn run_restore(
     args: &mut impl Iterator<Item = String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut src: Option<PathBuf> = None;
-    let mut data_dir: Option<PathBuf> = None;
-    let mut force = false;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--data-dir" => data_dir = Some(PathBuf::from(next_flag_val(args, "--data-dir")?)),
-            "--force" => force = true,
-            other if !other.starts_with('-') && src.is_none() => src = Some(PathBuf::from(other)),
-            other => {
-                return Err(format!(
-                    "unknown argument '{other}'\nusage: liberado restore <src> [--data-dir <path>] [--force]"
-                )
-                .into());
-            }
-        }
-    }
-    let src = src.ok_or("usage: liberado restore <src> [--data-dir <path>] [--force]")?;
-    let target = data_dir.unwrap_or_else(liberado_config::data_dir);
+    let (src, target, force) = parse_restore_args(args)?;
     let manifest = restore_backup(&src, &target, force)?;
-    println!(
-        "Restored {} files into {}",
-        manifest.files.len(),
-        target.display()
-    );
-    if let Some(git) = &manifest.vault_git
-        && let Some(sha) = &git.head_sha
-    {
-        println!(
-            "Recorded vault git ref: {} (branch={}, dirty={})",
-            sha,
-            git.branch.as_deref().unwrap_or("detached"),
-            git.dirty
-        );
-    }
+    print_restore_result(&target, &manifest);
     Ok(())
 }
 
@@ -130,31 +85,153 @@ pub fn run_export(
     Ok(())
 }
 
+struct IoArgs {
+    dest: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    vault: Option<PathBuf>,
+}
+
 fn parse_io_args(
     args: &mut impl Iterator<Item = String>,
     cmd: &str,
 ) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
-    let mut dest: Option<PathBuf> = None;
-    let mut data_dir: Option<PathBuf> = None;
-    let mut vault: Option<PathBuf> = None;
+    let mut parsed = IoArgs {
+        dest: None,
+        data_dir: None,
+        vault: None,
+    };
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--data-dir" => data_dir = Some(PathBuf::from(next_flag_val(args, "--data-dir")?)),
-            "--vault" => vault = Some(PathBuf::from(next_flag_val(args, "--vault")?)),
-            other if !other.starts_with('-') && dest.is_none() => dest = Some(PathBuf::from(other)),
-            other => {
-                return Err(format!(
-                    "unknown argument '{other}'\nusage: liberado {cmd} <dest> [--data-dir <path>] [--vault <path>]"
-                ));
-            }
-        }
+        apply_io_token(&mut parsed, args, cmd, &arg)?;
     }
-    let dest = dest.ok_or_else(|| {
+    finish_io_args(parsed, cmd)
+}
+
+fn apply_io_token(
+    parsed: &mut IoArgs,
+    args: &mut impl Iterator<Item = String>,
+    cmd: &str,
+    arg: &str,
+) -> Result<(), String> {
+    match arg {
+        "--data-dir" => set_optional_path(&mut parsed.data_dir, args, "--data-dir"),
+        "--vault" => set_optional_path(&mut parsed.vault, args, "--vault"),
+        other => accept_io_dest(parsed, cmd, other),
+    }
+}
+
+fn set_optional_path(
+    slot: &mut Option<PathBuf>,
+    args: &mut impl Iterator<Item = String>,
+    flag: &str,
+) -> Result<(), String> {
+    *slot = Some(PathBuf::from(next_flag_val(args, flag)?));
+    Ok(())
+}
+
+fn accept_io_dest(parsed: &mut IoArgs, cmd: &str, arg: &str) -> Result<(), String> {
+    if arg.starts_with('-') || parsed.dest.is_some() {
+        return Err(format!(
+            "unknown argument '{arg}'\nusage: liberado {cmd} <dest> [--data-dir <path>] [--vault <path>]"
+        ));
+    }
+    parsed.dest = Some(PathBuf::from(arg));
+    Ok(())
+}
+
+fn finish_io_args(
+    parsed: IoArgs,
+    cmd: &str,
+) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
+    let dest = parsed.dest.ok_or_else(|| {
         format!("usage: liberado {cmd} <dest> [--data-dir <path>] [--vault <path>]")
     })?;
-    let resolved_data = data_dir.unwrap_or_else(liberado_config::data_dir);
-    let resolved_vault = vault.or_else(resolve_default_vault);
-    Ok((dest, resolved_data, resolved_vault))
+    let data_dir = parsed.data_dir.unwrap_or_else(liberado_config::data_dir);
+    Ok((dest, data_dir, parsed.vault.or_else(resolve_default_vault)))
+}
+
+struct RestoreArgs {
+    src: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    force: bool,
+}
+
+fn parse_restore_args(
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(PathBuf, PathBuf, bool), String> {
+    let mut parsed = RestoreArgs {
+        src: None,
+        data_dir: None,
+        force: false,
+    };
+    while let Some(arg) = args.next() {
+        apply_restore_token(&mut parsed, args, &arg)?;
+    }
+    finish_restore_args(parsed)
+}
+
+fn apply_restore_token(
+    parsed: &mut RestoreArgs,
+    args: &mut impl Iterator<Item = String>,
+    arg: &str,
+) -> Result<(), String> {
+    if arg == "--force" {
+        parsed.force = true;
+        return Ok(());
+    }
+    if arg == "--data-dir" {
+        return set_optional_path(&mut parsed.data_dir, args, "--data-dir");
+    }
+    accept_restore_src(parsed, arg)
+}
+
+fn accept_restore_src(parsed: &mut RestoreArgs, arg: &str) -> Result<(), String> {
+    if arg.starts_with('-') || parsed.src.is_some() {
+        return Err(format!(
+            "unknown argument '{arg}'\nusage: liberado restore <src> [--data-dir <path>] [--force]"
+        ));
+    }
+    parsed.src = Some(PathBuf::from(arg));
+    Ok(())
+}
+
+fn finish_restore_args(parsed: RestoreArgs) -> Result<(PathBuf, PathBuf, bool), String> {
+    let src = parsed
+        .src
+        .ok_or("usage: liberado restore <src> [--data-dir <path>] [--force]")?;
+    let target = parsed.data_dir.unwrap_or_else(liberado_config::data_dir);
+    Ok((src, target, parsed.force))
+}
+
+fn print_backup_result(dest: &Path, manifest: &BackupManifest) {
+    println!(
+        "Backup written to {} ({} files)",
+        dest.display(),
+        manifest.files.len()
+    );
+    print_vault_git("Vault git ref", manifest.vault_git.as_ref());
+}
+
+fn print_restore_result(target: &Path, manifest: &BackupManifest) {
+    println!(
+        "Restored {} files into {}",
+        manifest.files.len(),
+        target.display()
+    );
+    print_vault_git("Recorded vault git ref", manifest.vault_git.as_ref());
+}
+
+fn print_vault_git(label: &str, git: Option<&VaultGitRef>) {
+    let Some(git) = git else {
+        return;
+    };
+    let Some(sha) = &git.head_sha else {
+        return;
+    };
+    println!(
+        "{label}: {sha} (branch={}, dirty={})",
+        git.branch.as_deref().unwrap_or("detached"),
+        git.dirty
+    );
 }
 
 fn next_flag_val(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
