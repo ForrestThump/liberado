@@ -2,7 +2,7 @@
 
 use liberado_common::{UtcStamp, WriteProvenance};
 use liberado_outbox::{
-    liberado_tap_completion, line_is_recurring, strip_task_metadata, task_identity_key,
+    liberado_life_completion, line_is_recurring, strip_task_metadata, task_identity_key,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -137,7 +137,7 @@ impl LifeService {
             Some(p) => normalize_rel_path(p)?,
             None => normalize_rel_path(&self.config().tasks_inbox)?,
         };
-        let stable_id = stable_task_id(req.idempotency_key.as_deref());
+        let stable_id = stable_task_id(&note_path, req.idempotency_key.as_deref());
         let block_ref = format!("{BLOCK_PREFIX}{stable_id}");
         let formatted = format_task_line(
             &text,
@@ -194,12 +194,11 @@ impl LifeService {
             .await?;
 
         let recurring = recurring_identity.is_some();
-        if let Some(identity) = recurring_identity
-            && let Some(outbox) = self.outbox()
-        {
+        if let Some(identity) = recurring_identity {
+            let outbox = self.require_outbox()?;
             let row =
-                liberado_tap_completion(&note_path, &identity, 0, UtcStamp::now(), self.timezone());
-            let _ = outbox.insert_completion(&row);
+                liberado_life_completion(&note_path, &identity, UtcStamp::now(), self.timezone());
+            outbox.insert_completion(&row)?;
         }
 
         Ok(CompleteTaskResponse {
@@ -325,11 +324,13 @@ fn priority_to_emoji(raw: Option<&str>) -> LifeResult<Option<&'static str>> {
     }
 }
 
-fn stable_task_id(idempotency_key: Option<&str>) -> String {
+fn stable_task_id(note_path: &str, idempotency_key: Option<&str>) -> String {
     let mut hasher = Sha256::new();
     match idempotency_key.map(str::trim).filter(|k| !k.is_empty()) {
         Some(key) => {
             hasher.update(b"liberado-task-v1:");
+            hasher.update(note_path.as_bytes());
+            hasher.update(b"\0");
             hasher.update(key.as_bytes());
         }
         None => {

@@ -66,8 +66,9 @@ impl LifeService {
             .checked_add(Span::new().days(days))
             .map_err(|e| LifeError::BadRequest(e.to_string()))?;
 
+        let calendar_dir = normalize_rel_path(&self.config().calendar_dir)?;
         let mut events = Vec::new();
-        for (rel, content) in walk_markdown_notes(self.vault().root(), None) {
+        for (rel, content) in walk_markdown_notes(self.vault().root(), Some(&calendar_dir)) {
             events.extend(parse_events_in_note(&rel, &content, from, to));
         }
         events.sort_by(|a, b| {
@@ -139,9 +140,13 @@ impl LifeService {
         self.update_note_cas(&rel_path, provenance, |current| {
             if let Some(existing) = current {
                 if key_token.is_some() {
+                    let stored =
+                        parse_single_event_note(&rel_path, existing).unwrap_or_else(|| {
+                            event_view.clone()
+                        });
                     return Ok(CasDecision::NoChange(CreateEventResponse {
                         created: false,
-                        event: event_view.clone(),
+                        event: stored,
                     }));
                 }
                 if existing == rendered {
@@ -315,6 +320,37 @@ fn parse_events_in_note(rel: &str, content: &str, from: Date, to: Date) -> Vec<L
         recurring: false,
         note_path: rel.to_string(),
     }]
+}
+
+fn parse_single_event_note(rel: &str, content: &str) -> Option<LifeEvent> {
+    let yaml = liberado_common::extract_frontmatter(content)?;
+    let map = parse_simple_yaml(yaml);
+    let title = map
+        .get("title")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| title_from_path(rel));
+    let date = map.get("date")?.parse::<Date>().ok()?;
+    let end_date = map
+        .get("endDate")
+        .and_then(|v| v.parse::<Date>().ok())
+        .unwrap_or(date);
+    let start_time = map.get("startTime").cloned().filter(|s| !s.is_empty());
+    let end_time = map.get("endTime").cloned().filter(|s| !s.is_empty());
+    let all_day = map
+        .get("allDay")
+        .map(|v| v.eq_ignore_ascii_case("true"))
+        .unwrap_or(start_time.is_none() && end_time.is_none());
+    Some(LifeEvent {
+        title,
+        date: date.to_string(),
+        end_date: end_date.to_string(),
+        start_time,
+        end_time,
+        all_day,
+        recurring: false,
+        note_path: rel.to_string(),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

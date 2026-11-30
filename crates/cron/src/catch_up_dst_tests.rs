@@ -286,3 +286,32 @@ fn chicago_autumn_fall_back_dst_keeps_civil_clock_and_never_double_fires_fold() 
         "repeated fall-back hour must not double-fire on catch-up"
     );
 }
+
+#[test]
+fn boot_catch_up_does_not_advance_cursor_when_receiver_is_closed() {
+    let initial = utc(2026, 11, 10, 8, 0, 0);
+    let store = MemoryCursorStore::with_entries(vec![("daily", initial)]);
+    let source = CronEventSource::new(vec![make_schedule(
+        "daily",
+        "0 0 9 * * * *",
+        Some("UTC"),
+        None,
+        Some(ScheduleCatchUp::OnceWithin(SignedDuration::from_hours(6))),
+    )])
+    .unwrap()
+    .with_catch_up(CatchUpSettings {
+        window: SignedDuration::from_hours(6),
+        max_per_boot: 20,
+        store: store.clone(),
+        floor: Arc::new(Mutex::new(HashMap::new())),
+    });
+
+    let (tx, rx) = mpsc::unbounded_channel();
+    drop(rx);
+    assert!(!source.run_boot_catch_up(utc(2026, 11, 10, 10, 0, 0), &tx));
+    assert_eq!(
+        store.get("daily"),
+        Some(initial),
+        "cursor must remain unchanged when event send fails"
+    );
+}

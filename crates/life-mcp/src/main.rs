@@ -36,8 +36,11 @@ fn to_pretty_json(value: &Value) -> McpResult<String> {
 
 fn encode_segment(raw: &str) -> Result<String, McpError> {
     let trimmed = raw.trim();
-    let bad = trimmed.is_empty() || trimmed.contains(['/', '?', '#']);
-    if bad {
+    let valid = !trimmed.is_empty()
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'^'));
+    if !valid {
         return Err(McpError::invalid_params(format!(
             "invalid path identifier '{raw}'"
         )));
@@ -415,10 +418,20 @@ mod tests {
     #[test]
     fn encode_segment_and_error_helpers_validate_identifiers() {
         assert_eq!(encode_segment(" lib-12345678 ").unwrap(), "lib-12345678");
-        assert!(encode_segment("").is_err());
-        assert!(encode_segment("a/b").is_err());
-        assert!(encode_segment("a?b").is_err());
-        assert!(encode_segment("a#b").is_err());
+        assert_eq!(encode_segment("^lib-12345678").unwrap(), "^lib-12345678");
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "a?b",
+            "a#b",
+            "%2e%2e\\reminders\\5",
+            "../reminders/5",
+        ] {
+            assert!(encode_segment(bad).is_err(), "expected error for {bad:?}");
+        }
 
         let _ = map_err(ClientError::Invalid("bad".into()));
         let _ = map_err(ClientError::Http(400, "bad req".into()));

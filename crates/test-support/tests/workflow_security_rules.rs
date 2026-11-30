@@ -141,9 +141,14 @@ fn deploy_image_job_publishes_to_ghcr_with_least_privilege() {
     );
     assert!(
         body.contains(
-            "needs: [dependency-security, early-lint, test, webui, crap, doc-links, rustdoc]"
+            "needs: [dependency-security, early-lint, test, test-windows, coding-pack, webui, crap, doc-links, rustdoc]"
         ),
-        "deploy-image must wait for the fast validation jobs"
+        "deploy-image must wait for all validation jobs including test-windows and coding-pack"
+    );
+    assert!(
+        body.contains("needs.test-windows.result == 'success'")
+            && body.contains("needs.coding-pack.result == 'success'"),
+        "deploy-image on main must require test-windows and coding-pack to succeed"
     );
     assert!(
         body.contains("contains(github.event.pull_request.labels.*.name, 'deploy-image')"),

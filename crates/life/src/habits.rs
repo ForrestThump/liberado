@@ -85,44 +85,27 @@ impl LifeService {
         let path = normalize_rel_path(&self.config().habits_file)?;
 
         self.update_note_cas(&path, provenance, |current| {
-            let mut sections = current.map(parse_habit_sections).unwrap_or_default();
-            let pos = sections
+            let (updated, already) =
+                upsert_habit_checkin(current, &habit_name, date, note.as_deref());
+            let effective = updated.as_deref().or(current).unwrap_or("");
+            let sections = parse_habit_sections(effective);
+            let status = sections
                 .iter()
-                .position(|s| s.name.eq_ignore_ascii_case(&habit_name));
-            let section = match pos {
-                Some(idx) => &mut sections[idx],
-                None => {
-                    sections.push(HabitSection {
-                        name: habit_name.clone(),
-                        entries: BTreeMap::new(),
-                    });
-                    sections
-                        .last_mut()
-                        .ok_or_else(|| LifeError::Internal("habit section missing".into()))?
-                }
+                .find(|s| s.name.eq_ignore_ascii_case(&habit_name))
+                .map(|sec| summarize_habit(sec, today))
+                .ok_or_else(|| LifeError::Internal("habit section missing after update".into()))?;
+            let resp = CheckinHabitResponse {
+                already_checked_in: already,
+                date: date.to_string(),
+                status,
             };
-
-            let already = section.entries.contains_key(&date);
-            let unchanged = already && section.entries.get(&date) == Some(&note);
-            if unchanged {
-                let status = summarize_habit(section, today);
-                return Ok(CasDecision::NoChange(CheckinHabitResponse {
-                    already_checked_in: true,
-                    date: date.to_string(),
-                    status,
-                }));
+            match updated {
+                Some(content) => Ok(CasDecision::Write {
+                    content,
+                    value: resp,
+                }),
+                None => Ok(CasDecision::NoChange(resp)),
             }
-            section.entries.insert(date, note.clone());
-            let status = summarize_habit(section, today);
-            let rendered = render_habit_sections(&sections);
-            Ok(CasDecision::Write {
-                content: rendered,
-                value: CheckinHabitResponse {
-                    already_checked_in: already,
-                    date: date.to_string(),
-                    status,
-                },
-            })
         })
         .await
     }
@@ -172,12 +155,8 @@ fn parse_checkin_line(trimmed: &str) -> Option<(Date, Option<String>)> {
     let date_token = parts.next()?;
     let date = date_token.parse::<Date>().ok()?;
     let tail = parts.next().unwrap_or("").trim();
-    let note_part = tail
-        .strip_prefix("✅")
-        .or_else(|| tail.strip_prefix("[x]"))
-        .or_else(|| tail.strip_prefix("[X]"))
-        .unwrap_or(tail)
-        .trim();
+    let after_mark = strip_completion_mark(tail)?;
+    let note_part = after_mark.trim();
     let note = if note_part.is_empty() {
         None
     } else {
@@ -186,25 +165,109 @@ fn parse_checkin_line(trimmed: &str) -> Option<(Date, Option<String>)> {
     Some((date, note))
 }
 
-fn render_habit_sections(sections: &[HabitSection]) -> String {
-    let mut out = String::from("# Habits\n");
-    for section in sections {
-        out.push('\n');
-        out.push_str("## ");
-        out.push_str(&section.name);
-        out.push('\n');
-        for (date, note) in &section.entries {
-            out.push_str("- ");
-            out.push_str(&date.to_string());
-            out.push_str(" ✅");
-            if let Some(text) = note {
-                out.push(' ');
-                out.push_str(text);
-            }
-            out.push('\n');
+fn strip_completion_mark(tail: &str) -> Option<&str> {
+    for mark in ["✅", "[x]", "[X]"] {
+        if let Some(rest) = tail.strip_prefix(mark)
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            return Some(rest);
         }
     }
-    out
+    None
+}
+
+fn format_checkin_line(date: Date, note: Option<&str>) -> String {
+    match note {
+        Some(text) => format!("- {date} ✅ {text}"),
+        None => format!("- {date} ✅"),
+    }
+}
+
+/// Surgically insert or update a single habit check-in line while preserving all custom titles,
+/// frontmatter, prose, comments, and unchecked/planned bullets verbatim.
+fn upsert_habit_checkin(
+    current: Option<&str>,
+    habit_name: &str,
+    date: Date,
+    note: Option<&str>,
+) -> (Option<String>, bool) {
+    let new_line = format_checkin_line(date, note);
+    let Some(content) = current.filter(|s| !s.trim().is_empty()) else {
+        return (
+            Some(format!("# Habits\n\n## {habit_name}\n{new_line}\n")),
+            false,
+        );
+    };
+
+    let lines: Vec<&str> = content.lines().collect();
+    let Some((start, end)) = find_section_bounds(&lines, habit_name) else {
+        let mut out = content.to_string();
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if !out.ends_with("\n\n") {
+            out.push('\n');
+        }
+        out.push_str(&format!("## {habit_name}\n{new_line}\n"));
+        return (Some(out), false);
+    };
+
+    let (mut owned, changed, already) =
+        apply_section_checkin(&lines, start, end, date, note, &new_line);
+    if !changed {
+        return (None, true);
+    }
+    let mut rendered = owned.join("\n");
+    if content.ends_with('\n') || !owned.is_empty() {
+        rendered.push('\n');
+    }
+    owned.clear();
+    (Some(rendered), already)
+}
+
+fn find_section_bounds(lines: &[&str], habit_name: &str) -> Option<(usize, usize)> {
+    let start = lines.iter().position(|line| {
+        line.trim()
+            .strip_prefix("## ")
+            .is_some_and(|h| h.trim().eq_ignore_ascii_case(habit_name))
+    })?;
+    let end = lines[start + 1..]
+        .iter()
+        .position(|line| {
+            let t = line.trim();
+            t.starts_with("## ") || t.starts_with("# ")
+        })
+        .map_or(lines.len(), |offset| start + 1 + offset);
+    Some((start, end))
+}
+
+fn apply_section_checkin(
+    lines: &[&str],
+    start: usize,
+    end: usize,
+    date: Date,
+    note: Option<&str>,
+    new_line: &str,
+) -> (Vec<String>, bool, bool) {
+    let mut owned: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
+    let mut insert_at = start + 1;
+    for (idx, line) in lines.iter().enumerate().take(end).skip(start + 1) {
+        let Some((entry_date, entry_note)) = parse_checkin_line(line.trim()) else {
+            continue;
+        };
+        if entry_date == date {
+            if entry_note.as_deref() == note {
+                return (owned, false, true);
+            }
+            owned[idx] = new_line.to_string();
+            return (owned, true, true);
+        }
+        if entry_date < date {
+            insert_at = idx + 1;
+        }
+    }
+    owned.insert(insert_at, new_line.to_string());
+    (owned, true, false)
 }
 
 fn summarize_habit(section: &HabitSection, today: Date) -> HabitStatus {

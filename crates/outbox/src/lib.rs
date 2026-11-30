@@ -40,7 +40,7 @@ pub use completion_time::{
 };
 pub use completions::{
     CompletionDraft, DONE_HINT_MINUTES, NewCompletion, NoteApply, TaskCompletion, VoidDraft,
-    content_fingerprint, liberado_tap_completion,
+    content_fingerprint, liberado_life_completion, liberado_tap_completion,
 };
 pub use copy::DigestItem;
 pub use error::Error;

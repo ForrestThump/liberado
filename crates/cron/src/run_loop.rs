@@ -33,8 +33,6 @@ impl CronEventSource {
                 if catch_up::floor_blocks(&cu.floor, &schedule.name, fire) {
                     continue;
                 }
-                catch_up::remember_floor(&cu.floor, &schedule.name, fire);
-                cu.store.record(&schedule.name, fire);
                 tracing::info!(
                     schedule = %schedule.name,
                     fire_at = %fire,
@@ -44,6 +42,8 @@ impl CronEventSource {
                 if tx.send(build_event(schedule, fire, true)).is_err() {
                     return false;
                 }
+                catch_up::remember_floor(&cu.floor, &schedule.name, fire);
+                cu.store.record(&schedule.name, fire);
             }
         }
         true
@@ -86,10 +86,6 @@ impl CronEventSource {
             }
             return true;
         }
-        if let Some(cu) = &self.catch_up {
-            catch_up::remember_floor(&cu.floor, &schedule.name, emit_at);
-            cu.store.record(&schedule.name, emit_at);
-        }
         tracing::info!(
             schedule = %schedule.name,
             fire_at = %emit_at,
@@ -101,6 +97,10 @@ impl CronEventSource {
             .is_err()
         {
             return false;
+        }
+        if let Some(cu) = &self.catch_up {
+            catch_up::remember_floor(&cu.floor, &schedule.name, emit_at);
+            cu.store.record(&schedule.name, emit_at);
         }
 
         if let Some(next) = fire_at::next_utc(&schedule.parsed, schedule.zone.as_ref(), now) {

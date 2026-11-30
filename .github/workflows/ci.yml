@@ -409,9 +409,25 @@ jobs:
   # because the Dockerfile compiles the workspace (including build scripts).
   deploy-image:
     name: deploy image (GHCR)
-    # Automatic on main; PR images need an explicit maintainer label.
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'deploy-image')
-    needs: [dependency-security, early-lint, test, webui, crap, doc-links, rustdoc]
+    # Automatic on main (including Windows and coding-pack verification); PR images need an
+    # explicit maintainer label and still wait on all PR validation jobs.
+    if: >-
+      always()
+      && needs.dependency-security.result == 'success'
+      && needs.early-lint.result == 'success'
+      && needs.test.result == 'success'
+      && needs.webui.result == 'success'
+      && needs.crap.result == 'success'
+      && needs.doc-links.result == 'success'
+      && needs.rustdoc.result == 'success'
+      && (
+        (github.event_name != 'pull_request'
+          && needs.test-windows.result == 'success'
+          && needs.coding-pack.result == 'success')
+        || (github.event_name == 'pull_request'
+          && contains(github.event.pull_request.labels.*.name, 'deploy-image'))
+      )
+    needs: [dependency-security, early-lint, test, test-windows, coding-pack, webui, crap, doc-links, rustdoc]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:

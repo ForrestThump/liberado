@@ -147,6 +147,51 @@ fn from_env_requires_both_non_empty_vars() {
     });
 }
 
+#[tokio::test]
+async fn reminder_telegram_from_env_honors_api_base_override() {
+    use liberado_outbox::{DeliveryOutcome, DeliverySink};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/botbase-tok/sendMessage"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "ok": true, "result": { "message_id": 1 } })),
+        )
+        .expect(1)
+        .mount(&mock)
+        .await;
+
+    let sender = {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = EnvRestore::snapshot();
+        let saved_base = std::env::var_os("LIBERADO_TELEGRAM_API_BASE");
+        // SAFETY(test): serialized by ENV_LOCK.
+        unsafe {
+            std::env::set_var("LIBERADO_TELEGRAM_REMINDER_BOT_TOKEN", "base-tok");
+            std::env::set_var("LIBERADO_TELEGRAM_REMINDER_CHAT_ID", "777");
+            std::env::set_var("LIBERADO_TELEGRAM_API_BASE", format!("{}/bot", mock.uri()));
+        }
+        let s = TelegramReminderSender::from_env().expect("sender configured");
+        // SAFETY(test): serialized by ENV_LOCK.
+        unsafe {
+            restore_var("LIBERADO_TELEGRAM_API_BASE", saved_base);
+        }
+        saved.restore();
+        s
+    };
+
+    let delivery = OutboxDelivery::new(open_outbox(), None, Some(sender));
+    let sink: &dyn DeliverySink = &delivery;
+    assert_eq!(
+        sink.deliver(&sample_telegram_batch()).await,
+        DeliveryOutcome::Accepted
+    );
+    mock.verify().await;
+}
+
 #[test]
 fn web_push_payload_carries_outbox_id_and_kind() {
     let batch = DeliveryBatch {

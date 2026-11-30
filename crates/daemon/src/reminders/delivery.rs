@@ -59,7 +59,14 @@ impl TelegramReminderSender {
         if token.trim().is_empty() || chat_id.trim().is_empty() {
             return None;
         }
-        Some(Arc::new(Self::new(TelegramNotifier::new(token, chat_id))))
+        let mut notifier = TelegramNotifier::new(token, chat_id);
+        if let Ok(base) = std::env::var("LIBERADO_TELEGRAM_API_BASE") {
+            let base = base.trim();
+            if !base.is_empty() {
+                notifier = notifier.with_api_base(base);
+            }
+        }
+        Some(Arc::new(Self::new(notifier)))
     }
 
     async fn send(&self, text: &str) -> Result<(), String> {

@@ -12,6 +12,9 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use liberado_common::UtcStamp;
 use liberado_common::process::std_command;
@@ -185,21 +188,37 @@ pub fn create_backup(
             data_dir.display()
         ));
     }
-    let data_out = dest.join("data");
-    fs::create_dir_all(&data_out).map_err(|e| format!("failed to create backup dir: {e}"))?;
+    ensure_dest_outside_data_dir(data_dir, dest)?;
+    fs::create_dir_all(dest).map_err(|e| format!("failed to create backup dir: {e}"))?;
 
+    let data_out = dest.join("data");
+    let stage = create_sibling_dir(&data_out, "backup-stage")?;
+    let res = stage_backup_snapshot(data_dir, vault_path, dest, &stage, &data_out);
+    if res.is_err() {
+        let _ = fs::remove_dir_all(&stage);
+    }
+    res
+}
+
+fn stage_backup_snapshot(
+    data_dir: &Path,
+    vault_path: Option<&Path>,
+    dest: &Path,
+    stage: &Path,
+    data_out: &Path,
+) -> Result<BackupManifest, String> {
     let db_src = data_dir.join(DB_FILE);
     if db_src.is_file() {
         let outbox = Outbox::open(&db_src).map_err(|e| format!("failed to open outbox: {e}"))?;
         outbox
-            .backup_to(&data_out.join(DB_FILE))
+            .backup_to(&stage.join(DB_FILE))
             .map_err(|e| format!("sqlite backup failed: {e}"))?;
     }
 
-    copy_data_dir_excluding_sqlite(data_dir, data_dir, &data_out)?;
+    copy_data_dir_excluding_sqlite(data_dir, data_dir, stage)?;
 
     let mut files = Vec::new();
-    collect_manifest_entries(&data_out, &data_out, &mut files)?;
+    collect_manifest_entries(stage, stage, &mut files)?;
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
 
     let vault_git = vault_path.and_then(inspect_vault_git);
@@ -212,9 +231,61 @@ pub fn create_backup(
     };
     let encoded = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("failed to serialize manifest: {e}"))?;
+
+    swap_dir_atomically(stage, data_out)?;
     fs::write(dest.join(MANIFEST_FILE), encoded)
         .map_err(|e| format!("failed to write manifest: {e}"))?;
     Ok(manifest)
+}
+
+fn ensure_dest_outside_data_dir(data_dir: &Path, dest: &Path) -> Result<(), String> {
+    let canon_data = fs::canonicalize(data_dir)
+        .map_err(|e| format!("failed to resolve {}: {e}", data_dir.display()))?;
+    let resolved_dest = resolve_target_path(dest)?;
+    if resolved_dest.starts_with(&canon_data) {
+        return Err(format!(
+            "backup destination {} must not be inside data directory {}",
+            dest.display(),
+            data_dir.display()
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_target_path(path: &Path) -> Result<PathBuf, String> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("failed to resolve current directory: {e}"))?
+            .join(path)
+    };
+    let mut existing = abs.as_path();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent;
+    }
+    let mut base = if existing.exists() {
+        fs::canonicalize(existing)
+            .map_err(|e| format!("failed to resolve {}: {e}", existing.display()))?
+    } else {
+        existing.to_path_buf()
+    };
+    for part in tail.into_iter().rev() {
+        if part == ".." {
+            base.pop();
+        } else if part != "." {
+            base.push(part);
+        }
+    }
+    Ok(base)
 }
 
 fn copy_data_dir_excluding_sqlite(
@@ -226,6 +297,12 @@ fn copy_data_dir_excluding_sqlite(
         fs::read_dir(current).map_err(|e| format!("failed to read {}: {e}", current.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("directory entry error: {e}"))?;
+        let ft = entry
+            .file_type()
+            .map_err(|e| format!("file type error: {e}"))?;
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let rel = path
             .strip_prefix(root)
@@ -234,11 +311,11 @@ fn copy_data_dir_excluding_sqlite(
             continue;
         }
         let target = dest_root.join(rel);
-        if path.is_dir() {
+        if ft.is_dir() {
             fs::create_dir_all(&target)
                 .map_err(|e| format!("failed to create {}: {e}", target.display()))?;
             copy_data_dir_excluding_sqlite(root, &path, dest_root)?;
-        } else if path.is_file() {
+        } else if ft.is_file() {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
@@ -346,25 +423,83 @@ pub fn restore_backup(
     verify_backup_files(&data_src, &manifest.files)?;
     ensure_target_ready(target_data_dir, force)?;
 
-    // Remove stale WAL/SHM sidecars if restoring with --force over an existing data dir.
-    for stale in ["liberado.db-wal", "liberado.db-shm"] {
-        let p = target_data_dir.join(stale);
-        if p.exists() {
-            let _ = fs::remove_file(p);
-        }
+    let stage = create_sibling_dir(target_data_dir, "restore-stage")?;
+    let staged = stage_restore_files(&data_src, &stage, &manifest.files);
+    if let Err(err) = staged {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(err);
     }
+    if let Err(err) = swap_dir_atomically(&stage, target_data_dir) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(err);
+    }
+    Ok(manifest)
+}
 
-    for entry in &manifest.files {
+fn stage_restore_files(
+    data_src: &Path,
+    stage: &Path,
+    files: &[BackupFileEntry],
+) -> Result<(), String> {
+    for entry in files {
         let rel = safe_rel_path(&entry.rel_path)?;
         let from = data_src.join(&rel);
-        let to = target_data_dir.join(&rel);
+        let to = stage.join(&rel);
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
         }
         fs::copy(&from, &to).map_err(|e| format!("failed to restore {}: {e}", entry.rel_path))?;
     }
-    Ok(manifest)
+    Ok(())
+}
+
+fn sibling_temp_path(target: &Path, label: &str) -> PathBuf {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(".liberado-{label}-{}-{seq}", std::process::id()))
+}
+
+fn create_sibling_dir(target: &Path, label: &str) -> Result<PathBuf, String> {
+    if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    }
+    let dir = sibling_temp_path(target, label);
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Replace `target` with `stage` atomically: move any existing `target` aside first (carrying
+/// away stale files and SQLite `-wal`/`-shm` sidecars together), move `stage` into place, and
+/// roll back if the replacement rename fails.
+fn swap_dir_atomically(stage: &Path, target: &Path) -> Result<(), String> {
+    let prev = if target.exists() {
+        let backup = sibling_temp_path(target, "prev");
+        fs::rename(target, &backup)
+            .map_err(|e| format!("failed to move existing {} aside: {e}", target.display()))?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    if let Err(err) = fs::rename(stage, target) {
+        if let Some(ref backup) = prev {
+            let _ = fs::rename(backup, target);
+        }
+        return Err(format!(
+            "failed to move staged dir into {}: {err}",
+            target.display()
+        ));
+    }
+
+    if let Some(backup) = prev {
+        let _ = fs::remove_dir_all(backup);
+    }
+    Ok(())
 }
 
 fn verify_backup_files(data_src: &Path, files: &[BackupFileEntry]) -> Result<(), String> {
@@ -410,9 +545,6 @@ fn ensure_target_ready(target: &Path, force: bool) -> Result<(), String> {
                 target.display()
             ));
         }
-    } else {
-        fs::create_dir_all(target)
-            .map_err(|e| format!("failed to create {}: {e}", target.display()))?;
     }
     Ok(())
 }
@@ -707,6 +839,76 @@ mod tests {
         let fresh = tempfile::tempdir().unwrap();
         let err = restore_backup(snap.path(), fresh.path(), false).unwrap_err();
         assert!(err.contains("checksum mismatch"));
+    }
+
+    #[test]
+    fn second_backup_drops_deleted_files_and_rejects_dest_inside_data_dir() {
+        let src = tempfile::tempdir().unwrap();
+        let snap = tempfile::tempdir().unwrap();
+        fs::write(src.path().join("keep.txt"), "keep").unwrap();
+        fs::write(src.path().join("obsolete.txt"), "old").unwrap();
+
+        let first = create_backup(src.path(), None, snap.path()).unwrap();
+        assert!(first.files.iter().any(|f| f.rel_path == "obsolete.txt"));
+
+        fs::remove_file(src.path().join("obsolete.txt")).unwrap();
+        let second = create_backup(src.path(), None, snap.path()).unwrap();
+        assert!(second.files.iter().any(|f| f.rel_path == "keep.txt"));
+        assert!(!second.files.iter().any(|f| f.rel_path == "obsolete.txt"));
+        assert!(!snap.path().join("data/obsolete.txt").exists());
+
+        // Destination inside data_dir (including via ..) must be refused.
+        let nested = src.path().join("sub/snap");
+        let err = create_backup(src.path(), None, &nested).unwrap_err();
+        assert!(err.contains("must not be inside"));
+    }
+
+    #[test]
+    fn force_restore_replaces_existing_dir_without_stale_wal_or_extra_files() {
+        let src = tempfile::tempdir().unwrap();
+        let snap = tempfile::tempdir().unwrap();
+        let live = tempfile::tempdir().unwrap();
+
+        let outbox = Outbox::open(&src.path().join(DB_FILE)).unwrap();
+        let now = UtcStamp::now();
+        outbox
+            .enqueue(
+                &NewReminder {
+                    idempotency_key: "snap-1".into(),
+                    channel: "telegram".into(),
+                    target: "chat".into(),
+                    title: "Clean snapshot".into(),
+                    body: String::new(),
+                    due_at: now,
+                    catch_up: false,
+                    kind: Some(REMINDER.into()),
+                    source: None,
+                },
+                now,
+            )
+            .unwrap();
+        drop(outbox);
+
+        create_backup(src.path(), None, snap.path()).unwrap();
+
+        // Populate live target with stale WAL/SHM and an unrelated stale file.
+        fs::write(live.path().join("liberado.db"), b"old-db").unwrap();
+        fs::write(live.path().join("liberado.db-wal"), b"stale-wal-bytes").unwrap();
+        fs::write(live.path().join("liberado.db-shm"), b"stale-shm-bytes").unwrap();
+        fs::write(live.path().join("stale-extra.txt"), "should-disappear").unwrap();
+
+        restore_backup(snap.path(), live.path(), true).unwrap();
+        assert!(!live.path().join("liberado.db-wal").exists());
+        assert!(!live.path().join("liberado.db-shm").exists());
+        assert!(!live.path().join("stale-extra.txt").exists());
+        let reopened = Outbox::open(&live.path().join(DB_FILE)).unwrap();
+        assert_eq!(reopened.counts(now).unwrap().pending, 1);
+
+        // Corrupt backup must leave the live target completely untouched.
+        fs::write(snap.path().join("data/liberado.db"), b"tampered").unwrap();
+        assert!(restore_backup(snap.path(), live.path(), true).is_err());
+        let still_ok = Outbox::open(&live.path().join(DB_FILE)).unwrap();
+        assert_eq!(still_ok.counts(now).unwrap().pending, 1);
     }
 
     #[test]

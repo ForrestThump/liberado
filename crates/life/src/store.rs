@@ -66,10 +66,6 @@ impl LifeService {
             .ok_or_else(|| LifeError::Unavailable("outbox is not available".into()))
     }
 
-    pub(crate) fn outbox(&self) -> Option<&Outbox> {
-        self.outbox.as_deref()
-    }
-
     /// Operator's current local calendar date in the configured IANA timezone.
     pub fn today_local(&self) -> Date {
         local_date_in_zone(UtcStamp::now(), &self.timezone)

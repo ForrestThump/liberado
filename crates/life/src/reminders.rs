@@ -95,10 +95,13 @@ impl LifeService {
         };
         let limit = query.limit.unwrap_or(50).clamp(1, 200);
         let counts: OutboxCounts = outbox.counts(UtcStamp::now())?;
-        let visible = outbox.list_visible(limit)?;
+        let visible = if pending_only {
+            outbox.list_visible_open(limit)?
+        } else {
+            outbox.list_visible(limit)?
+        };
         let reminders = visible
             .into_iter()
-            .filter(|row| !pending_only || is_open_state(&row.state))
             .map(reminder_item_from_visible)
             .collect();
         Ok(RemindersView {
@@ -133,8 +136,8 @@ impl LifeService {
                 "unknown reminder channel '{channel_raw}' (expected webpush, telegram, or matrix)"
             ))
         })?;
-        let target = resolve_target(outbox, channel, req.target.as_deref())?;
-        let key = req
+        let targets = resolve_targets(outbox, channel, req.target.as_deref())?;
+        let base_key = req
             .idempotency_key
             .as_deref()
             .map(str::trim)
@@ -142,27 +145,40 @@ impl LifeService {
             .map(|k| format!("life/reminder/{k}"))
             .unwrap_or_else(|| format!("life/reminder/{}", ulid::Ulid::new()));
 
-        let outcome = outbox.enqueue(
-            &NewReminder {
-                idempotency_key: key,
-                channel: channel.as_str().to_string(),
-                target,
-                title: title.to_string(),
-                body: req.body.trim().to_string(),
-                due_at,
-                catch_up: true,
-                kind: Some(REMINDER.to_string()),
-                source: None,
-            },
-            UtcStamp::now(),
-        )?;
-        let (created, id) = match outcome {
-            EnqueueOutcome::Inserted(id) => (true, Some(id)),
-            EnqueueOutcome::Duplicate => (false, None),
-        };
+        let now = UtcStamp::now();
+        let fanout = channel == DeliveryChannel::WebPush && req.target.is_none();
+        let mut created = false;
+        let mut first_id = None;
+        for target in targets {
+            let key = if fanout {
+                format!("{base_key}/{target}")
+            } else {
+                base_key.clone()
+            };
+            let outcome = outbox.enqueue(
+                &NewReminder {
+                    idempotency_key: key,
+                    channel: channel.as_str().to_string(),
+                    target,
+                    title: title.to_string(),
+                    body: req.body.trim().to_string(),
+                    due_at,
+                    catch_up: true,
+                    kind: Some(REMINDER.to_string()),
+                    source: None,
+                },
+                now,
+            )?;
+            if let EnqueueOutcome::Inserted(id) = outcome {
+                created = true;
+                if first_id.is_none() {
+                    first_id = Some(id);
+                }
+            }
+        }
         Ok(CreateReminderResponse {
             created,
-            id,
+            id: first_id,
             channel: channel.as_str().to_string(),
             due_at: due_at.to_string(),
         })
@@ -195,29 +211,28 @@ impl LifeService {
     }
 }
 
-fn resolve_target(
+fn resolve_targets(
     outbox: &liberado_outbox::Outbox,
     channel: DeliveryChannel,
     override_target: Option<&str>,
-) -> LifeResult<String> {
+) -> LifeResult<Vec<String>> {
     if let Some(t) = override_target.map(str::trim).filter(|s| !s.is_empty()) {
-        return Ok(t.to_string());
+        return Ok(vec![t.to_string()]);
     }
     match channel {
         DeliveryChannel::WebPush => {
             let subs = outbox.subscription_ids()?;
-            Ok(subs
-                .first()
-                .map(|id| format!("sub:{id}"))
-                .unwrap_or_default())
+            if subs.is_empty() {
+                return Err(LifeError::Unavailable(
+                    "no webpush subscription registered; subscribe a device or specify target"
+                        .into(),
+                ));
+            }
+            Ok(subs.into_iter().map(|id| format!("sub:{id}")).collect())
         }
-        DeliveryChannel::Telegram => Ok("reminder".to_string()),
-        DeliveryChannel::Matrix => Ok("default".to_string()),
+        DeliveryChannel::Telegram => Ok(vec!["reminder".to_string()]),
+        DeliveryChannel::Matrix => Ok(vec!["default".to_string()]),
     }
-}
-
-fn is_open_state(state: &str) -> bool {
-    matches!(state, "pending" | "leased" | "retry")
 }
 
 fn reminder_item_from_visible(row: VisibleReminder) -> ReminderItem {
