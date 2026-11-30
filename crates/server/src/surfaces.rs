@@ -233,6 +233,19 @@ impl ProfileCatalog {
         persist_profile(&guard)
     }
 
+    /// Topology name to the name stored on session grants. Boot uses this to re-key maps that
+    /// were built from the operator file.
+    pub fn renamed_pairs(&self) -> Vec<(String, String)> {
+        let guard = self.lock();
+        guard
+            .ledger
+            .renamed
+            .iter()
+            .filter(|(original, live)| original.as_str() != live.as_str())
+            .map(|(original, live)| (original.clone(), live.clone()))
+            .collect()
+    }
+
     /// Undo [`commit_delete`](Self::commit_delete) when conversation rebind fails.
     pub fn revert_delete(&self, original: &str) {
         let mut guard = self.lock();

@@ -103,6 +103,22 @@ fn built_ins_and_collisions_and_unknowns_are_refused() {
 }
 
 #[test]
+fn a_rename_is_still_a_pair_after_the_ledger_is_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = ProfileCatalog::open(config(), dir.path());
+    let plan = profiles.plan_rename("coding", "builder").unwrap();
+    let RenamePlan::Apply { original } = plan else {
+        panic!("expected a rename");
+    };
+    profiles.commit_rename(&original, "builder").unwrap();
+    let again = ProfileCatalog::open(config(), dir.path());
+    assert_eq!(
+        again.renamed_pairs(),
+        vec![("coding".to_string(), "builder".to_string())]
+    );
+}
+
+#[test]
 fn delete_hides_the_name_and_the_ledger_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = ProfileCatalog::open(config(), dir.path());
