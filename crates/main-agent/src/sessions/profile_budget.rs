@@ -9,6 +9,25 @@ use std::collections::HashMap;
 
 use super::ChatSessions;
 
+/// Move ceilings from topology names onto the names stored on session grants.
+///
+/// A rename is recorded in the data-dir ledger. Boot builds the map from the operator file,
+/// then calls this so a restart still applies `max_turns` to the live name.
+pub fn ceilings_for_live_names(
+    mut budgets: HashMap<String, u32>,
+    renames: &[(String, String)],
+) -> HashMap<String, u32> {
+    for (from, to) in renames {
+        if from == to {
+            continue;
+        }
+        if let Some(turns) = budgets.remove(from.as_str()) {
+            budgets.insert(to.clone(), turns);
+        }
+    }
+    budgets
+}
+
 impl ChatSessions {
     /// Install profile → turn ceiling. Names omitted from the map keep the executor budget.
     #[must_use]

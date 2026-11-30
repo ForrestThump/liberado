@@ -1,4 +1,5 @@
 //! A profile max_turns replaces the face budget. An unset profile keeps it.
+//! A recorded rename keeps the ceiling on the live name.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use liberado_executor::Budget;
 use liberado_provider::{CompletionResponse, ToolInvocation};
 use liberado_session::SessionGrant;
 
-use super::super::{ChatSessions, TurnSettings};
+use super::super::{ChatSessions, TurnSettings, ceilings_for_live_names};
 use super::test_fixtures::*;
 
 fn settings(profile: Option<&str>) -> TurnSettings {
@@ -106,4 +107,24 @@ async fn a_profile_ceiling_overrides_the_face_budget_and_an_omitted_one_does_not
             .max_turns(),
         12
     );
+}
+
+#[test]
+fn a_recorded_rename_keeps_the_ceiling_on_the_live_name() {
+    let map = ceilings_for_live_names(
+        HashMap::from([("budget-bot".into(), 4), ("coding".into(), 12)]),
+        &[("budget-bot".into(), "builder".into())],
+    );
+    assert_eq!(map.get("builder").copied(), Some(4));
+    assert!(!map.contains_key("budget-bot"));
+    assert_eq!(map.get("coding").copied(), Some(12));
+}
+
+#[test]
+fn a_rename_onto_the_same_name_keeps_the_topology_key() {
+    let map = ceilings_for_live_names(
+        HashMap::from([("coding".into(), 12)]),
+        &[("coding".into(), "coding".into())],
+    );
+    assert_eq!(map.get("coding").copied(), Some(12));
 }

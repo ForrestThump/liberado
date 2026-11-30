@@ -95,6 +95,7 @@ mod approval;
 #[path = "sessions/pending_choice.rs"]
 mod pending_choice;
 mod profile_budget;
+pub use profile_budget::ceilings_for_live_names;
 mod provider_route;
 #[path = "sessions/reasoning_stamp.rs"]
 mod reasoning_stamp;

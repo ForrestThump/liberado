@@ -904,7 +904,7 @@ async fn build_chat(
 
     sessions = sessions.with_agent_workspace(workspace);
     sessions = crate::profile_providers::attach(sessions, config);
-    sessions = crate::profile_budgets::attach(sessions, config);
+    sessions = crate::profile_budgets::attach(sessions, config, &surfaces.profiles.renamed_pairs());
 
     if compact_enabled {
         info!(
