@@ -7,6 +7,58 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Default product workspace. Excludes the frozen coding pack, dev sidecars
+# (sysmap, free-proxy), and WASM-only webui so day-to-day builds, tests, and
+# per-PR CI skip ~100k lines of non-life-substrate crates. Every member stays
+# in the workspace and lockfile (`--workspace` or `-p <crate>` still builds it).
+default-members = [
+    "crates/agent-workspace",
+    "crates/bootstrap",
+    "crates/chat-client-contract",
+    "crates/chat-search",
+    "crates/chat-search-mcp",
+    "crates/cli",
+    "crates/common",
+    "crates/config",
+    "crates/config-loader",
+    "crates/conformance",
+    "crates/conversation-store",
+    "crates/cost",
+    "crates/cron",
+    "crates/daemon",
+    "crates/dispatch-pack",
+    "crates/dispatcher",
+    "crates/eval",
+    "crates/executor",
+    "crates/liberado-commands",
+    "crates/life",
+    "crates/life-mcp",
+    "crates/main-agent",
+    "crates/markdown",
+    "crates/matrix",
+    "crates/mcp",
+    "crates/mcp-forge",
+    "crates/memory-mcp",
+    "crates/memory-store",
+    "crates/messaging",
+    "crates/notify",
+    "crates/operator-dogfood-mcp",
+    "crates/ops",
+    "crates/orchestrator",
+    "crates/outbox",
+    "crates/provider",
+    "crates/provider-openai-compat",
+    "crates/scratchpad",
+    "crates/server",
+    "crates/session",
+    "crates/session-store",
+    "crates/telegram-approvals",
+    "crates/test-support",
+    "crates/theme",
+    "crates/tool-runtime",
+    "crates/tui",
+    "crates/vault",
+]
 exclude = [
     "liberado-tool-helper-mcp", # superseded by crates/memory-store + crates/memory-mcp (Decision 7)
     "mcps",
@@ -93,6 +145,7 @@ liberado-conversation-store = { path = "crates/conversation-store" }
 liberado-provider = { path = "crates/provider" }
 liberado-provider-openai-compat = { path = "crates/provider-openai-compat" }
 liberado-vault = { path = "crates/vault" }
+liberado-life = { path = "crates/life" }
 liberado-dispatcher = { path = "crates/dispatcher" }
 liberado-executor = { path = "crates/executor" }
 liberado-scratchpad = { path = "crates/scratchpad" }
@@ -101,7 +154,6 @@ liberado-outbox = { path = "crates/outbox" }
 liberado-messaging = { path = "crates/messaging" }
 liberado-mcp = { path = "crates/mcp" }
 liberado-orchestrator = { path = "crates/orchestrator" }
-liberado-policy = { path = "crates/policy" }
 liberado-main-agent = { path = "crates/main-agent" }
 liberado-daemon = { path = "crates/daemon" }
 liberado-server = { path = "crates/server" }

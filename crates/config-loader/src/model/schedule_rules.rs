@@ -44,6 +44,9 @@ fn validate_one_schedule<'a>(
     if let Err(detail) = schedule.timing(topology_tz) {
         return Err(Error::Config(detail));
     }
+    if let Err(detail) = schedule.parsed_catch_up() {
+        return Err(Error::Config(detail));
+    }
     let Some(job) = &schedule.job else {
         return Ok(());
     };
@@ -55,6 +58,7 @@ fn validate_one_schedule<'a>(
         "inbox-if-present",
         "vault-reminder-tick",
         "weekly-spending-push",
+        "dead-man-ping",
     ];
     if !KINDS.contains(&job.as_str()) {
         return Err(Error::Config(format!(

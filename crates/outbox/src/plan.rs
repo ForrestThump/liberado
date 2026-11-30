@@ -2,7 +2,7 @@ use jiff::SignedDuration;
 use liberado_common::UtcStamp;
 use std::collections::BTreeMap;
 
-use crate::batch::{DeliveryBatch, DeliveryRow};
+use crate::batch::{DeliveryBatch, DeliveryChannel, DeliveryRow};
 use crate::copy::{self, DigestItem};
 use crate::kind;
 
@@ -50,19 +50,19 @@ pub fn plan_targets(input: FanoutInput<'_>) -> (Vec<PlannedTarget>, Option<&'sta
             reason = Some(fallback_reason(input.vapid_ok));
         }
         rows.push(PlannedTarget {
-            channel: "telegram",
+            channel: DeliveryChannel::Telegram.as_str(),
             target: "reminder".into(),
         });
     }
     if let Some(room) = input.matrix_room.filter(|room| !room.is_empty()) {
         rows.push(PlannedTarget {
-            channel: "matrix",
+            channel: DeliveryChannel::Matrix.as_str(),
             target: room.to_string(),
         });
     }
     if rows.is_empty() {
         rows.push(PlannedTarget {
-            channel: "webpush",
+            channel: DeliveryChannel::WebPush.as_str(),
             target: String::new(),
         });
     }
@@ -72,7 +72,7 @@ pub fn plan_targets(input: FanoutInput<'_>) -> (Vec<PlannedTarget>, Option<&'sta
 fn push_subscriptions(rows: &mut Vec<PlannedTarget>, ids: &[i64]) {
     for id in ids {
         rows.push(PlannedTarget {
-            channel: "webpush",
+            channel: DeliveryChannel::WebPush.as_str(),
             target: format!("sub:{id}"),
         });
     }

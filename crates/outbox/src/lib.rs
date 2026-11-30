@@ -32,7 +32,7 @@ pub use ack::constant_time_eq;
 pub use auth_store::{
     PasskeyCredential, PasskeyRow, SESSION_ABSOLUTE, SESSION_IDLE, SessionRecord, hash_session_id,
 };
-pub use batch::{DeliveryBatch, DeliveryOutcome, DeliveryRow};
+pub use batch::{DeliveryBatch, DeliveryChannel, DeliveryOutcome, DeliveryRow};
 pub use completion_diff::{SnapshotChange, TaskCounts, diff_snapshot};
 pub use completion_time::{
     CompletionTiming, DoneHint, PRECISION_DATE, PRECISION_TAP, PRECISION_TICK, SOURCE_LIBERADO,
@@ -40,7 +40,7 @@ pub use completion_time::{
 };
 pub use completions::{
     CompletionDraft, DONE_HINT_MINUTES, NewCompletion, NoteApply, TaskCompletion, VoidDraft,
-    content_fingerprint, liberado_tap_completion,
+    content_fingerprint, liberado_life_completion, liberado_tap_completion,
 };
 pub use copy::DigestItem;
 pub use error::Error;

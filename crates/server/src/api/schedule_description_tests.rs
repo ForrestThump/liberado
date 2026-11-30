@@ -22,6 +22,7 @@ fn bare() -> CronSchedule {
         git_user_email: None,
         run_on_start: None,
         direct: None,
+        catch_up: None,
         days: Vec::new(),
         at: None,
         timezone: None,

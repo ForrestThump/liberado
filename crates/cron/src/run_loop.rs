@@ -11,15 +11,42 @@ use super::catch_up;
 use super::fire_at;
 
 impl CronEventSource {
-    pub(super) fn seed_mechanical_cursors(&self, now: UtcStamp) {
+    /// Seed cursors on boot and immediately emit missed fires allowed by each schedule's
+    /// catch-up policy (`Skip`, `OnceWithin`, or `All`). Returns `false` if the receiver closed.
+    pub(super) fn run_boot_catch_up(&self, now: UtcStamp, tx: &UnboundedSender<Event>) -> bool {
         let Some(cu) = &self.catch_up else {
-            return;
+            return true;
         };
         for schedule in &self.schedules {
-            if catch_up::mechanical_reminder(&schedule.job) {
-                cu.store.ensure(&schedule.name, now);
+            let cursor = cu.store.ensure(&schedule.name, now);
+            let policy = catch_up::effective_policy(&schedule.job, schedule.catch_up, cu.window);
+            let fires = catch_up::plan_boot_catch_up(
+                &schedule.parsed,
+                schedule.zone.as_ref(),
+                policy,
+                cursor,
+                now,
+                cu.window,
+                cu.max_per_boot,
+            );
+            for fire in fires {
+                if catch_up::floor_blocks(&cu.floor, &schedule.name, fire) {
+                    continue;
+                }
+                tracing::info!(
+                    schedule = %schedule.name,
+                    fire_at = %fire,
+                    catch_up = true,
+                    "cron schedule catch-up fired"
+                );
+                if tx.send(build_event(schedule, fire, true)).is_err() {
+                    return false;
+                }
+                catch_up::remember_floor(&cu.floor, &schedule.name, fire);
+                cu.store.record(&schedule.name, fire);
             }
         }
+        true
     }
 
     pub(super) async fn drive_heap(
@@ -59,9 +86,6 @@ impl CronEventSource {
             }
             return true;
         }
-        if let Some(cu) = &self.catch_up {
-            catch_up::remember_floor(&cu.floor, &schedule.name, emit_at);
-        }
         tracing::info!(
             schedule = %schedule.name,
             fire_at = %emit_at,
@@ -73,6 +97,10 @@ impl CronEventSource {
             .is_err()
         {
             return false;
+        }
+        if let Some(cu) = &self.catch_up {
+            catch_up::remember_floor(&cu.floor, &schedule.name, emit_at);
+            cu.store.record(&schedule.name, emit_at);
         }
 
         if let Some(next) = fire_at::next_utc(&schedule.parsed, schedule.zone.as_ref(), now) {

@@ -1,0 +1,39 @@
+//! # liberado-life
+//!
+//! Typed Obsidian-backed life domain service shared by `/api/life/*`, the Streamable HTTP
+//! `/mcp/life` endpoint, and the `liberado-life-mcp` stdio bridge.
+//!
+//! All vault mutations go through [`LifeService::update_note_cas`]:
+//! 1. Per-note in-process async mutex prevents local write contention while letting distinct notes
+//!    run in parallel.
+//! 2. Optimistic compare-and-swap (`Precondition::ExpectBlob` / `Precondition::ExpectAbsent`)
+//!    detects concurrent external edits from Obsidian or Syncthing.
+//! 3. Bounded semantic retry re-reads and re-applies the mutation by stable ID rather than fragile
+//!    line numbers, returning [`LifeError::Conflict`] if the file stays contested or the target
+//!    was removed.
+
+pub mod daily;
+pub mod error;
+pub mod events;
+pub mod habits;
+pub mod mcp_dispatch;
+pub mod reminders;
+pub mod store;
+pub mod tasks;
+
+pub use daily::{AppendDailyNoteRequest, AppendDailyNoteResponse, DailyNoteView};
+pub use error::{LifeError, LifeResult};
+pub use events::{CreateEventRequest, CreateEventResponse, LifeEvent, ListEventsQuery};
+pub use habits::{CheckinHabitRequest, CheckinHabitResponse, HabitStatus};
+pub use mcp_dispatch::{
+    LIFE_MCP_SERVER_NAME, LIFE_MCP_SERVER_VERSION, dispatch_tool, tool_schemas,
+};
+pub use reminders::{
+    CreateReminderRequest, CreateReminderResponse, ListRemindersQuery, RemindersView,
+    SnoozeReminderRequest, SnoozeReminderResponse,
+};
+pub use store::LifeService;
+pub use tasks::{
+    CompleteTaskRequest, CompleteTaskResponse, CreateTaskRequest, CreateTaskResponse, LifeTask,
+    ListTasksQuery, SnoozeTaskRequest, SnoozeTaskResponse,
+};

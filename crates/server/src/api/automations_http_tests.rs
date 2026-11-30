@@ -54,6 +54,7 @@ fn app_with_topology(schedules: Vec<CronSchedule>, hooks: Vec<HookConfig>) -> Ro
         outbox: None,
         outbox_delivery: None,
         spending: None,
+        life: None,
         surfaces: crate::surfaces::LiveSurfaces::inert(),
     });
     Router::new()
@@ -84,6 +85,7 @@ async fn list_schedules_reflects_topology_rows() {
             git_user_email: None,
             run_on_start: None,
             direct: None,
+            catch_up: None,
             days: Vec::new(),
             at: None,
             timezone: None,
@@ -146,6 +148,7 @@ async fn list_schedules_describes_a_mechanical_job_without_secrets() {
             git_user_email: Some("secret@example.com".into()),
             run_on_start: None,
             direct: None,
+            catch_up: None,
             days: Vec::new(),
             at: None,
             timezone: None,

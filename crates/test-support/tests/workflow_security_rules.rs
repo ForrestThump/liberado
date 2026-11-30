@@ -79,8 +79,9 @@ fn workflow_has_no_privileged_compilation_path() {
     for job in [
         "early-lint",
         "test",
+        "test-windows",
+        "coding-pack",
         "webui",
-        "module-health",
         "crap",
         "doc-links",
         "rustdoc",
@@ -139,8 +140,15 @@ fn deploy_image_job_publishes_to_ghcr_with_least_privilege() {
         "packages: write must stay on the image job, not the workflow default"
     );
     assert!(
-        body.contains("needs: [dependency-security, early-lint, test, webui, module-health"),
-        "deploy-image must wait for the fast validation jobs"
+        body.contains(
+            "needs: [dependency-security, early-lint, test, test-windows, coding-pack, webui, crap, doc-links, rustdoc]"
+        ),
+        "deploy-image must wait for all validation jobs including test-windows and coding-pack"
+    );
+    assert!(
+        body.contains("needs.test-windows.result == 'success'")
+            && body.contains("needs.coding-pack.result == 'success'"),
+        "deploy-image on main must require test-windows and coding-pack to succeed"
     );
     assert!(
         body.contains("contains(github.event.pull_request.labels.*.name, 'deploy-image')"),
@@ -199,13 +207,16 @@ fn pre_push_hook_requires_a_current_readiness_receipt() {
         "the readiness path must install the committed hook automatically"
     );
     assert!(
-        justfile.contains("push: ci ready verify-ready"),
-        "the canonical push path must run full CI and final readiness"
+        justfile.contains("push: ready verify-ready"),
+        "the feature-branch push path must verify final readiness"
+    );
+    assert!(
+        justfile.contains("push-main: ci ready verify-ready"),
+        "the pre-main push path must run full local CI and final readiness"
     );
     let readiness = std::fs::read_to_string(root.join("crates/cli/src/readiness_cmd.rs"))
         .expect("read readiness contract");
     assert!(readiness.contains("crap_linux(root)?"));
-    assert!(readiness.contains("full-local-ci"));
     assert!(readiness.contains("exact-linux-crap"));
 }
 

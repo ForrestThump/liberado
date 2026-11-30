@@ -5,23 +5,33 @@ authority: normative
 domain: ci
 canonical_for: local-readiness
 open_items: false
-last_verified: 2026-10-29
+last_verified: 2026-11-28
 ---
 
 # Local readiness
 
-`just push` is the canonical ship command on Windows and Debian. It runs full local CI, then
-`just ready`, verifies the final receipt, and pushes. `just ready` requires a full-CI receipt for
-the same commit and tree. It checks formatting, locked metadata, workspace Clippy, changed-package
-tests, architecture and workflow rules, module health, the cyclomatic diff gate,
-documentation contracts, and the exact Linux CRAP diff gate. Success writes `.liberado/ready.json`.
+`just push` is the feature-branch push command on Windows and Debian. It runs `just ready`,
+verifies the final receipt, and pushes without requiring Windows CI on feature branches.
+`just push-main` runs full local CI (`just ci`, including native Windows checks on Windows hosts)
+before `just ready` and push, for changes landing on `main`.
+
+`just ready` checks formatting, locked metadata, the cyclomatic diff gate, documentation
+contracts, and the exact Linux CRAP diff gate (plus default-member Clippy and changed-package
+tests on Linux hosts). `module-health` is manual-only and is no longer part of `just ci`,
+`just ready`, or GitHub Actions. Success writes `.liberado/ready.json`.
+
+The default workspace (`default-members` in `Cargo.toml`) excludes the frozen coding pack
+(`coder-*`, `acp-bridge`, `harness-eval`, `heuristics-tuner`), sidecars (`sysmap*`,
+`provider-free-proxy`), and WASM-only `webui`. Per-PR GitHub Actions run Linux-only against
+default members. Windows CI (`test-windows`) and the full workspace + `--features coding` check
+(`coding-pack`) run on pushes to `main` and manual dispatch; automated nightly Windows CI is
+documented in `docs/future-work/backlog.md` as a follow-up.
 
 Full CI writes `.liberado/ci-ready.json`. The exact Linux CRAP check writes
 `.liberado/crap-linux-ready.json`. Each receipt stores `completed_at` as UTC RFC 3339.
 Whole seconds use an explicit `+00:00` offset. A fractional second is written in groups of
-three digits. The final receipt accepts both results only when all three
-receipts bind the current commit, tracked changes, and untracked files. A commit, amend, merge,
-rebase, conflict resolution, or content change makes them stale.
+three digits. The final receipt binds the current commit, tracked changes, and untracked files.
+A commit, amend, merge, rebase, conflict resolution, or content change makes it stale.
 
 `just ready` installs the committed pre-push hook automatically. `just verify-ready`, the hook,
 and `just push` reject a stale or old-contract receipt. Manual installation remains available:
@@ -93,14 +103,14 @@ permission-sensitive tests retain their meaning; set `LIBERADO_DEBIAN_WSL_USER` 
 login. Windows checkout paths are changed to forward-slash form before `wslpath` maps the bundle,
 so a worktree such as `C:\tmp\review` keeps each path component intact.
 
-On every host, `just ci` compares `code-metrics/module-health-baseline.json` and
-`code-metrics/unwrap-classification-baseline.json`. Only
-Linux `just ci` rewrites them. A Windows rewrite dirties the tree, and `just ready` then cannot
-run Debian CRAP, which validates a clean committed `HEAD`. GitHub only reads both files. To record
-a new best off Linux, run `just module-health-ratchet` or `just unwrap-ratchet` on purpose and
-inspect the diff before you commit it. The Linux write uses
-`cfg!(target_os = "linux")` inside `run_quality_ratchets`. The CRAP diff gate is not behind that
-compile-time gate. It runs on every host.
+On every host, `just ci` compares `code-metrics/unwrap-classification-baseline.json`. Only
+Linux `just ci` rewrites it. A Windows rewrite dirties the tree, and `just ready` then cannot
+run Debian CRAP, which validates a clean committed `HEAD`. GitHub only reads the baseline. To
+record a new best off Linux, run `just unwrap-ratchet` on purpose and inspect the diff before
+you commit it. The Linux write uses `cfg!(target_os = "linux")` inside `run_quality_ratchets`.
+The CRAP diff gate is not behind that compile-time gate. It runs on every host. `module-health`
+remains available as a manual command (`just module-health`) and no longer runs inside `just ci`,
+`just ready`, or GitHub Actions.
 
 The unwraps classifier and ratchet are configured in `code-metrics/unwrap-classification.toml` and committed
 in `code-metrics/unwrap-classification-baseline.json`. The AST classifier walks production `.unwrap()` and
@@ -139,18 +149,17 @@ the repository being cleaned.
 
 ## Build profiles
 
-Two build profiles share the same lockfile. CI and mutation work use the full
-workspace; day-to-day slim builds fence the sidecars that are not part of the
-Liberado product root.
+Two build profiles share the same lockfile. Day-to-day builds, tests, and per-PR
+CI target `default-members` in `Cargo.toml` (excluding the frozen coding pack,
+sidecars, and WASM-only WebUI).
 
-- `just build` — full native workspace (CI).
-- `just build-slim` — the slim profile: native workspace minus the sysmap
-  tool, the free-proxy provider, and the WASM-only WebUI. Use this for
-  product-root compiles; see [slim-build.md](slim-build.md) for the gated
-  list and rationale.
+- `just build` / `just build-slim` — default product workspace (excludes frozen
+  coding pack, sysmap, free-proxy, and WASM-only WebUI).
+- `just build-all` — full native workspace including frozen coding pack and
+  sidecars (`--workspace --exclude liberado-webui`).
 - `just build-release` — release binary of `-p liberado-cli` (the `liberado`
-  binary); already slim.
-- `just build-slim-release` — release variant of the slim profile.
+  binary).
+- `just build-slim-release` — release variant of the default product workspace.
 
 ## Mutation-testing recipes
 

@@ -88,8 +88,10 @@ pub(crate) fn owner_only_routes(state: &Arc<AppState>) -> Router {
 
 /// Routes that need no credential, and why each one is safe without.
 ///
-/// `GET /api/health` says only that the process is up. The three `auth` routes are how a
-/// credential is obtained in the first place. `POST /api/hooks/{name}` carries its own
+/// `GET /api/health` says only that the process is up. `GET /api/health/ready` reports
+/// dependency health booleans and outbox counts (no secrets or vault contents) with HTTP 200/503
+/// so Docker/systemd/homelab probes can check readiness without holding a human API token. The
+/// three `auth` routes are how a credential is obtained in the first place. `POST /api/hooks/{name}` carries its own
 /// per-hook shared secret (`X-Liberado-Hook-Secret`), which is the whole point of a webhook:
 /// it is called by software that will never hold an API token.
 ///
@@ -104,6 +106,7 @@ pub(crate) fn owner_only_routes(state: &Arc<AppState>) -> Router {
 /// does not add one.
 pub(crate) fn unauthenticated_routes(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard>) -> Router {
     let hooks = Router::new()
+        .route("/api/health/ready", axum::routing::get(api::health_ready))
         .route(
             "/api/hooks/{name}",
             axum::routing::post(hooks::trigger_hook),
@@ -257,6 +260,53 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
         .route(
             "/api/goals/{id}/rewind",
             axum::routing::post(api::goals_rewind),
+        )
+        // Obsidian-backed life domain REST API + Streamable HTTP MCP endpoint.
+        .route(
+            "/api/life/tasks",
+            axum::routing::get(api::life_list_tasks).post(api::life_create_task),
+        )
+        .route(
+            "/api/life/tasks/{id}/complete",
+            axum::routing::post(api::life_complete_task),
+        )
+        .route(
+            "/api/life/tasks/{id}/snooze",
+            axum::routing::post(api::life_snooze_task),
+        )
+        .route(
+            "/api/life/reminders",
+            axum::routing::get(api::life_list_reminders).post(api::life_create_reminder),
+        )
+        .route(
+            "/api/life/reminders/{id}/snooze",
+            axum::routing::post(api::life_snooze_reminder),
+        )
+        .route(
+            "/api/life/habits",
+            axum::routing::get(api::life_list_habits),
+        )
+        .route(
+            "/api/life/habits/checkin",
+            axum::routing::post(api::life_checkin_habit),
+        )
+        .route(
+            "/api/life/events",
+            axum::routing::get(api::life_list_events).post(api::life_create_event),
+        )
+        .route(
+            "/api/life/daily",
+            axum::routing::get(api::life_read_daily_note),
+        )
+        .route(
+            "/api/life/daily/append",
+            axum::routing::post(api::life_append_daily_note),
+        )
+        .route(
+            "/mcp/life",
+            axum::routing::post(api::life_mcp_post)
+                .get(api::life_mcp_get)
+                .delete(api::life_mcp_delete),
         )
         .with_state(state.clone());
 

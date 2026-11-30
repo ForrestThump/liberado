@@ -30,6 +30,7 @@ fn named(name: &str) -> CronSchedule {
         git_user_email: None,
         run_on_start: None,
         direct: None,
+        catch_up: None,
     }
 }
 
@@ -144,4 +145,43 @@ fn a_structured_row_passes_config_validation() {
     row.at = Some("20:00".into());
     cfg.topology.schedules = vec![row];
     assert!(cfg.validate().is_ok());
+}
+
+#[test]
+fn dead_man_ping_and_catch_up_policies_validate() {
+    use super::ScheduleCatchUpSpec;
+
+    let mut cfg = base();
+    let mut row = named("alive");
+    row.cron_expr = "0 0 8 * * * *".into();
+    row.job = Some("dead-man-ping".into());
+    row.goal.clear();
+    row.catch_up = Some("once_within(2h)".into());
+    assert_eq!(
+        row.parsed_catch_up().unwrap(),
+        Some(ScheduleCatchUpSpec::OnceWithin(Some(7200)))
+    );
+    cfg.topology.schedules = vec![row];
+    assert!(cfg.validate().is_ok());
+
+    let mut all_row = named("all-snap");
+    all_row.cron_expr = "0 0 * * * * *".into();
+    all_row.catch_up = Some("all".into());
+    assert_eq!(
+        all_row.parsed_catch_up().unwrap(),
+        Some(ScheduleCatchUpSpec::All)
+    );
+
+    let mut skip_row = named("skip-snap");
+    skip_row.cron_expr = "0 0 * * * * *".into();
+    skip_row.catch_up = Some("skip".into());
+    assert_eq!(
+        skip_row.parsed_catch_up().unwrap(),
+        Some(ScheduleCatchUpSpec::Skip)
+    );
+
+    let mut bad = named("bad-catchup");
+    bad.cron_expr = "0 0 * * * * *".into();
+    bad.catch_up = Some("once_within(0h)".into());
+    assert!(refuse(bad).contains("catch_up"));
 }

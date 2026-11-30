@@ -145,6 +145,18 @@ impl Vault {
         Ok(self.manager.read_file(rel_path.as_ref()).await?)
     }
 
+    /// Read a note if it exists, or return `Ok(None)` when absent.
+    pub async fn read_optional(&self, rel_path: impl AsRef<Path>) -> VaultResult<Option<String>> {
+        let rel = rel_path.as_ref();
+        self.validate_rel_path(rel)?;
+        let full = self.vault_root.join(rel);
+        match tokio::fs::read_to_string(&full).await {
+            Ok(content) => Ok(Some(content)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(VaultError::Backend(err.to_string())),
+        }
+    }
+
     /// The content hash Turbovault would record as `after_hash` for `content`. Exposed so callers
     /// can compute the `expected_hash` for an optimistic write without a re-read.
     pub fn content_hash(content: &str) -> String {
@@ -185,6 +197,24 @@ impl Vault {
         let plan = ChangePlan::new(format!("write {path}"))
             .upsert(path.clone(), content.as_bytes())
             .with_precondition(path, Self::precondition(expected_hash))
+            .with_metadata(provenance.to_audit_metadata());
+        self.manager.apply_changes(&plan).await?;
+        Ok(())
+    }
+
+    /// Create a note only if it does not already exist on disk. Fails with
+    /// [`VaultError::Conflict`] if a concurrent writer created the file first.
+    pub async fn write_if_absent(
+        &self,
+        rel_path: impl AsRef<Path>,
+        content: &str,
+        provenance: &WriteProvenance,
+    ) -> VaultResult<()> {
+        self.validate_rel_path(rel_path.as_ref())?;
+        let path = self.plan_path(rel_path.as_ref())?;
+        let plan = ChangePlan::new(format!("create {path}"))
+            .upsert(path.clone(), content.as_bytes())
+            .with_precondition(path, Precondition::ExpectAbsent)
             .with_metadata(provenance.to_audit_metadata());
         self.manager.apply_changes(&plan).await?;
         Ok(())
@@ -462,6 +492,32 @@ mod proptest_tests {
         } else {
             true
         }
+    }
+
+    #[tokio::test]
+    async fn read_optional_and_write_if_absent_prevent_create_toctou() {
+        let dir = TempDir::new().unwrap();
+        let vault = Vault::open("test", dir.path()).await.unwrap();
+        let rel = "Journal/2026/11/29.md";
+
+        assert_eq!(vault.read_optional(rel).await.unwrap(), None);
+        vault
+            .write_if_absent(rel, "# 2026-11-29\n", &WriteProvenance::human())
+            .await
+            .unwrap();
+        assert_eq!(
+            vault.read_optional(rel).await.unwrap().as_deref(),
+            Some("# 2026-11-29\n")
+        );
+
+        let err = vault
+            .write_if_absent(rel, "overwrite", &WriteProvenance::human())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, VaultError::Conflict(_)),
+            "second write_if_absent must return Conflict, got {err:?}"
+        );
     }
 
     proptest! {

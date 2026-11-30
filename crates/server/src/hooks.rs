@@ -379,6 +379,7 @@ mod tests {
             outbox: None,
             outbox_delivery: None,
             spending: None,
+            life: None,
         });
 
         let app = Router::new()
@@ -457,6 +458,7 @@ mod tests {
             outbox: None,
             outbox_delivery: None,
             spending: None,
+            life: None,
         });
         let app = Router::new()
             .route("/api/hooks/{name}", axum::routing::post(trigger_hook))
@@ -519,6 +521,7 @@ mod tests {
             outbox: None,
             outbox_delivery: None,
             spending: None,
+            life: None,
         });
         let app = Router::new()
             .route("/api/hooks/{name}", axum::routing::post(trigger_hook))
@@ -675,6 +678,7 @@ mod tests {
             outbox: None,
             outbox_delivery: None,
             spending: None,
+            life: None,
         });
         state.drain.begin_drain();
         assert!(!state.drain.is_accepting());

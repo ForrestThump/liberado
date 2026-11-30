@@ -92,6 +92,8 @@ const AUTHENTICATED_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/mcp/reload"),
     ("PUT", "/api/plugins/some-plugin"),
     ("PATCH", "/api/profiles/some-profile"),
+    ("GET", "/api/life/tasks"),
+    ("POST", "/mcp/life"),
 ];
 
 /// The tray action route is mounted outside the owner gate. Owner detail, complete,

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use super::life::LifeConfig;
 pub use super::schedule_form::CronSchedule;
 use super::shepherd::ShepherdConfig;
 use super::vault_reminders::VaultRemindersConfig;
@@ -73,6 +74,9 @@ pub struct Topology {
     /// Monday spending reminder. Default off. See `docs/spec/config-spec.md`.
     #[serde(default)]
     pub weekly_spending: WeeklySpendingConfig,
+    /// `[life]` — Obsidian vault paths for tasks, habits, calendar events, and daily notes.
+    #[serde(default)]
+    pub life: LifeConfig,
     /// Named dispatcher/executor pools (Decision 18 checkpoint #3) — each gets its own
     /// `Policy::capabilities_for(name)` authority boundary, sharing the same provider/tuning/MCP
     /// registry as everything else. The always-present `"default"` pool (today's single-dispatcher

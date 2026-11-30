@@ -20,6 +20,8 @@
 //!    composition belongs in composition roots, not libraries.
 //! 6. **Every crate is tagged** — a new crate without a role fails here, forcing a conscious
 //!    layering decision at birth.
+//! 7. **No orphan library crates** — every non-binary workspace crate must have at least one
+//!    reverse dependency inside the workspace so uncalled crates cannot rot in `crates/`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -28,6 +30,7 @@ use std::path::PathBuf;
 struct CrateInfo {
     name: String,
     role: String,
+    has_binary: bool,
     internal_deps: Vec<String>,
 }
 
@@ -64,6 +67,12 @@ fn load_crates() -> BTreeMap<String, CrateInfo> {
             .unwrap_or_default()
             .to_string();
 
+        let has_binary = manifest
+            .get("bin")
+            .and_then(|v| v.as_array())
+            .is_some_and(|bins| !bins.is_empty())
+            || entry.path().join("src").join("main.rs").is_file();
+
         let internal_deps = manifest
             .get("dependencies")
             .and_then(|d| d.as_table())
@@ -75,6 +84,7 @@ fn load_crates() -> BTreeMap<String, CrateInfo> {
             CrateInfo {
                 name,
                 role,
+                has_binary,
                 internal_deps,
             },
         );
@@ -210,6 +220,25 @@ fn only_composition_roots_go_wide() {
             c.internal_deps
         );
     }
+}
+
+#[test]
+fn every_non_binary_crate_has_a_reverse_dependency() {
+    let crates = load_crates();
+    let referenced: BTreeSet<&str> = crates
+        .values()
+        .flat_map(|c| c.internal_deps.iter().map(String::as_str))
+        .collect();
+    let orphans: Vec<&str> = crates
+        .values()
+        .filter(|c| !c.has_binary && !referenced.contains(c.name.as_str()))
+        .map(|c| c.name.as_str())
+        .collect();
+    assert!(
+        orphans.is_empty(),
+        "orphan library crate(s) with no workspace reverse dependency and no binary target: \
+         {orphans:?} — wire the crate into the runtime or delete it"
+    );
 }
 
 #[test]

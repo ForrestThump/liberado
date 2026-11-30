@@ -439,3 +439,26 @@ pub fn liberado_tap_completion(
         detected_at: at,
     }
 }
+
+/// Completion row written when the Life API completes a recurring task without an outbox tap.
+///
+/// Uses `outbox_id: None` so repeated recurring completions never collide on the partial unique
+/// index `task_completions_outbox_id`.
+pub fn liberado_life_completion(
+    path: &str,
+    task_text: &str,
+    at: UtcStamp,
+    zone: &str,
+) -> NewCompletion {
+    NewCompletion {
+        completed_at: at,
+        local_date: crate::completion_time::local_date_of(at, zone),
+        precision: PRECISION_TAP.to_string(),
+        source: SOURCE_LIBERADO.to_string(),
+        path: path.to_string(),
+        task_text: task_text.to_string(),
+        done_date: None,
+        outbox_id: None,
+        detected_at: at,
+    }
+}

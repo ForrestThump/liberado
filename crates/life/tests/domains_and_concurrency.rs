@@ -1,0 +1,734 @@
+//! End-to-end domain, idempotency, persistence, and concurrency/TOCTOU tests for `liberado-life`.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use liberado_common::WriteProvenance;
+use liberado_config_loader::LifeConfig;
+use liberado_life::{
+    AppendDailyNoteRequest, CheckinHabitRequest, CompleteTaskRequest, CreateEventRequest,
+    CreateReminderRequest, CreateTaskRequest, LifeError, LifeService, ListEventsQuery,
+    ListRemindersQuery, ListTasksQuery, SnoozeReminderRequest, SnoozeTaskRequest, dispatch_tool,
+    store::CasDecision, tool_schemas,
+};
+use liberado_outbox::Outbox;
+use liberado_vault::Vault;
+use serde_json::json;
+use tempfile::TempDir;
+
+async fn setup() -> (TempDir, Arc<LifeService>) {
+    let dir = TempDir::new().unwrap();
+    let vault = Vault::open("life-test", dir.path().join("vault"))
+        .await
+        .unwrap();
+    let outbox = Arc::new(Outbox::open(&dir.path().join("liberado.db")).unwrap());
+    let svc = Arc::new(LifeService::new(
+        vault,
+        Some(outbox),
+        LifeConfig::default(),
+        "America/Chicago",
+    ));
+    (dir, svc)
+}
+
+#[tokio::test]
+async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("life-mcp", "test-run");
+
+    let created = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Pay water bill".into(),
+                due_date: Some("2026-12-01".into()),
+                scheduled_date: None,
+                priority: Some("high".into()),
+                note_path: None,
+                idempotency_key: Some("water-bill-dec".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(created.created);
+    assert!(created.task.has_stable_id);
+    assert!(created.task.id.starts_with("lib-"));
+
+    // Retry with the same idempotency key does not duplicate the task.
+    let retry = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Pay water bill".into(),
+                due_date: Some("2026-12-01".into()),
+                scheduled_date: None,
+                priority: Some("high".into()),
+                note_path: None,
+                idempotency_key: Some("water-bill-dec".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(!retry.created);
+    assert_eq!(retry.task.id, created.task.id);
+
+    // Simulate Obsidian inserting unrelated lines above the task.
+    let inbox = dir.path().join("vault/Tasks/Inbox.md");
+    let raw = std::fs::read_to_string(&inbox).unwrap();
+    std::fs::write(&inbox, format!("# Header\n\nInserted note\n\n{raw}")).unwrap();
+
+    // Snooze still locates the exact line via ^lib- ID.
+    let snoozed = svc
+        .snooze_task(
+            &created.task.id,
+            &SnoozeTaskRequest {
+                due_date: "2026-12-05".into(),
+                note_path: None,
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert_eq!(snoozed.due_date, "2026-12-05");
+    let after_snooze = std::fs::read_to_string(&inbox).unwrap();
+    assert!(after_snooze.contains("📅 2026-12-05"));
+    assert!(after_snooze.contains(&format!("^{}", created.task.id)));
+
+    // Complete checks off the task and stamps ✅ YYYY-MM-DD before ^lib-.
+    let done = svc
+        .complete_task(&created.task.id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(!done.already_completed);
+    let after_done = std::fs::read_to_string(&inbox).unwrap();
+    assert!(after_done.contains("- [x] Pay water bill"));
+    assert!(after_done.contains(&format!("✅ {} ^{}", done.done_date, created.task.id)));
+
+    // Completing again is idempotent.
+    let done_again = svc
+        .complete_task(&created.task.id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(done_again.already_completed);
+
+    let open = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("open".into()),
+            note_path: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert!(open.is_empty());
+}
+
+#[tokio::test]
+async fn reminders_create_list_snooze_and_survive_reopen() {
+    let (dir, svc) = setup().await;
+
+    let created = svc
+        .create_reminder(&CreateReminderRequest {
+            title: "Take vitamins".into(),
+            body: "With breakfast".into(),
+            due_at: "2026-12-01T14:00:00Z".into(),
+            channel: Some("telegram".into()),
+            target: None,
+            idempotency_key: Some("vitamins-1".into()),
+        })
+        .unwrap();
+    assert!(created.created);
+    let id = created.id.expect("inserted id");
+
+    // Duplicate idempotency key is deduped.
+    let dup = svc
+        .create_reminder(&CreateReminderRequest {
+            title: "Take vitamins".into(),
+            body: "With breakfast".into(),
+            due_at: "2026-12-01T14:00:00Z".into(),
+            channel: Some("telegram".into()),
+            target: None,
+            idempotency_key: Some("vitamins-1".into()),
+        })
+        .unwrap();
+    assert!(!dup.created);
+
+    // Invalid channel is rejected.
+    let bad = svc.create_reminder(&CreateReminderRequest {
+        title: "Bad".into(),
+        body: String::new(),
+        due_at: "2026-12-01T14:00:00Z".into(),
+        channel: Some("carrier-pigeon".into()),
+        target: None,
+        idempotency_key: None,
+    });
+    assert!(matches!(bad, Err(LifeError::BadRequest(_))));
+
+    // Snooze creates a durable follow-up row.
+    let snoozed = svc
+        .snooze_reminder(id, &SnoozeReminderRequest { minutes: 30 })
+        .unwrap();
+    assert!(snoozed.follow_up_id > id);
+
+    // Reopen fresh service on same DB to simulate daemon restart.
+    let reopened_vault = Vault::open("life-test-2", dir.path().join("vault"))
+        .await
+        .unwrap();
+    let reopened_outbox = Arc::new(Outbox::open(&dir.path().join("liberado.db")).unwrap());
+    let svc2 = LifeService::new(
+        reopened_vault,
+        Some(reopened_outbox),
+        LifeConfig::default(),
+        "America/Chicago",
+    );
+    let list = svc2
+        .list_reminders(&ListRemindersQuery {
+            status: Some("all".into()),
+            limit: Some(20),
+        })
+        .unwrap();
+    assert!(list.reminders.len() >= 2);
+}
+
+#[tokio::test]
+async fn habits_checkin_is_idempotent_and_computes_streaks() {
+    let (_dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+
+    for (day, note) in [
+        ("2026-11-25", None),
+        ("2026-11-27", Some("20m")),
+        ("2026-11-28", Some("25m")),
+        ("2026-11-29", Some("30m")),
+    ] {
+        let res = svc
+            .checkin_habit(
+                &CheckinHabitRequest {
+                    habit: "Morning Walk".into(),
+                    date: Some(day.into()),
+                    note: note.map(str::to_string),
+                },
+                &prov,
+            )
+            .await
+            .unwrap();
+        assert!(!res.already_checked_in);
+    }
+
+    // Re-checking in on the same date is idempotent.
+    let again = svc
+        .checkin_habit(
+            &CheckinHabitRequest {
+                habit: "Morning Walk".into(),
+                date: Some("2026-11-29".into()),
+                note: Some("30m".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(again.already_checked_in);
+
+    let list = svc.list_habits(Some("2026-11-29")).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].current_streak, 3);
+    assert_eq!(list[0].longest_streak, 3);
+    assert!(list[0].checked_in_today);
+    assert_eq!(list[0].total_checkins, 4);
+}
+
+#[tokio::test]
+async fn events_and_daily_note_round_trip() {
+    let (_dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+
+    let created = svc
+        .create_event(
+            &CreateEventRequest {
+                title: "Dentist Appointment".into(),
+                date: "2026-12-03".into(),
+                end_date: None,
+                start_time: Some("09:30".into()),
+                end_time: Some("10:30".into()),
+                all_day: Some(false),
+                notes: Some("Bring insurance card".into()),
+                idempotency_key: Some("dentist-dec3".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(created.created);
+    assert!(created.event.note_path.starts_with("calendar/2026-12-03-"));
+
+    let retry = svc
+        .create_event(
+            &CreateEventRequest {
+                title: "Dentist Appointment".into(),
+                date: "2026-12-03".into(),
+                end_date: None,
+                start_time: Some("09:30".into()),
+                end_time: Some("10:30".into()),
+                all_day: Some(false),
+                notes: Some("Bring insurance card".into()),
+                idempotency_key: Some("dentist-dec3".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(!retry.created);
+
+    let events = svc
+        .list_events(&ListEventsQuery {
+            from_date: Some("2026-12-01".into()),
+            days: Some(7),
+        })
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].title, "Dentist Appointment");
+    assert_eq!(events[0].start_time.as_deref(), Some("09:30"));
+
+    // Daily note absent -> append -> append under heading -> idempotent retry -> read back.
+    let empty = svc.read_daily_note(Some("2026-11-29")).await.unwrap();
+    assert!(!empty.exists);
+    assert_eq!(empty.path, "Journal/2026/11/29.md");
+
+    let a1 = svc
+        .append_daily_note(
+            &AppendDailyNoteRequest {
+                text: "- Slept 8 hours".into(),
+                date: Some("2026-11-29".into()),
+                heading: Some("Log".into()),
+                idempotency_key: Some("sleep-29".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(a1.appended);
+
+    let a1_dup = svc
+        .append_daily_note(
+            &AppendDailyNoteRequest {
+                text: "- Slept 8 hours".into(),
+                date: Some("2026-11-29".into()),
+                heading: Some("Log".into()),
+                idempotency_key: Some("sleep-29".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(!a1_dup.appended);
+
+    let note = svc.read_daily_note(Some("2026-11-29")).await.unwrap();
+    assert!(note.exists);
+    assert!(note.content.contains("## Log"));
+    assert!(note.content.contains("- Slept 8 hours"));
+}
+
+#[tokio::test]
+async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("life-mcp", "parallel-test");
+
+    // Fire 12 concurrent task creations into the SAME Tasks/Inbox.md file.
+    let mut handles = Vec::new();
+    for i in 0..12 {
+        let svc_clone = svc.clone();
+        let prov_clone = prov.clone();
+        handles.push(tokio::spawn(async move {
+            svc_clone
+                .create_task(
+                    &CreateTaskRequest {
+                        text: format!("Parallel task #{i}"),
+                        due_date: None,
+                        scheduled_date: None,
+                        priority: None,
+                        note_path: None,
+                        idempotency_key: Some(format!("parallel-{i}")),
+                    },
+                    &prov_clone,
+                )
+                .await
+                .unwrap()
+        }));
+    }
+    for h in handles {
+        let res = h.await.unwrap();
+        assert!(res.created);
+    }
+
+    let tasks = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("open".into()),
+            note_path: Some("Tasks/Inbox.md".into()),
+            limit: Some(50),
+        })
+        .await
+        .unwrap();
+    assert_eq!(tasks.len(), 12, "all 12 parallel creates must survive");
+
+    // Simulate an external Obsidian edit landing AFTER read and BEFORE CAS write on attempt 1.
+    let inbox_fs = dir.path().join("vault/Tasks/Inbox.md");
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_inner = attempts.clone();
+    svc.update_note_cas("Tasks/Inbox.md", &prov, move |current| {
+        let attempt = attempts_inner.fetch_add(1, Ordering::SeqCst) + 1;
+        let base = current.unwrap_or_default();
+        if attempt == 1 {
+            // External Obsidian save sneaks in before our CAS commit.
+            std::fs::write(&inbox_fs, format!("{base}- [ ] Obsidian external edit\n")).unwrap();
+        }
+        Ok(CasDecision::Write {
+            content: format!("{base}- [ ] Liberado CAS write\n"),
+            value: (),
+        })
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        2,
+        "CAS conflict on attempt 1 must trigger re-read and clean merge on attempt 2"
+    );
+    let final_text = std::fs::read_to_string(dir.path().join("vault/Tasks/Inbox.md")).unwrap();
+    assert!(
+        final_text.contains("Obsidian external edit"),
+        "external Obsidian edit must NOT be clobbered"
+    );
+    assert!(
+        final_text.contains("Liberado CAS write"),
+        "retried Liberado write must land cleanly"
+    );
+}
+
+#[tokio::test]
+async fn mcp_dispatch_exposes_all_13_tools_and_executes_round_trip() {
+    let (_dir, svc) = setup().await;
+    assert_eq!(tool_schemas().len(), 13);
+
+    let prov = WriteProvenance::agent("life-mcp", "grok-bot");
+    let out = dispatch_tool(
+        &svc,
+        "life_create_task",
+        json!({ "text": "MCP task", "due_date": "2026-12-10" }),
+        &prov,
+    )
+    .await
+    .unwrap();
+    let id = out["task"]["id"].as_str().unwrap().to_string();
+
+    let listed = dispatch_tool(&svc, "life_list_tasks", json!({}), &prov)
+        .await
+        .unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["id"], id);
+}
+
+#[tokio::test]
+async fn habit_checkin_preserves_custom_title_prose_and_planned_bullets() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+
+    let habits_path = dir.path().join("vault/Life/Habits/Habits.md");
+    std::fs::create_dir_all(habits_path.parent().unwrap()).unwrap();
+    let original = concat!(
+        "---\ntags: [daily, habits]\n---\n",
+        "# My Personal Habit Log\n\n",
+        "Keep moving every day.\n\n",
+        "## Morning Walk\n",
+        "Walk at least 20 minutes.\n",
+        "- 2026-11-28 ✅ brisk loop\n",
+        "- 2026-11-30 planned trail\n",
+        "- [ ] 2026-12-01 scheduled walk\n",
+    );
+    std::fs::write(&habits_path, original).unwrap();
+
+    let before = svc.list_habits(Some("2026-11-29")).await.unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].total_checkins, 1);
+    assert_eq!(before[0].current_streak, 1);
+
+    let res = svc
+        .checkin_habit(
+            &CheckinHabitRequest {
+                habit: "Morning Walk".into(),
+                date: Some("2026-11-29".into()),
+                note: Some("sunny".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(!res.already_checked_in);
+    assert_eq!(res.status.total_checkins, 2);
+
+    let updated = std::fs::read_to_string(&habits_path).unwrap();
+    assert!(updated.contains("tags: [daily, habits]"));
+    assert!(updated.contains("# My Personal Habit Log"));
+    assert!(updated.contains("Keep moving every day."));
+    assert!(updated.contains("Walk at least 20 minutes."));
+    assert!(updated.contains("- 2026-11-28 ✅ brisk loop"));
+    assert!(updated.contains("- 2026-11-29 ✅ sunny"));
+    assert!(updated.contains("- 2026-11-30 planned trail"));
+    assert!(updated.contains("- [ ] 2026-12-01 scheduled walk"));
+    assert!(!updated.contains("- 2026-11-30 ✅"));
+}
+
+#[tokio::test]
+async fn recurring_task_completions_keep_every_row_and_require_outbox() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+
+    let created = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Water plants 🔁 every week".into(),
+                due_date: Some("2026-12-01".into()),
+                scheduled_date: None,
+                priority: None,
+                note_path: None,
+                idempotency_key: Some("plants-rec".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+
+    let first = svc
+        .complete_task(&created.task.id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    let second = svc
+        .complete_task(&created.task.id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(first.recurring && second.recurring);
+
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let rows = outbox.list_completions(None, 20).unwrap();
+    assert_eq!(
+        rows.len(),
+        2,
+        "every recurring completion must persist (outbox_id = NULL, no unique collision)"
+    );
+
+    let vault_only = Vault::open("no-outbox", dir.path().join("vault"))
+        .await
+        .unwrap();
+    let no_outbox_svc =
+        LifeService::new(vault_only, None, LifeConfig::default(), "America/Chicago");
+    let err = no_outbox_svc
+        .complete_task(&created.task.id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, LifeError::Unavailable(_)));
+}
+
+#[tokio::test]
+async fn same_task_idempotency_key_in_two_notes_creates_distinct_block_ids() {
+    let (_dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+
+    let a = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Alpha review".into(),
+                due_date: Some("2026-12-01".into()),
+                scheduled_date: None,
+                priority: None,
+                note_path: Some("Projects/Alpha.md".into()),
+                idempotency_key: Some("weekly-review".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    let b = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Beta review".into(),
+                due_date: Some("2026-12-01".into()),
+                scheduled_date: None,
+                priority: None,
+                note_path: Some("Projects/Beta.md".into()),
+                idempotency_key: Some("weekly-review".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert_ne!(
+        a.task.id, b.task.id,
+        "distinct notes must not collide on block ID"
+    );
+
+    let done_b = svc
+        .complete_task(&b.task.id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert_eq!(done_b.note_path, "Projects/Beta.md");
+}
+
+#[tokio::test]
+async fn events_stay_scoped_to_calendar_dir_and_idempotent_retry_returns_stored_values() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+
+    let blog_path = dir.path().join("vault/Journal/2026-12-02-note.md");
+    std::fs::create_dir_all(blog_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &blog_path,
+        "---\ntitle: Daily Reflection\ndate: 2026-12-02\n---\nNot a calendar event.\n",
+    )
+    .unwrap();
+
+    let created = svc
+        .create_event(
+            &CreateEventRequest {
+                title: "Sync".into(),
+                date: "2026-12-02".into(),
+                end_date: Some("2026-12-02".into()),
+                start_time: Some("09:00".into()),
+                end_time: Some("10:00".into()),
+                all_day: Some(false),
+                notes: None,
+                idempotency_key: Some("sync-key".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(created.created);
+
+    let retry = svc
+        .create_event(
+            &CreateEventRequest {
+                title: "Sync".into(),
+                date: "2026-12-02".into(),
+                end_date: Some("2026-12-03".into()),
+                start_time: Some("14:00".into()),
+                end_time: Some("15:00".into()),
+                all_day: Some(false),
+                notes: None,
+                idempotency_key: Some("sync-key".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert!(!retry.created);
+    assert_eq!(retry.event.start_time.as_deref(), Some("09:00"));
+    assert_eq!(retry.event.end_time.as_deref(), Some("10:00"));
+    assert_eq!(retry.event.end_date, "2026-12-02");
+
+    let listed = svc
+        .list_events(&ListEventsQuery {
+            from_date: Some("2026-12-01".into()),
+            days: Some(5),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "Sync");
+}
+
+#[tokio::test]
+async fn reminders_filter_open_before_limit_and_webpush_validates_and_fans_out() {
+    let (dir, svc) = setup().await;
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+
+    let no_sub = svc.create_reminder(&CreateReminderRequest {
+        title: "No device".into(),
+        body: String::new(),
+        due_at: "2026-12-01T14:00:00Z".into(),
+        channel: Some("webpush".into()),
+        target: None,
+        idempotency_key: Some("wp-none".into()),
+    });
+    assert!(matches!(no_sub, Err(LifeError::Unavailable(_))));
+
+    let now = liberado_common::UtcStamp::now();
+    let p256dh =
+        "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ";
+    let auth = "AQEBAQEBAQEBAQEBAQEBAQ";
+    outbox
+        .upsert_subscription(
+            &liberado_outbox::NewSubscription {
+                endpoint: "https://push.example/dev-1".into(),
+                p256dh: p256dh.into(),
+                auth: auth.into(),
+                label: "phone".into(),
+            },
+            now,
+        )
+        .unwrap();
+    outbox
+        .upsert_subscription(
+            &liberado_outbox::NewSubscription {
+                endpoint: "https://push.example/dev-2".into(),
+                p256dh: p256dh.into(),
+                auth: auth.into(),
+                label: "laptop".into(),
+            },
+            now,
+        )
+        .unwrap();
+
+    let fanned = svc
+        .create_reminder(&CreateReminderRequest {
+            title: "Stretch".into(),
+            body: String::new(),
+            due_at: "2026-12-01T15:00:00Z".into(),
+            channel: Some("webpush".into()),
+            target: None,
+            idempotency_key: Some("stretch-1".into()),
+        })
+        .unwrap();
+    assert!(fanned.created);
+    let open = svc
+        .list_reminders(&ListRemindersQuery {
+            status: Some("pending".into()),
+            limit: Some(10),
+        })
+        .unwrap();
+    assert_eq!(
+        open.reminders.len(),
+        2,
+        "must fan out to both WebPush subscriptions"
+    );
+
+    let dead_id = match outbox
+        .enqueue(
+            &liberado_outbox::NewReminder {
+                idempotency_key: "dead-old".into(),
+                channel: "telegram".into(),
+                target: "reminder".into(),
+                title: "Old failed".into(),
+                body: String::new(),
+                due_at: now - liberado_common::duration_days(2),
+                catch_up: false,
+                kind: Some(liberado_outbox::REMINDER.into()),
+                source: None,
+            },
+            now - liberado_common::duration_days(2),
+        )
+        .unwrap()
+    {
+        liberado_outbox::EnqueueOutcome::Inserted(id) => id,
+        liberado_outbox::EnqueueOutcome::Duplicate => unreachable!(),
+    };
+    outbox.mark_dead(&[dead_id], "boom", now).unwrap();
+
+    let limited = svc
+        .list_reminders(&ListRemindersQuery {
+            status: Some("pending".into()),
+            limit: Some(1),
+        })
+        .unwrap();
+    assert_eq!(limited.reminders.len(), 1);
+    assert_eq!(limited.reminders[0].title, "Stretch");
+}

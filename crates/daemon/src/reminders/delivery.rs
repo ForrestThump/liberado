@@ -1,12 +1,14 @@
 //! [`DeliverySink`] for the outbox worker.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
-use liberado_outbox::{DeliveryBatch, DeliveryOutcome, DeliverySink, Outbox};
-
-use liberado_notify::telegram_send_accepted;
+use liberado_notify::TelegramNotifier;
 use liberado_notify::web_push::{self, PushDelivery, REMINDER_TTL};
+use liberado_outbox::{DeliveryBatch, DeliveryChannel, DeliveryOutcome, DeliverySink, Outbox};
+
+const TELEGRAM_REMINDER_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct OutboxDelivery {
     outbox: Arc<Outbox>,
@@ -15,9 +17,7 @@ pub struct OutboxDelivery {
 }
 
 pub struct TelegramReminderSender {
-    token: String,
-    chat_id: String,
-    client: reqwest::Client,
+    notifier: TelegramNotifier,
 }
 
 impl OutboxDelivery {
@@ -49,87 +49,101 @@ impl OutboxDelivery {
 }
 
 impl TelegramReminderSender {
+    pub fn new(notifier: TelegramNotifier) -> Self {
+        Self { notifier }
+    }
+
     pub fn from_env() -> Option<Arc<Self>> {
         let token = std::env::var("LIBERADO_TELEGRAM_REMINDER_BOT_TOKEN").ok()?;
         let chat_id = std::env::var("LIBERADO_TELEGRAM_REMINDER_CHAT_ID").ok()?;
         if token.trim().is_empty() || chat_id.trim().is_empty() {
             return None;
         }
-        Some(Arc::new(Self {
-            token,
-            chat_id,
-            client: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .ok()?,
-        }))
-    }
-
-    pub fn ready(&self) -> bool {
-        true
+        let mut notifier = TelegramNotifier::new(token, chat_id);
+        if let Ok(base) = std::env::var("LIBERADO_TELEGRAM_API_BASE") {
+            let base = base.trim();
+            if !base.is_empty() {
+                notifier = notifier.with_api_base(base);
+            }
+        }
+        Some(Arc::new(Self::new(notifier)))
     }
 
     async fn send(&self, text: &str) -> Result<(), String> {
-        let response = self
-            .client
-            .post(format!(
-                "https://api.telegram.org/bot{}/sendMessage",
-                self.token
-            ))
-            .json(&serde_json::json!({
-                "chat_id": self.chat_id,
-                "text": text,
-            }))
-            .send()
+        self.notifier
+            .send_verified_text(text, TELEGRAM_REMINDER_TIMEOUT)
             .await
-            .map_err(|err| err.to_string())?;
-        let status = response.status().as_u16();
-        let body = response.text().await.unwrap_or_default();
-        if telegram_send_accepted(status, &body) {
-            Ok(())
-        } else {
-            Err(format!("telegram {status}"))
-        }
+            .map_err(|err| err.to_string())
     }
 }
 
 #[async_trait]
 impl DeliverySink for OutboxDelivery {
     fn readiness(&self, channel: &str, target: &str) -> std::result::Result<(), String> {
-        match channel {
-            "webpush" => {
-                if self.vapid.is_none() {
-                    return Err(
-                        "set LIBERADO_VAPID_PUBLIC_KEY, LIBERADO_VAPID_PRIVATE_KEY, LIBERADO_VAPID_SUBJECT"
-                            .into(),
-                    );
-                }
-                if target.is_empty() || target == "sub:" {
-                    return Err("no push subscriptions".into());
-                }
-                Ok(())
-            }
-            "telegram" => {
-                if self.telegram.is_none() {
-                    return Err("reminder Telegram bot is not configured".into());
-                }
-                Ok(())
-            }
-            "matrix" => Err("matrix reminders are disabled".into()),
-            other => Err(format!("unknown channel '{other}'")),
-        }
+        let Some(channel) = DeliveryChannel::parse(channel) else {
+            return Err(format!("unknown channel '{channel}'"));
+        };
+        self.channel_readiness(channel, target)
     }
 
     async fn deliver(&self, batch: &DeliveryBatch) -> DeliveryOutcome {
-        match batch.channel.as_str() {
-            "webpush" => self.deliver_webpush(batch).await,
-            "telegram" => self.deliver_telegram(batch).await,
-            other => DeliveryOutcome::Unconfigured(format!("channel '{other}' is not wired")),
-        }
+        let Some(channel) = batch.delivery_channel() else {
+            return DeliveryOutcome::Unconfigured(format!(
+                "channel '{}' is not wired",
+                batch.channel
+            ));
+        };
+        self.deliver_channel(channel, batch).await
     }
 }
 
 impl OutboxDelivery {
+    pub fn channel_readiness(
+        &self,
+        channel: DeliveryChannel,
+        target: &str,
+    ) -> std::result::Result<(), String> {
+        match channel {
+            DeliveryChannel::WebPush => self.webpush_readiness(target),
+            DeliveryChannel::Telegram => self.telegram_readiness(),
+            DeliveryChannel::Matrix => Err("matrix reminders are disabled".into()),
+        }
+    }
+
+    fn webpush_readiness(&self, target: &str) -> std::result::Result<(), String> {
+        if self.vapid.is_none() {
+            return Err(
+                "set LIBERADO_VAPID_PUBLIC_KEY, LIBERADO_VAPID_PRIVATE_KEY, LIBERADO_VAPID_SUBJECT"
+                    .into(),
+            );
+        }
+        if target.is_empty() || target == "sub:" {
+            return Err("no push subscriptions".into());
+        }
+        Ok(())
+    }
+
+    fn telegram_readiness(&self) -> std::result::Result<(), String> {
+        if self.telegram.is_none() {
+            return Err("reminder Telegram bot is not configured".into());
+        }
+        Ok(())
+    }
+
+    async fn deliver_channel(
+        &self,
+        channel: DeliveryChannel,
+        batch: &DeliveryBatch,
+    ) -> DeliveryOutcome {
+        match channel {
+            DeliveryChannel::WebPush => self.deliver_webpush(batch).await,
+            DeliveryChannel::Telegram => self.deliver_telegram(batch).await,
+            DeliveryChannel::Matrix => {
+                DeliveryOutcome::Unconfigured("matrix reminders are disabled".into())
+            }
+        }
+    }
+
     async fn deliver_webpush(&self, batch: &DeliveryBatch) -> DeliveryOutcome {
         let Some(keys) = self.vapid.as_ref() else {
             return DeliveryOutcome::Unconfigured(

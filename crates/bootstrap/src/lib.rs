@@ -378,12 +378,17 @@ pub fn live_mcp_from_config(
 pub fn cron_source_from_config(
     config: &Config,
 ) -> Result<Option<liberado_cron::CronEventSource>, liberado_cron::CronError> {
+    let default_window_secs = config
+        .tuning
+        .reminders
+        .once_within_secs()
+        .unwrap_or(6 * 3600);
     let schedules: Vec<liberado_cron::Schedule> = config
         .topology
         .schedules
         .iter()
         .filter(|s| s.enabled)
-        .map(|s| runtime_schedule(s, &config.topology.timezone))
+        .map(|s| runtime_schedule(s, &config.topology.timezone, default_window_secs))
         .collect::<Result<Vec<_>, _>>()?;
     assemble_cron_event_source(schedules)
 }
@@ -400,6 +405,7 @@ fn assemble_cron_event_source(
 fn runtime_schedule(
     schedule: &liberado_config::CronSchedule,
     topology_tz: &str,
+    default_window_secs: u64,
 ) -> Result<liberado_cron::Schedule, liberado_cron::CronError> {
     let timing = schedule.timing(topology_tz).map_err(|detail| {
         liberado_cron::CronError::InvalidSchedule {
@@ -407,6 +413,22 @@ fn runtime_schedule(
             detail,
         }
     })?;
+    let catch_up = schedule
+        .parsed_catch_up()
+        .map_err(|detail| liberado_cron::CronError::InvalidSchedule {
+            name: schedule.name.clone(),
+            detail,
+        })?
+        .map(|spec| match spec {
+            liberado_config::ScheduleCatchUpSpec::Skip => liberado_cron::ScheduleCatchUp::Skip,
+            liberado_config::ScheduleCatchUpSpec::All => liberado_cron::ScheduleCatchUp::All,
+            liberado_config::ScheduleCatchUpSpec::OnceWithin(secs) => {
+                let s = secs.unwrap_or(default_window_secs);
+                liberado_cron::ScheduleCatchUp::OnceWithin(jiff::SignedDuration::from_secs(
+                    i64::try_from(s).unwrap_or(21_600),
+                ))
+            }
+        });
     Ok(liberado_cron::Schedule {
         name: schedule.name.clone(),
         cron_expr: timing.expr,
@@ -431,6 +453,7 @@ fn runtime_schedule(
                 run_on_start: schedule.run_on_start,
             }),
         direct: schedule.direct,
+        catch_up,
     })
 }
 
@@ -1153,6 +1176,7 @@ mod tests {
             git_user_email: None,
             run_on_start: None,
             direct: None,
+            catch_up: None,
             days: Vec::new(),
             at: None,
             timezone: None,

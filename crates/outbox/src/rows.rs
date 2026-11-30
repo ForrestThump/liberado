@@ -245,9 +245,10 @@ impl Outbox {
             .query_row(
                 "SELECT MIN(created_at) FROM outbox WHERE state IN ('pending', 'delivering')",
                 [],
-                |row| row.get(0),
+                |row| row.get::<_, Option<String>>(0),
             )
-            .optional()?;
+            .optional()?
+            .flatten();
         let oldest_pending_secs = match oldest {
             Some(text) => Some(age_secs(&text, now)?),
             None => None,
@@ -261,14 +262,30 @@ impl Outbox {
     }
 
     pub fn list_visible(&self, limit: u32) -> Result<Vec<VisibleReminder>> {
-        let conn = self.lock();
-        let mut stmt = conn.prepare(
+        self.list_visible_by_sql(
             "SELECT id, channel, target, title, state, attempts, last_error, created_at
              FROM outbox
              WHERE state IN ('pending', 'delivering', 'failed', 'dead')
              ORDER BY created_at ASC
              LIMIT ?1",
-        )?;
+            limit,
+        )
+    }
+
+    pub fn list_visible_open(&self, limit: u32) -> Result<Vec<VisibleReminder>> {
+        self.list_visible_by_sql(
+            "SELECT id, channel, target, title, state, attempts, last_error, created_at
+             FROM outbox
+             WHERE state IN ('pending', 'delivering')
+             ORDER BY created_at ASC
+             LIMIT ?1",
+            limit,
+        )
+    }
+
+    fn list_visible_by_sql(&self, sql: &str, limit: u32) -> Result<Vec<VisibleReminder>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map(params![limit], |row| {
             Ok(VisibleReminder {
                 id: row.get(0)?,

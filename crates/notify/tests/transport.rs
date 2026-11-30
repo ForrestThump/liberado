@@ -6,6 +6,7 @@
 //! logic that the in-crate unit tests (pure helpers) cannot reach.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use liberado_messaging::{ActionButton, InboundEvent, MessagingChannel, ResolvedElsewhere};
 use liberado_notify::{Notifier, OutboundCards, TelegramCardUpdater, TelegramNotifier};
@@ -660,5 +661,83 @@ async fn send_with_actions_succeeds_when_the_body_is_not_json() {
         .await
         .unwrap();
     assert_eq!(book.take("perm-9"), None);
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn send_verified_text_accepts_200_with_ok_true_and_chunks_long_text() {
+    let server = MockServer::start().await;
+    let first: String = "a".repeat(4000);
+    Mock::given(method("POST"))
+        .and(path("/botabc123/sendMessage"))
+        .and(body_json(json!({"chat_id": "42", "text": first})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok": true, "result": {"message_id": 1}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/botabc123/sendMessage"))
+        .and(body_json(json!({"chat_id": "42", "text": "tail"})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok": true, "result": {"message_id": 2}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    notifier_at(&server)
+        .send_verified_text(&format!("{first}tail"), Duration::from_secs(5))
+        .await
+        .unwrap();
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn send_verified_text_rejects_ok_false_non_json_and_http_500() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/botabc123/sendMessage"))
+        .and(body_json(json!({"chat_id": "42", "text": "ok-false"})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok": false, "description": "bad request"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/botabc123/sendMessage"))
+        .and(body_json(json!({"chat_id": "42", "text": "not-json"})))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not-json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/botabc123/sendMessage"))
+        .and(body_json(json!({"chat_id": "42", "text": "server-err"})))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"ok": true})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let notifier = notifier_at(&server);
+    let err = notifier
+        .send_verified_text("ok-false", Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "telegram 200");
+    let err = notifier
+        .send_verified_text("not-json", Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "telegram 200");
+    let err = notifier
+        .send_verified_text("server-err", Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "telegram 500");
     server.verify().await;
 }

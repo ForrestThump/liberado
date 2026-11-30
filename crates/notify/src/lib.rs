@@ -201,7 +201,9 @@ impl TelegramNotifier {
     pub fn from_env() -> Option<Self> {
         let token = std::env::var("LIBERADO_TELEGRAM_BOT_TOKEN").ok()?;
         let chat_id = std::env::var("LIBERADO_TELEGRAM_CHAT_ID").ok()?;
-        Some(Self::new(token, chat_id).with_cards(outbound_cards::shared_outbound_cards()))
+        Some(apply_env_api_base(
+            Self::new(token, chat_id).with_cards(outbound_cards::shared_outbound_cards()),
+        ))
     }
 
     /// Second bot for mechanical reminders. Unset means those jobs log and do not write
@@ -209,11 +211,40 @@ impl TelegramNotifier {
     pub fn from_reminder_env() -> Option<Self> {
         let token = std::env::var("LIBERADO_REMINDER_BOT_TOKEN").ok()?;
         let chat_id = std::env::var("LIBERADO_REMINDER_CHAT_ID").ok()?;
-        Some(Self::new(token, chat_id))
+        Some(apply_env_api_base(Self::new(token, chat_id)))
     }
 
     fn api_url(&self, method: &str) -> String {
         format!("{}{}/{}", self.api_base, self.token, method)
+    }
+
+    /// Call `getMe` with `timeout` to verify that the bot token is accepted by Telegram.
+    ///
+    /// Returns the bot username (or `"ok"` if absent). Transport and API errors never include
+    /// the bot token.
+    pub async fn verify_credentials(&self, timeout: Duration) -> Result<String, NotifyError> {
+        let response = self
+            .client
+            .get(self.api_url("getMe"))
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| NotifyError::from(http_error::transport("Telegram getMe failed", e)))?;
+        let status = response.status().as_u16();
+        let body = response.text().await.unwrap_or_default();
+        if !telegram_send_accepted(status, &body) {
+            return Err(NotifyError(format!("telegram getMe {status}")));
+        }
+        let username = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| {
+                v.get("result")
+                    .and_then(|r| r.get("username"))
+                    .and_then(|u| u.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "ok".to_string());
+        Ok(username)
     }
 
     /// POST `payload` to `sendMessage`. A success body that is not a Telegram message is still
@@ -236,6 +267,39 @@ impl TelegramNotifier {
         }
         let body = response.text().await.unwrap_or_default();
         Ok(outbound_cards::message_id_from_body(&body))
+    }
+
+    /// POST plain text to `sendMessage` with a request timeout and strict `"ok": true` body check.
+    ///
+    /// Used by the durable reminder outbox, where HTTP 200 with `"ok": false` or non-JSON must be
+    /// retried rather than marked delivered. Splits overlong messages on char boundaries and drops
+    /// the bot token from transport errors.
+    pub async fn send_verified_text(
+        &self,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<(), NotifyError> {
+        for chunk in split_telegram_chunks(text) {
+            let response = self
+                .client
+                .post(self.api_url("sendMessage"))
+                .timeout(timeout)
+                .json(&serde_json::json!({
+                    "chat_id": self.chat_id,
+                    "text": chunk,
+                }))
+                .send()
+                .await
+                .map_err(|e| {
+                    NotifyError::from(http_error::transport("Telegram request failed", e))
+                })?;
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            if !telegram_send_accepted(status, &body) {
+                return Err(NotifyError(format!("telegram {status}")));
+            }
+        }
+        Ok(())
     }
 
     /// One callback update, when it is from the configured chat and the payload parses.
@@ -315,6 +379,13 @@ impl TelegramNotifier {
             b.correlation_id.len() <= MAX_CALLBACK_CORRELATION_ID_LEN
                 && Self::encode_callback_data(&b.action, &b.correlation_id).len() <= 64
         })
+    }
+}
+
+fn apply_env_api_base(notifier: TelegramNotifier) -> TelegramNotifier {
+    match std::env::var("LIBERADO_TELEGRAM_API_BASE") {
+        Ok(base) if !base.trim().is_empty() => notifier.with_api_base(base),
+        _ => notifier,
     }
 }
 
@@ -886,5 +957,55 @@ mod tests {
         });
         let notifier = ChannelNotifier::new(channel);
         assert_eq!(notifier.channel().name(), "test-recording");
+    }
+
+    #[tokio::test]
+    async fn verify_credentials_succeeds_on_valid_get_me() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/botvalid-tok/getMe"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true,
+                "result": { "id": 1, "is_bot": true, "username": "liberado_test_bot" }
+            })))
+            .mount(&server)
+            .await;
+
+        let notifier =
+            TelegramNotifier::new("valid-tok", "42").with_api_base(format!("{}/bot", server.uri()));
+        let username = notifier
+            .verify_credentials(Duration::from_secs(5))
+            .await
+            .expect("valid getMe should succeed");
+        assert_eq!(username, "liberado_test_bot");
+    }
+
+    #[tokio::test]
+    async fn verify_credentials_fails_on_401_without_leaking_token() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/botrevoked-secret-token/getMe"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+                "ok": false,
+                "error_code": 401,
+                "description": "Unauthorized"
+            })))
+            .mount(&server)
+            .await;
+
+        let notifier = TelegramNotifier::new("revoked-secret-token", "42")
+            .with_api_base(format!("{}/bot", server.uri()));
+        let err = notifier
+            .verify_credentials(Duration::from_secs(5))
+            .await
+            .expect_err("revoked token must fail getMe");
+        assert!(err.to_string().contains("401"));
+        assert!(!err.to_string().contains("revoked-secret-token"));
     }
 }

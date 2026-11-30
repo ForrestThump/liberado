@@ -1,0 +1,445 @@
+//! Liberado life MCP stdio bridge.
+//!
+//! Thin `stdio` server that exposes the five Obsidian-backed life domains (tasks, reminders,
+//! habits, events, daily notes) by calling the running `liberado` daemon's `/api/life/*` HTTP API.
+//! Because all mutations pass through the daemon, local and remote clients share per-note locks,
+//! optimistic CAS retries, SQLite WAL durability, and provenance attribution.
+
+mod client;
+
+use client::{ClientError, LifeClient};
+use serde_json::{Value, json};
+use turbomcp::prelude::*;
+
+#[derive(Clone)]
+struct LifeMcpServer {
+    client: LifeClient,
+}
+
+impl LifeMcpServer {
+    fn from_client(client: LifeClient) -> Self {
+        Self { client }
+    }
+}
+
+fn map_err(err: ClientError) -> McpError {
+    match err {
+        ClientError::Invalid(msg) => McpError::invalid_params(msg),
+        ClientError::Http(400 | 422, msg) => McpError::invalid_params(msg),
+        other => McpError::internal(other.to_string()),
+    }
+}
+
+fn to_pretty_json(value: &Value) -> McpResult<String> {
+    serde_json::to_string_pretty(value).map_err(|err| McpError::internal(err.to_string()))
+}
+
+fn encode_segment(raw: &str) -> Result<String, McpError> {
+    let trimmed = raw.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'^'));
+    if !valid {
+        return Err(McpError::invalid_params(format!(
+            "invalid path identifier '{raw}'"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+#[turbomcp::server(
+    name = "liberado-life",
+    version = "0.1.0",
+    description = "Obsidian-backed life tools (tasks, reminders, habits, events, daily notes) via the Liberado daemon HTTP API."
+)]
+impl LifeMcpServer {
+    #[tool(description = "List Obsidian tasks from the vault with stable ^lib- IDs.")]
+    async fn life_list_tasks(
+        &self,
+        status: Option<String>,
+        note_path: Option<String>,
+        limit: Option<usize>,
+    ) -> McpResult<String> {
+        let mut query = Vec::new();
+        if let Some(s) = status {
+            query.push(("status", s));
+        }
+        if let Some(p) = note_path {
+            query.push(("note_path", p));
+        }
+        if let Some(l) = limit {
+            query.push(("limit", l.to_string()));
+        }
+        let val = self
+            .client
+            .get_json("/api/life/tasks", &query)
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Create a new Obsidian task with a stable ^lib- block ID (idempotent when idempotency_key is provided)."
+    )]
+    async fn life_create_task(
+        &self,
+        text: String,
+        due_date: Option<String>,
+        scheduled_date: Option<String>,
+        priority: Option<String>,
+        note_path: Option<String>,
+        idempotency_key: Option<String>,
+    ) -> McpResult<String> {
+        let val = self
+            .client
+            .post_json(
+                "/api/life/tasks",
+                &json!({
+                    "text": text,
+                    "due_date": due_date,
+                    "scheduled_date": scheduled_date,
+                    "priority": priority,
+                    "note_path": note_path,
+                    "idempotency_key": idempotency_key,
+                }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Mark an Obsidian task done by its stable ^lib- ID and stamp its completion date."
+    )]
+    async fn life_complete_task(&self, id: String, note_path: Option<String>) -> McpResult<String> {
+        let seg = encode_segment(&id)?;
+        let val = self
+            .client
+            .post_json(
+                &format!("/api/life/tasks/{seg}/complete"),
+                &json!({ "note_path": note_path }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(description = "Reschedule an Obsidian task's due date by its stable ^lib- ID.")]
+    async fn life_snooze_task(
+        &self,
+        id: String,
+        due_date: String,
+        note_path: Option<String>,
+    ) -> McpResult<String> {
+        let seg = encode_segment(&id)?;
+        let val = self
+            .client
+            .post_json(
+                &format!("/api/life/tasks/{seg}/snooze"),
+                &json!({ "due_date": due_date, "note_path": note_path }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(description = "List durable reminders and delivery counts from the Liberado outbox.")]
+    async fn life_list_reminders(
+        &self,
+        status: Option<String>,
+        limit: Option<u32>,
+    ) -> McpResult<String> {
+        let mut query = Vec::new();
+        if let Some(s) = status {
+            query.push(("status", s));
+        }
+        if let Some(l) = limit {
+            query.push(("limit", l.to_string()));
+        }
+        let val = self
+            .client
+            .get_json("/api/life/reminders", &query)
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Queue a durable reminder in the Liberado outbox (survives daemon restart)."
+    )]
+    async fn life_create_reminder(
+        &self,
+        title: String,
+        due_at: String,
+        body: Option<String>,
+        channel: Option<String>,
+        target: Option<String>,
+        idempotency_key: Option<String>,
+    ) -> McpResult<String> {
+        let val = self
+            .client
+            .post_json(
+                "/api/life/reminders",
+                &json!({
+                    "title": title,
+                    "body": body.unwrap_or_default(),
+                    "due_at": due_at,
+                    "channel": channel,
+                    "target": target,
+                    "idempotency_key": idempotency_key,
+                }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(description = "Snooze an existing outbox reminder by a number of minutes (1..10080).")]
+    async fn life_snooze_reminder(&self, id: i64, minutes: i64) -> McpResult<String> {
+        let val = self
+            .client
+            .post_json(
+                &format!("/api/life/reminders/{id}/snooze"),
+                &json!({ "minutes": minutes }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(description = "List tracked habits and their current/longest streaks from Obsidian.")]
+    async fn life_list_habits(&self, date: Option<String>) -> McpResult<String> {
+        let mut query = Vec::new();
+        if let Some(d) = date {
+            query.push(("date", d));
+        }
+        let val = self
+            .client
+            .get_json("/api/life/habits", &query)
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Record a daily habit check-in in Obsidian (idempotent per habit and date)."
+    )]
+    async fn life_checkin_habit(
+        &self,
+        habit: String,
+        date: Option<String>,
+        note: Option<String>,
+    ) -> McpResult<String> {
+        let val = self
+            .client
+            .post_json(
+                "/api/life/habits/checkin",
+                &json!({ "habit": habit, "date": date, "note": note }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(description = "List upcoming Full Calendar events from the Obsidian vault.")]
+    async fn life_list_events(
+        &self,
+        from_date: Option<String>,
+        days: Option<i64>,
+    ) -> McpResult<String> {
+        let mut query = Vec::new();
+        if let Some(f) = from_date {
+            query.push(("from_date", f));
+        }
+        if let Some(d) = days {
+            query.push(("days", d.to_string()));
+        }
+        let val = self
+            .client
+            .get_json("/api/life/events", &query)
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(description = "Create a Full Calendar event note in the Obsidian vault.")]
+    #[allow(clippy::too_many_arguments)]
+    async fn life_create_event(
+        &self,
+        title: String,
+        date: String,
+        end_date: Option<String>,
+        start_time: Option<String>,
+        end_time: Option<String>,
+        all_day: Option<bool>,
+        notes: Option<String>,
+        idempotency_key: Option<String>,
+    ) -> McpResult<String> {
+        let val = self
+            .client
+            .post_json(
+                "/api/life/events",
+                &json!({
+                    "title": title,
+                    "date": date,
+                    "end_date": end_date,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                    "all_day": all_day,
+                    "notes": notes,
+                    "idempotency_key": idempotency_key,
+                }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(description = "Read the Obsidian daily note for today or a specified YYYY-MM-DD date.")]
+    async fn life_read_daily_note(&self, date: Option<String>) -> McpResult<String> {
+        let mut query = Vec::new();
+        if let Some(d) = date {
+            query.push(("date", d));
+        }
+        let val = self
+            .client
+            .get_json("/api/life/daily", &query)
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Append text to the Obsidian daily note (optionally under a ## heading and idempotent via idempotency_key)."
+    )]
+    async fn life_append_daily_note(
+        &self,
+        text: String,
+        date: Option<String>,
+        heading: Option<String>,
+        idempotency_key: Option<String>,
+    ) -> McpResult<String> {
+        let val = self
+            .client
+            .post_json(
+                "/api/life/daily/append",
+                &json!({
+                    "text": text,
+                    "date": date,
+                    "heading": heading,
+                    "idempotency_key": idempotency_key,
+                }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Stdout carries the MCP JSON-RPC protocol stream; logs must go to stderr.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
+    let client = LifeClient::from_process_env()?;
+    tracing::info!("liberado-life-mcp starting");
+    LifeMcpServer::from_client(client).run_stdio().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use client::resolve_api_base;
+    use turbomcp::prelude::McpTestClient;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn resolve_api_base_rejects_userinfo_and_paths() {
+        assert_eq!(resolve_api_base(None).unwrap(), "http://127.0.0.1:4201");
+        assert_eq!(
+            resolve_api_base(Some("https://liberado.ts.net:4201/")).unwrap(),
+            "https://liberado.ts.net:4201"
+        );
+        assert!(resolve_api_base(Some("http://user:pass@127.0.0.1:4201")).is_err());
+        assert!(resolve_api_base(Some("http://127.0.0.1:4201/api")).is_err());
+    }
+
+    #[tokio::test]
+    async fn mcp_server_advertises_all_13_tools_and_sends_bearer_token() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/life/tasks"))
+            .and(header("authorization", "Bearer test-life-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {
+                    "id": "lib-12345678",
+                    "has_stable_id": true,
+                    "text": "Walk dog",
+                    "status": "open",
+                    "note_path": "Tasks/Inbox.md",
+                    "recurring": false
+                }
+            ])))
+            .mount(&mock)
+            .await;
+
+        let client = LifeClient::new(mock.uri(), Some("test-life-token".into())).unwrap();
+        let mcp = McpTestClient::new(LifeMcpServer::from_client(client));
+        assert_eq!(mcp.server_info().name, "liberado-life");
+        for tool in [
+            "life_list_tasks",
+            "life_create_task",
+            "life_complete_task",
+            "life_snooze_task",
+            "life_list_reminders",
+            "life_create_reminder",
+            "life_snooze_reminder",
+            "life_list_habits",
+            "life_checkin_habit",
+            "life_list_events",
+            "life_create_event",
+            "life_read_daily_note",
+            "life_append_daily_note",
+        ] {
+            mcp.assert_tool_exists(tool);
+        }
+
+        let res = mcp.call_tool("life_list_tasks", json!({})).await.unwrap();
+        let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
+        assert_eq!(body[0]["id"], "lib-12345678");
+    }
+
+    #[test]
+    fn encode_segment_and_error_helpers_validate_identifiers() {
+        assert_eq!(encode_segment(" lib-12345678 ").unwrap(), "lib-12345678");
+        assert_eq!(encode_segment("^lib-12345678").unwrap(), "^lib-12345678");
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "a?b",
+            "a#b",
+            "%2e%2e\\reminders\\5",
+            "../reminders/5",
+        ] {
+            assert!(encode_segment(bad).is_err(), "expected error for {bad:?}");
+        }
+
+        let _ = map_err(ClientError::Invalid("bad".into()));
+        let _ = map_err(ClientError::Http(400, "bad req".into()));
+        let _ = map_err(ClientError::Http(500, "server".into()));
+        assert!(
+            to_pretty_json(&json!({"ok": true}))
+                .unwrap()
+                .contains("true")
+        );
+    }
+}
