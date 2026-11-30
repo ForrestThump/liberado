@@ -25,6 +25,8 @@ Everything removed from this directory remains in git history.
 
 | File | Kind |
 |------|------|
+| [direction.md](direction.md) | Former product direction. Moved 2026-11-30. The live copy is [roadmap.md](../../roadmap.md). |
+| [backlog.md](backlog.md) | Former work queue. Moved 2026-11-30. The live copy is [roadmap.md](../../roadmap.md). |
 | [session-focus-plan.md](session-focus-plan.md) | Session model build (S1–S7) — shipped |
 | [one-execution-engine-plan.md](one-execution-engine-plan.md) | One hub for all goals — shipped |
 | [architecture-alignment-audit-2026-07-11.md](architecture-alignment-audit-2026-07-11.md) | Layer rules audit |

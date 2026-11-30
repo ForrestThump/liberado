@@ -9,7 +9,7 @@ domain: docs
 
 **Single source of truth** for humans and agents. Liberado is a Rust-native **agentic orchestration** system: one daemon, capability-bounded tools (MCP), domain packs (life-ops, coding), and thin surfaces (TUI, WebUI, CLI, Telegram).
 
-If you are an agent: start at the [backlog](future-work/backlog.md) → [direction](direction.md) → [architecture overview](spec/architecture/overview.md) → [failure modes](spec/architecture/failure-modes.md). Read the failure modes document before changing safety or tests.
+If you are an agent: start at the [roadmap](roadmap.md) → [architecture overview](spec/architecture/overview.md) → [failure modes](spec/architecture/failure-modes.md). Read the failure modes document before changing safety or tests.
 
 **Authority model:** [doc-authority.md](spec/reference/doc-authority.md). **Catalog:** [CATALOG.md](CATALOG.md). **ADRs:** [decisions/](decisions/README.md).
 
@@ -22,9 +22,9 @@ If you are an agent: start at the [backlog](future-work/backlog.md) → [directi
 | What does the program do now? | Code, tests, and crate Rustdoc |
 | What must remain true across crates? | `docs/spec/reference` and `docs/spec/architecture/contracts.md` |
 | Why was this design selected? | Accepted ADR under [decisions/](decisions/README.md) |
-| What should an agent implement next? | [future-work/backlog.md](future-work/backlog.md) only |
-| What is the product mission and strategic direction? | [direction.md](direction.md) |
-| What is the broader direction and status snapshot? | [direction.md](direction.md). [roadmap.md](roadmap.md) only points there and at the backlog. |
+| What should an agent implement next? | [roadmap.md](roadmap.md) only |
+| What is the product mission and strategic direction? | [roadmap.md](roadmap.md) |
+| What is the broader direction and status snapshot? | [roadmap.md](roadmap.md) |
 | What did an experiment prove? | Dated record under [validation/](validation/README.md) |
 | What might we do later? | Proposed plan under [future-work/](future-work/README.md) |
 | What happened before? | [future-work/archive/](future-work/archive/README.md) and git history |
@@ -46,14 +46,13 @@ If you are an agent: start at the [backlog](future-work/backlog.md) → [directi
 
 ## Cold-start (humans & agents)
 
-1. [Direction](direction.md) — mission, layers, and decision filter
-2. [Roadmap](roadmap.md) — pointer to direction and the backlog
-3. [Architecture overview](spec/architecture/overview.md) — pillars, daemon-first loop, safety
-4. [Sessions](spec/architecture/sessions.md) — everything is a `Session` (D7)
-5. [Contracts](spec/architecture/contracts.md) — narrow waists / frozen seams
-6. [Failure modes](spec/architecture/failure-modes.md) — seven recurring bug classes
-7. [Contributor orientation](../AGENTS.md) — build, test, architecture, and repository rules
-8. [Developer workflow](impl/development-workflow.md) — how work gets done here
+1. [Roadmap](roadmap.md) — product direction and the work queue
+2. [Architecture overview](spec/architecture/overview.md) — pillars, daemon-first loop, safety
+3. [Sessions](spec/architecture/sessions.md) — everything is a `Session` (D7)
+4. [Contracts](spec/architecture/contracts.md) — narrow waists / frozen seams
+5. [Failure modes](spec/architecture/failure-modes.md) — seven recurring bug classes
+6. [Contributor orientation](../AGENTS.md) — build, test, architecture, and repository rules
+7. [Developer workflow](impl/development-workflow.md) — how work gets done here
 
 Per-crate detail: the generated [crate map](spec/reference/crate-map.md) lists every crate, its layer role, and its internal dependencies. Some crates also carry a hand-written `crates/*/ARCHITECTURE.md`.
 
@@ -63,9 +62,7 @@ Per-crate detail: the generated [crate map](spec/reference/crate-map.md) lists e
 
 | Document | Path | Purpose |
 |----------|------|---------|
-| **Direction** | [direction.md](direction.md) | Product mission, layers, principles, decision filter |
-| **Roadmap** | [roadmap.md](roadmap.md) | Pointer to direction and the backlog |
-| **Backlog** | [future-work/backlog.md](future-work/backlog.md) | Next implementation items only |
+| **Roadmap** | [roadmap.md](roadmap.md) | Product direction and the work queue |
 | **Doc authority** | [spec/reference/doc-authority.md](spec/reference/doc-authority.md) | What each document may claim |
 | **Failure modes** | [spec/architecture/failure-modes.md](spec/architecture/failure-modes.md) | Seven recurring bug classes |
 | **Architecture decisions** | [decisions/README.md](decisions/README.md) | ADRs (why this design) |
@@ -81,7 +78,7 @@ Per-crate detail: the generated [crate map](spec/reference/crate-map.md) lists e
 
 ## Product frame
 
-Personal assistant first: the data, the rules, and reliable delivery. The coding pack is frozen. For what to build next, read the [backlog](future-work/backlog.md). See also [direction.md](direction.md).
+Personal assistant first: the data, the rules, and reliable delivery. The coding pack is frozen. For what to build next, and for the product direction, read the [roadmap](roadmap.md).
 
 **Recently hardened (2026-07-30):** a mutation testing pass over the core crates (per-crate reports under [validation/mutation-testing/](validation/mutation-testing/)), Tier-1 conformance suite (L1–L11), dual-guard conformance tests, negative-case API tests, cargo-deny CI gate, session state-machine invariants, JSONL rehydration fuzzing, provider wire-body seam tests. See [validation/](validation/).
 

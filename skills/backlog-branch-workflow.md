@@ -2,7 +2,7 @@
 
 ## When to use
 
-- Picking up self-scoped work from `docs/future-work/backlog.md`
+- Picking up self-scoped work from `docs/roadmap.md`
 - Shipping one backlog item per branch without merging it yet
 - Keeping several unmerged agent branches straight without polluting git history
 
@@ -13,7 +13,7 @@
    order. Do not select by convenience. Skip only an external wait or access blocker, and record it.
 3. **Declare the integration shape before branching.** Record the base SHA, predecessor, shared
    files, and merge order in `current_unmerged_work.md`.
-4. **Do not edit** `docs/future-work/backlog.md` status rows in the PR or feature branch.
+4. **Do not edit** `docs/roadmap.md` queue rows in the PR or feature branch.
 5. **`current_unmerged_work.md` is local only.** It lives at the repo root, is listed in `.git/info/exclude`, and is **never committed**. Update it when you finish or abandon a branch.
 6. **CI-equivalent gates must pass** on the feature branch before you call the item done:
    - `cargo fmt --all --check`
@@ -27,9 +27,7 @@
 ### 1. Pick an open item
 
 ```text
-docs/direction.md        → why
-docs/future-work/backlog.md → what next (one row per PR)
-docs/roadmap.md          → pointer only
+docs/roadmap.md          → why, and what next (one row per PR)
 ```
 
 Check dependencies: do not start an item that needs an unmerged prerequisite (e.g. 0.6 needs 0.5).
