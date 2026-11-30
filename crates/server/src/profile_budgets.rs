@@ -53,6 +53,14 @@ max_turns = 4
 [[topology.session_profiles]]
 name = "coding"
 max_turns = 12
+
+[[policy.grants]]
+component = "budget-bot"
+capabilities = []
+
+[[policy.grants]]
+component = "coding"
+capabilities = []
 "#,
         )
         .unwrap()
