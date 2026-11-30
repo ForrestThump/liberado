@@ -7,13 +7,14 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use liberado_config::LifeConfig;
-use liberado_life::LifeService;
+use liberado_life::{LifeError, LifeService};
 use liberado_outbox::Outbox;
 use liberado_session_store::SessionStore;
 use liberado_vault::Vault;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use crate::api::life::life_err_response;
 use crate::auth::{ApiAuth, ApiGuard};
 use crate::state::AppState;
 
@@ -170,4 +171,304 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     assert_eq!(get_mcp, StatusCode::METHOD_NOT_ALLOWED);
     let (del_mcp, _) = send_json(&app, "DELETE", "/mcp/life", Some(GROK_CLIENT), None).await;
     assert_eq!(del_mcp, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn life_rest_endpoints_cover_all_five_domains_and_error_responses() {
+    let (_dir, app) = life_router().await;
+
+    // 1. Tasks: create, snooze, list, complete + error branch
+    let (st, created) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks",
+        Some(HUMAN),
+        Some(json!({ "text": "File taxes", "due_date": "2026-12-10" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let task_id = created["task"]["id"].as_str().unwrap().to_string();
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks",
+        Some(HUMAN),
+        Some(json!({ "text": "   " })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, snoozed) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/snooze"),
+        Some(GROK_CLIENT),
+        Some(json!({ "due_date": "2026-12-12" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(snoozed["due_date"], "2026-12-12");
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks/lib-missing99/snooze",
+        Some(HUMAN),
+        Some(json!({ "due_date": "2026-12-12" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 2. Reminders: create, list, snooze + error branch
+    let (st, rem) = send_json(
+        &app,
+        "POST",
+        "/api/life/reminders",
+        Some(HUMAN),
+        Some(json!({
+            "title": "Take meds",
+            "due_at": "2026-12-10T14:00:00Z",
+            "channel": "telegram",
+            "target": "chat-1"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let rem_id = rem["id"].as_i64().unwrap();
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/reminders",
+        Some(HUMAN),
+        Some(json!({ "title": "Bad time", "due_at": "not-a-timestamp" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, rems) = send_json(&app, "GET", "/api/life/reminders", Some(HUMAN), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!rems["reminders"].as_array().unwrap().is_empty());
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/reminders/{rem_id}/snooze"),
+        Some(HUMAN),
+        Some(json!({ "minutes": 30 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/reminders/999999/snooze",
+        Some(HUMAN),
+        Some(json!({ "minutes": 30 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 3. Habits: checkin, list + error branch
+    let (st, checkin) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Read", "date": "2026-12-10" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(checkin["already_checked_in"], false);
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "   " })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, habits) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-10",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!habits.as_array().unwrap().is_empty());
+
+    let (st, _) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=bad-date",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 4. Events: create, list + error branch
+    let (st, ev) = send_json(
+        &app,
+        "POST",
+        "/api/life/events",
+        Some(HUMAN),
+        Some(json!({ "title": "Doctor", "date": "2026-12-11", "all_day": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(ev["created"], true);
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/events",
+        Some(HUMAN),
+        Some(json!({ "title": "", "date": "2026-12-11" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, evs) = send_json(
+        &app,
+        "GET",
+        "/api/life/events?from_date=2026-12-10&days=5",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(evs.as_array().unwrap().len(), 1);
+
+    let (st, _) = send_json(
+        &app,
+        "GET",
+        "/api/life/events?from_date=not-a-date",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 5. Daily note: append, read + error branch
+    let (st, appended) = send_json(
+        &app,
+        "POST",
+        "/api/life/daily/append",
+        Some(HUMAN),
+        Some(json!({ "text": "Walked 5k", "date": "2026-12-10", "heading": "Log" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(appended["appended"], true);
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/daily/append",
+        Some(HUMAN),
+        Some(json!({ "text": "   " })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, daily) = send_json(
+        &app,
+        "GET",
+        "/api/life/daily?date=2026-12-10",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(daily["content"].as_str().unwrap().contains("Walked 5k"));
+
+    let (st, _) = send_json(
+        &app,
+        "GET",
+        "/api/life/daily?date=not-a-date",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
+    let no_life_dir = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(SessionStore::open(no_life_dir.path().join("sessions")).await);
+    let state = AppState::for_test(sessions, None, no_life_dir.path().to_path_buf());
+    let guard = ApiGuard::with_auth(ApiAuth::from_values(Some(HUMAN), &[]));
+    let no_life_app = crate::build_app_router(&Arc::new(state), &guard);
+    for (method, uri, body) in [
+        ("GET", "/api/life/tasks", None),
+        ("POST", "/api/life/tasks", Some(json!({ "text": "x" }))),
+        ("POST", "/api/life/tasks/lib-1/complete", Some(json!({}))),
+        (
+            "POST",
+            "/api/life/tasks/lib-1/snooze",
+            Some(json!({ "due_date": "2026-12-10" })),
+        ),
+        ("GET", "/api/life/reminders", None),
+        (
+            "POST",
+            "/api/life/reminders",
+            Some(json!({ "title": "x", "due_at": "2026-12-10T00:00:00Z" })),
+        ),
+        (
+            "POST",
+            "/api/life/reminders/1/snooze",
+            Some(json!({ "minutes": 5 })),
+        ),
+        ("GET", "/api/life/habits", None),
+        (
+            "POST",
+            "/api/life/habits/checkin",
+            Some(json!({ "habit": "Walk" })),
+        ),
+        ("GET", "/api/life/events", None),
+        (
+            "POST",
+            "/api/life/events",
+            Some(json!({ "title": "x", "date": "2026-12-10" })),
+        ),
+        ("GET", "/api/life/daily", None),
+        (
+            "POST",
+            "/api/life/daily/append",
+            Some(json!({ "text": "x" })),
+        ),
+    ] {
+        let (st, _) = send_json(&no_life_app, method, uri, Some(HUMAN), body).await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+    }
+
+    assert_eq!(
+        life_err_response(LifeError::BadRequest("a".into())).status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        life_err_response(LifeError::NotFound("b".into())).status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        life_err_response(LifeError::Conflict("c".into())).status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        life_err_response(LifeError::Unavailable("d".into())).status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        life_err_response(LifeError::Internal("e".into())).status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
 }

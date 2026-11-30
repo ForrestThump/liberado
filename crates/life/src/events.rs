@@ -402,3 +402,19 @@ fn title_from_path(rel: &str) -> String {
         .trim_end_matches(".md")
         .to_string()
 }
+
+#[cfg(test)]
+mod weekday_tests {
+    use super::*;
+
+    #[test]
+    fn weekday_letter_maps_every_day_of_week() {
+        assert_eq!(weekday_letter(Weekday::Monday), 'M');
+        assert_eq!(weekday_letter(Weekday::Tuesday), 'T');
+        assert_eq!(weekday_letter(Weekday::Wednesday), 'W');
+        assert_eq!(weekday_letter(Weekday::Thursday), 'R');
+        assert_eq!(weekday_letter(Weekday::Friday), 'F');
+        assert_eq!(weekday_letter(Weekday::Saturday), 'S');
+        assert_eq!(weekday_letter(Weekday::Sunday), 'U');
+    }
+}

@@ -204,7 +204,10 @@ pub async fn dispatch_tool(
     if let Some(res) = dispatch_reminder_tool(service, name, &args) {
         return res;
     }
-    if let Some(res) = dispatch_habit_or_event_tool(service, name, &args, provenance).await {
+    if let Some(res) = dispatch_habit_tool(service, name, &args, provenance).await {
+        return res;
+    }
+    if let Some(res) = dispatch_event_tool(service, name, &args, provenance).await {
         return res;
     }
     if let Some(res) = dispatch_daily_tool(service, name, &args, provenance).await {
@@ -291,7 +294,7 @@ fn dispatch_reminder_tool(
     })
 }
 
-async fn dispatch_habit_or_event_tool(
+async fn dispatch_habit_tool(
     service: &LifeService,
     name: &str,
     args: &Value,
@@ -309,6 +312,17 @@ async fn dispatch_habit_or_event_tool(
                 .and_then(to_value),
             Err(err) => Err(err),
         },
+        _ => return None,
+    })
+}
+
+async fn dispatch_event_tool(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> Option<LifeResult<Value>> {
+    Some(match name {
         "life_list_events" => match parse_args::<ListEventsQuery>(args) {
             Ok(query) => service.list_events(&query).await.and_then(to_value),
             Err(err) => Err(err),
@@ -374,4 +388,255 @@ fn required_i64(args: &Value, field: &str) -> LifeResult<i64> {
 
 fn to_value<T: serde::Serialize>(val: T) -> LifeResult<Value> {
     serde_json::to_value(val).map_err(|err| LifeError::Internal(err.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use liberado_config_loader::LifeConfig;
+    use liberado_outbox::Outbox;
+    use liberado_vault::Vault;
+
+    use super::*;
+
+    async fn test_service() -> (tempfile::TempDir, LifeService) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open("mcp-dispatch-test", dir.path().join("vault"))
+            .await
+            .unwrap();
+        let outbox = Arc::new(Outbox::open(&dir.path().join("liberado.db")).unwrap());
+        let service = LifeService::new(
+            vault,
+            Some(outbox),
+            LifeConfig::default(),
+            "America/Chicago",
+        );
+        (dir, service)
+    }
+
+    #[tokio::test]
+    async fn dispatch_tool_covers_all_thirteen_tools_and_error_paths() {
+        let (_dir, service) = test_service().await;
+        let prov = WriteProvenance::human();
+
+        assert_eq!(tool_schemas().len(), 13);
+
+        // Tasks: create, list, snooze, complete + invalid args
+        let created = dispatch_tool(
+            &service,
+            "life_create_task",
+            json!({ "text": "Pay rent", "due_date": "2026-12-05", "idempotency_key": "rent-1" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        let task_id = created["task"]["id"].as_str().unwrap().to_string();
+
+        let listed = dispatch_tool(
+            &service,
+            "life_list_tasks",
+            json!({ "status": "open" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+
+        let snoozed = dispatch_tool(
+            &service,
+            "life_snooze_task",
+            json!({ "id": task_id, "due_date": "2026-12-06" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(snoozed["due_date"], "2026-12-06");
+
+        let done = dispatch_tool(
+            &service,
+            "life_complete_task",
+            json!({ "id": task_id }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(done["already_completed"], false);
+
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_list_tasks",
+                json!({ "limit": "bad" }),
+                &prov
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            dispatch_tool(&service, "life_create_task", json!({}), &prov)
+                .await
+                .is_err()
+        );
+        assert!(
+            dispatch_tool(&service, "life_complete_task", json!({}), &prov)
+                .await
+                .is_err()
+        );
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_complete_task",
+                json!({ "id": task_id, "note_path": 123 }),
+                &prov
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            dispatch_tool(&service, "life_snooze_task", json!({}), &prov)
+                .await
+                .is_err()
+        );
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_snooze_task",
+                json!({ "id": task_id }),
+                &prov
+            )
+            .await
+            .is_err()
+        );
+
+        // Reminders: create, list, snooze + invalid args
+        let rem = dispatch_tool(
+            &service,
+            "life_create_reminder",
+            json!({
+                "title": "Standup",
+                "due_at": "2026-12-05T15:00:00Z",
+                "channel": "telegram",
+                "target": "chat-1"
+            }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        let rem_id = rem["id"].as_i64().unwrap();
+
+        let rems = dispatch_tool(&service, "life_list_reminders", Value::Null, &prov)
+            .await
+            .unwrap();
+        assert!(!rems["reminders"].as_array().unwrap().is_empty());
+
+        let snoozed_rem = dispatch_tool(
+            &service,
+            "life_snooze_reminder",
+            json!({ "id": rem_id, "minutes": 15 }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(snoozed_rem["id"], rem_id);
+        assert!(
+            dispatch_tool(&service, "life_snooze_reminder", json!({}), &prov)
+                .await
+                .is_err()
+        );
+
+        // Habits: checkin, list + invalid args
+        let checkin = dispatch_tool(
+            &service,
+            "life_checkin_habit",
+            json!({ "habit": "Walk", "date": "2026-12-05" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(checkin["already_checked_in"], false);
+
+        let habits = dispatch_tool(
+            &service,
+            "life_list_habits",
+            json!({ "date": "2026-12-05" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert!(!habits.as_array().unwrap().is_empty());
+        assert!(
+            dispatch_tool(&service, "life_checkin_habit", json!({}), &prov)
+                .await
+                .is_err()
+        );
+
+        // Events: create, list + invalid args
+        let ev = dispatch_tool(
+            &service,
+            "life_create_event",
+            json!({ "title": "Dentist", "date": "2026-12-06", "all_day": true }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ev["created"], true);
+
+        let evs = dispatch_tool(
+            &service,
+            "life_list_events",
+            json!({ "from_date": "2026-12-05", "days": 7 }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(evs.as_array().unwrap().len(), 1);
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_list_events",
+                json!({ "days": "bad" }),
+                &prov
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            dispatch_tool(&service, "life_create_event", json!({}), &prov)
+                .await
+                .is_err()
+        );
+
+        // Daily note: append, read + invalid args
+        let appended = dispatch_tool(
+            &service,
+            "life_append_daily_note",
+            json!({ "text": "Good morning", "date": "2026-12-05", "heading": "Log" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(appended["appended"], true);
+
+        let daily = dispatch_tool(
+            &service,
+            "life_read_daily_note",
+            json!({ "date": "2026-12-05" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert!(daily["content"].as_str().unwrap().contains("Good morning"));
+        assert!(
+            dispatch_tool(&service, "life_append_daily_note", json!({}), &prov)
+                .await
+                .is_err()
+        );
+
+        // Unknown tool -> NotFound
+        let err = dispatch_tool(&service, "life_nope", json!({}), &prov)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, LifeError::NotFound(_)));
+    }
 }

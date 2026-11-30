@@ -36,8 +36,8 @@ fn to_pretty_json(value: &Value) -> McpResult<String> {
 
 fn encode_segment(raw: &str) -> Result<String, McpError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('?') || trimmed.contains('#')
-    {
+    let bad = trimmed.is_empty() || trimmed.contains(['/', '?', '#']);
+    if bad {
         return Err(McpError::invalid_params(format!(
             "invalid path identifier '{raw}'"
         )));
@@ -410,5 +410,23 @@ mod tests {
         let res = mcp.call_tool("life_list_tasks", json!({})).await.unwrap();
         let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
         assert_eq!(body[0]["id"], "lib-12345678");
+    }
+
+    #[test]
+    fn encode_segment_and_error_helpers_validate_identifiers() {
+        assert_eq!(encode_segment(" lib-12345678 ").unwrap(), "lib-12345678");
+        assert!(encode_segment("").is_err());
+        assert!(encode_segment("a/b").is_err());
+        assert!(encode_segment("a?b").is_err());
+        assert!(encode_segment("a#b").is_err());
+
+        let _ = map_err(ClientError::Invalid("bad".into()));
+        let _ = map_err(ClientError::Http(400, "bad req".into()));
+        let _ = map_err(ClientError::Http(500, "server".into()));
+        assert!(
+            to_pretty_json(&json!({"ok": true}))
+                .unwrap()
+                .contains("true")
+        );
     }
 }

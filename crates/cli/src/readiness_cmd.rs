@@ -36,18 +36,26 @@ struct Receipt {
 /// `just ci` / `just push-main` so feature-branch pushes do not pay Windows compile time;
 /// exact Linux verification still runs through `crap_linux`.
 fn compile_gate(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    run_common_compile_checks(root)?;
+    run_linux_compile_checks(root)
+}
+
+fn run_common_compile_checks(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     crate::ci_cmd::vacate_cargo_target_image()?;
     run(root, "cargo", &["fmt", "--check"])?;
     run_quiet(
         root,
         "cargo",
         &["metadata", "--locked", "--format-version=1", "--no-deps"],
-    )?;
-    if cfg!(target_os = "linux") {
-        run_default_clippy(root)?;
-        test_changed_packages(root)?;
+    )
+}
+
+fn run_linux_compile_checks(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if !cfg!(target_os = "linux") {
+        return Ok(());
     }
-    Ok(())
+    run_default_clippy(root)?;
+    test_changed_packages(root)
 }
 
 fn run_default_clippy(root: &Path) -> Result<(), Box<dyn std::error::Error>> {

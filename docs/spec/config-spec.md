@@ -604,3 +604,31 @@ takes in production: `Daemon::react` → `react_via_hub` → `reaction_goal` →
 dispatch pack → `Dispatcher::route_or_bypass`. The earlier `daemon::dispatch_request` only
 saw the unattached call shape and is **not** the production route.
 
+## 9b. Schedule catch-up (`catch_up`) and dead-man alert (`dead-man-ping`)
+
+A `[[schedules]]` entry may declare `catch_up` to control replay across daemon restarts:
+
+- `"skip"` — never replay missed fires.
+- `"once_within"` — replay only the latest missed fire within `[reminders].once_within`.
+- `"once_within(<duration>)"` — replay only the latest missed fire within a per-schedule duration (for example `"once_within(2h)"` or `"once_within(30m)"`).
+- `"all"` — replay every missed fire within the boot window, capped by `[reminders].max_catchup_per_boot`.
+
+When `catch_up` is omitted, mechanical reminder jobs (`task-ping`, `event-ping`, `habit-ping`, `vault-reminder-tick`, `dead-man-ping`) default to `once_within`, and all other schedules default to `skip`. Every schedule persists its cursor (`schedule_cursor.last_fire_utc`) in `liberado.db` on firing so restarts never replay already-handled fires.
+
+`job = "dead-man-ping"` is a mechanical schedule kind that emits a daily "Liberado alive" reminder (or custom `habit_text`) through the durable reminder outbox without starting a model session.
+
+## 10. Life API vault paths (`[life]`)
+
+`topology.toml` accepts an optional `[life]` table configuring the vault paths used by `liberado-life`, `/api/life/*`, `/mcp/life`, and `liberado-life-mcp`:
+
+```toml
+[life]
+tasks_inbox = "Tasks/Inbox.md"
+habits_file = "Life/Habits/Habits.md"
+calendar_dir = "calendar"
+daily_note_pattern = "Journal/{YYYY}/{MM}/{DD}.md"
+```
+
+All four fields are validated at config load as safe vault-relative paths (no leading `/`, no `..` traversal), and `daily_note_pattern` must contain `{YYYY}`, `{MM}`, and `{DD}`.
+
+

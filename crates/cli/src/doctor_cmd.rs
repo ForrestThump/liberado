@@ -4,6 +4,7 @@
 //! invalid config, unreadable vault, corrupt outbox, low free disk, or a `503` readiness probe
 //! from a targeted daemon).
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -251,23 +252,37 @@ fn summarize_readiness_failure(body: &str, status: u16) -> String {
 }
 
 fn print_human(report: &DoctorReport) {
-    println!("Config dir: {}", report.config_dir);
-    println!("Data dir:   {}", report.data_dir);
+    print!("{}", format_human(report));
+}
+
+fn format_human(report: &DoctorReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "Config dir: {}", report.config_dir);
+    let _ = writeln!(out, "Data dir:   {}", report.data_dir);
     for check in &report.checks {
-        let badge = if !check.ok {
-            "FAIL"
-        } else if check.status == "skipped" {
-            "SKIP"
-        } else {
-            " OK "
-        };
+        let badge = check_badge(check);
         match &check.detail {
-            Some(detail) => println!("[{badge}] {:<14} {detail}", check.name),
-            None => println!("[{badge}] {}", check.name),
+            Some(detail) => {
+                let _ = writeln!(out, "[{badge}] {:<14} {detail}", check.name);
+            }
+            None => {
+                let _ = writeln!(out, "[{badge}] {}", check.name);
+            }
         }
     }
     let summary = if report.ok { "READY" } else { "UNHEALTHY" };
-    println!("Result: {summary}");
+    let _ = writeln!(out, "Result: {summary}");
+    out
+}
+
+fn check_badge(check: &ReadinessCheck) -> &'static str {
+    if !check.ok {
+        "FAIL"
+    } else if check.status == "skipped" {
+        "SKIP"
+    } else {
+        " OK "
+    }
 }
 
 fn ok_check(name: &str, required: bool, status: &str, detail: Option<String>) -> ReadinessCheck {
@@ -329,5 +344,33 @@ mod tests {
         assert!(summary.contains("503"));
         assert!(summary.contains("telegram"));
         assert!(summary.contains("401"));
+    }
+
+    #[test]
+    fn format_human_renders_ok_skip_fail_and_result_lines() {
+        let report = DoctorReport {
+            ok: false,
+            config_dir: "/etc/liberado".into(),
+            data_dir: "/var/lib/liberado".into(),
+            checks: vec![
+                ok_check("config", true, "ok", Some("loaded".into())),
+                ReadinessCheck {
+                    name: "outbox".into(),
+                    ok: true,
+                    required: false,
+                    status: "skipped".into(),
+                    detail: None,
+                },
+                fail_check("telegram", true, "401"),
+            ],
+        };
+        let text = format_human(&report);
+        assert!(text.contains("[ OK ] config"));
+        assert!(text.contains("[SKIP] outbox"));
+        assert!(text.contains("[FAIL] telegram"));
+        assert!(text.contains("Result: UNHEALTHY"));
+
+        let ok_report = DoctorReport { ok: true, ..report };
+        assert!(format_human(&ok_report).contains("Result: READY"));
     }
 }
