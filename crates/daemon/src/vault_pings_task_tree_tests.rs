@@ -198,6 +198,27 @@ fn a_fenced_code_block_holds_no_list_item() {
 }
 
 #[test]
+fn a_tab_indented_fence_does_not_end_the_nesting() {
+    let message = digest_of(
+        "\
+- [ ] Parent #task
+    - [ ] Child #task
+\t```
+\t```
+        - [ ] After #task
+",
+    );
+    assert!(
+        message.contains("After — under: Parent › Child"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Child — under: Parent — 1 subtask —"),
+        "{message}"
+    );
+}
+
+#[test]
 fn two_spaces_four_spaces_and_a_tab_all_nest() {
     let message = digest_of(
         "\

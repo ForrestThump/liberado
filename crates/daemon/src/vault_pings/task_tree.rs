@@ -331,8 +331,11 @@ struct Fence {
 
 impl Fence {
     /// The fence a line opens, if it opens one.
+    ///
+    /// Leading spaces and tabs are the same indent. A tab-indented fence
+    /// hides the list items inside it the same way a space-indented fence does.
     fn open(line: &str) -> Option<Fence> {
-        let trimmed = line.trim_start_matches(' ');
+        let trimmed = line.trim_start_matches([' ', '\t']);
         let marker = trimmed.chars().next()?;
         if marker != '`' && marker != '~' {
             return None;
