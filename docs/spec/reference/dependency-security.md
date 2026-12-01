@@ -102,11 +102,11 @@ graph.
 GitHub Actions use full commit SHAs. Dependabot proposes Action SHA changes.
 `turbovault*` and `turbomcp*` are the ForrestThump forks, pinned by commit SHA
 at their merge commits: `e64c3be` for turbovault (pull request #7, into
-`main`, on top of the pull request #6 jiff merge) and `e23b2fc` for turbomcp
-(pull request #6, into `develop`, one commit on top of the pull request #4 jiff
-merge; it moves the stdio line transport's input into a reader task, so a
-handler response cannot cancel a half-read line and swallow the bytes it had
-already taken from the pipe). Those merges carry the same change this
+`main`, on top of the pull request #6 jiff merge) and `119770d` for turbomcp
+(pull request #6, into `develop`, two commits on top of the pull request #4 jiff
+merge; it moves the line transports' input into a reader task, so a handler
+response cannot cancel a half-read JSON-RPC message). Those merges carry the
+same change this
 branch carries: `chrono` and `chrono-tz` are gone and `jiff` replaces them.
 Every pin is one `rev` per fork in the root manifest, so a bump is one
 search-and-replace per SHA. The forks publish no `liberado-*` tag for these

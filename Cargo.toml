@@ -188,10 +188,10 @@ sysmap-core = { path = "crates/sysmap-core" }
 # (`fix/task-parser-filter-nesting-time`) on `main`, which sits on top of the
 # pull request #6 jiff merge: it fixes the task parser's global filter, its
 # nested-bullet handling, and its time-of-day parsing. The turbomcp pin is
-# pull request #6 (`fix/stdio-cancel-safe-read`) on `develop`, one commit on
-# top of the pull request #4 merge: it moves the stdio line transport's input
-# into a reader task, so a handler response cannot cancel a half-read line and
-# swallow the bytes it had already taken from the pipe. The jiff change is in
+# pull request #6 (`fix/stdio-cancel-safe-read`) on `develop`, two commits on
+# top of the pull request #4 merge: it moves the line transports' input into a
+# reader task, so a handler response cannot cancel a half-read JSON-RPC
+# message. The jiff change is in
 # both: `chrono` and `chrono-tz` are gone and `jiff` replaces them. The forks
 # publish no `liberado-*` tag for these merges, so the pins stay on the merge
 # commits. If a tag does appear, swap the `rev` below for it. Do not invent a
@@ -211,12 +211,12 @@ turbovault-vector = { git = "https://github.com/ForrestThump/turbovault", rev = 
 # Obsidian Tasks lines and the Tasks plugin global filter. Used by task-ping.
 turbovault-parser = { git = "https://github.com/ForrestThump/turbovault", rev = "e64c3bee28c45671b7c89c41dbf9cd3d66631238" }
 turbovault-plugin-tasks = { git = "https://github.com/ForrestThump/turbovault", rev = "e64c3bee28c45671b7c89c41dbf9cd3d66631238" }
-turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }
-turbomcp-client = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }
-turbomcp-transport = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" } # ChildProcessTransport (stdio connector)
-turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" } # test-only (in-process channel server)
-turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }     # test-only (McpHandler)
-turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }   # test-only (handler types)
+turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }
+turbomcp-client = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }
+turbomcp-transport = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" } # ChildProcessTransport (stdio connector)
+turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" } # test-only (in-process channel server)
+turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }     # test-only (McpHandler)
+turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }   # test-only (handler types)
 
 # The git-pinned turbovault still declares the `turbomcp*` crates as "3.1.5" from crates.io.
 # Redirect them to the same ForrestThump fork so the whole tree builds against ONE turbomcp — the
@@ -229,10 +229,10 @@ turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b
 # stopped unifying: "expected `ResourceTemplate`, found `turbomcp_core::ResourceTemplate`". That is
 # what kept the `e2e` provenance capstone unbuildable and switched off.
 [patch.crates-io]
-turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }
-turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }
-turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }
-turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "e23b2fc7c409ef515008855d50481064a00fc6cc" }
+turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }
+turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }
+turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }
+turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "119770d986c1c4ea69bf1bc1344429c1ff8d2b69" }
 
 [profile.release]
 lto = true
