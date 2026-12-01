@@ -187,12 +187,15 @@ sysmap-core = { path = "crates/sysmap-core" }
 # ForrestThump forks. The turbovault pin is the merge of pull request #7
 # (`fix/task-parser-filter-nesting-time`) on `main`, which sits on top of the
 # pull request #6 jiff merge: it fixes the task parser's global filter, its
-# nested-bullet handling, and its time-of-day parsing. The turbomcp pin is
-# still the pull request #4 merge on `develop`. The jiff change is in both:
-# `chrono` and `chrono-tz` are gone and `jiff` replaces them. The forks
-# publish no `liberado-*` tag for these merges, so the pins stay on the merge
-# commits. If a tag does appear, swap the `rev` below for it. Do not invent a
-# tag name.
+# nested-bullet handling, and its time-of-day parsing. The turbomcp pin is the
+# merge of pull request #6 (`fix/stdio-cancel-safe-read`) into the fork's
+# `develop`, on top of the pull request #4 jiff merge and the workflow-only
+# pull request #5: it moves the line transports' input into a reader task, so
+# a handler response cannot cancel a half-read JSON-RPC message. The jiff
+# change is in both forks: `chrono` and `chrono-tz` are gone and `jiff`
+# replaces them. The forks publish no `liberado-*` tag for these commits, so
+# the pins stay on the commit SHAs. If a tag does appear, swap the `rev` below
+# for it. Do not invent a tag name.
 #
 # Every pin in this file uses the same form, `git = "<url>", rev = "<sha>"`, and
 # there are only two SHAs: one per fork. turbovault's SHA appears only on the
@@ -208,17 +211,18 @@ turbovault-vector = { git = "https://github.com/ForrestThump/turbovault", rev = 
 # Obsidian Tasks lines and the Tasks plugin global filter. Used by task-ping.
 turbovault-parser = { git = "https://github.com/ForrestThump/turbovault", rev = "e64c3bee28c45671b7c89c41dbf9cd3d66631238" }
 turbovault-plugin-tasks = { git = "https://github.com/ForrestThump/turbovault", rev = "e64c3bee28c45671b7c89c41dbf9cd3d66631238" }
-turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }
-turbomcp-client = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }
-turbomcp-transport = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" } # ChildProcessTransport (stdio connector)
-turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" } # test-only (in-process channel server)
-turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }     # test-only (McpHandler)
-turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }   # test-only (handler types)
+turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
+turbomcp-client = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
+turbomcp-transport = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" } # ChildProcessTransport (stdio connector)
+turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" } # test-only (in-process channel server)
+turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }     # test-only (McpHandler)
+turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }   # test-only (handler types)
 
 # The git-pinned turbovault still declares the `turbomcp*` crates as "3.1.5" from crates.io.
 # Redirect them to the same ForrestThump fork so the whole tree builds against ONE turbomcp — the
-# jiff merge that also carries the request `_meta` pass-through. Swap these `rev` pins for a
-# `liberado-*` tag only if the fork publishes one for the merge.
+# merge of pull request #6, which sits on the jiff merge that also carries the request `_meta`
+# pass-through. Swap these `rev` pins for a `liberado-*` tag only if the fork publishes one for the
+# merge.
 #
 # Every turbomcp-* crate turbovault names must be listed, not just the umbrella. Patching `turbomcp`
 # alone linked the fork's `turbomcp-core` (via the umbrella) alongside the registry's (via
@@ -226,10 +230,10 @@ turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "b777
 # stopped unifying: "expected `ResourceTemplate`, found `turbomcp_core::ResourceTemplate`". That is
 # what kept the `e2e` provenance capstone unbuildable and switched off.
 [patch.crates-io]
-turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }
-turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }
-turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }
-turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "b7774c963adaf31999b2e6db7d7715c59b724646" }
+turbomcp = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
+turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
+turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
+turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
 
 [profile.release]
 lto = true

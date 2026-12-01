@@ -3667,52 +3667,52 @@ version = "0.28.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
-notes = "Git pin at the turbomcp merge commit that landed the jiff migration (pull request #4, merged into `develop`). The fork drops chrono and uses jiff. Same review debt as the previous git SHA exemption; the crates.io release is not the code Liberado builds."
+notes = "Git pin at the turbomcp merge commit for pull request #6 (`fix/stdio-cancel-safe-read`) into `develop`, on top of the pull request #4 jiff merge: it moves the line transports' input into a reader task, so a handler response cannot cancel a half-read JSON-RPC message. The fork drops chrono and uses jiff. Same review debt as the previous git SHA exemption; the crates.io release is not the code Liberado builds."
 
 [[exemptions.turbomcp-client]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-core]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-http]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-macros]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-protocol]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-server]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-stdio]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-telemetry]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-transport]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-transport-traits]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbomcp-types]]
-version = "3.1.5@git:b7774c963adaf31999b2e6db7d7715c59b724646"
+version = "3.1.5@git:bb893b7390bad503e063bd54ee6087d604d8d1a5"
 criteria = "safe-to-deploy"
 
 [[exemptions.turbovault]]

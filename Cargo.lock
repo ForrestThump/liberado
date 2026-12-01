@@ -10956,7 +10956,7 @@ dependencies = [
 [[package]]
 name = "turbomcp"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "jiff",
  "schemars",
@@ -10978,7 +10978,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-client"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "futures",
  "futures-util",
@@ -11000,7 +11000,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-core"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "base64 0.22.1",
  "hashbrown 0.17.1",
@@ -11016,7 +11016,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-http"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "bytes",
  "fastrand",
@@ -11034,7 +11034,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-macros"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -11049,7 +11049,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-protocol"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -11084,7 +11084,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-server"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "async-trait",
  "bytes",
@@ -11109,7 +11109,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-stdio"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "bytes",
  "futures",
@@ -11126,7 +11126,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-telemetry"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "futures-util",
  "http",
@@ -11151,7 +11151,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-transport"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "ahash",
  "anyhow",
@@ -11184,7 +11184,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-transport-traits"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "bytes",
  "serde",
@@ -11197,7 +11197,7 @@ dependencies = [
 [[package]]
 name = "turbomcp-types"
 version = "3.1.5"
-source = "git+https://github.com/ForrestThump/turbomcp?rev=b7774c963adaf31999b2e6db7d7715c59b724646#b7774c963adaf31999b2e6db7d7715c59b724646"
+source = "git+https://github.com/ForrestThump/turbomcp?rev=bb893b7390bad503e063bd54ee6087d604d8d1a5#bb893b7390bad503e063bd54ee6087d604d8d1a5"
 dependencies = [
  "serde",
  "serde_json",
