@@ -186,10 +186,9 @@ domain pack** (first pack — not the product center; see [`agentic-loops.md`](a
 
 `turbovault*` and `turbomcp*` crates are **git+rev pins** on the ForrestThump forks, one
 commit SHA per fork. The turbovault pin is the merge of pull request #7, on top of the pull
-request #6 jiff merge. The turbomcp pin is the head of the open pull request #6
-(`fix/stdio-cancel-safe-read`), which moves the line transports' input into a reader task so a
-handler response cannot cancel a half-read JSON-RPC message; it moves to the fork's merge
-commit once that pull request is merged. Nested
+request #6 jiff merge. The turbomcp pin is the merge of pull request #6
+(`fix/stdio-cancel-safe-read`) into the fork's `develop`, which moves the line transports' input
+into a reader task so a handler response cannot cancel a half-read JSON-RPC message. Nested
 sibling clones inside this repo are not required. A root
 `[patch.crates-io]` redirects Turbovault's published `turbomcp` to the same git revision so the
 whole tree builds against one Turbomcp — the one carrying the request-`_meta` pass-through

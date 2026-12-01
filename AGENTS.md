@@ -13,11 +13,10 @@ local run is how you keep GitHub from sending the work back.
 **Cargo fetches the co-developed forks by git rev.** `turbovault*` and `turbomcp*` crates are
 pinned to the ForrestThump forks, one commit SHA per fork. The turbovault pin is the pull request
 #7 merge (task-parser filter nesting and time handling) on top of the pull request #6 jiff merge;
-the turbomcp pin is the head of the open turbomcp pull request #6
-(`fix/stdio-cancel-safe-read`), which moves the MCP line transports' input into a reader task so
-a handler response cannot cancel a half-read JSON-RPC message, and which moves to the fork's
-merge commit once that pull request is merged. Nested `turbovault/` and `turbomcp/` clones inside
-this repo are not required; leftover directories stay gitignored if present.
+the turbomcp pin is the merge of turbomcp pull request #6 (`fix/stdio-cancel-safe-read`) into the
+fork's `develop`, which moves the MCP line transports' input into a reader task so a handler
+response cannot cancel a half-read JSON-RPC message. Nested `turbovault/` and `turbomcp/` clones
+inside this repo are not required; leftover directories stay gitignored if present.
 
 `.github/workflows/ci.yml` is the authority on what CI runs, and preflight mirrors it.
 
