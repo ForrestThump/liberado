@@ -88,41 +88,30 @@ async fn the_stdio_bridge_answers_a_request_written_in_two_parts() {
     });
     let list_line = format!("{list}\n");
     let (head, tail) = list_line.split_at(8);
-    tokio::time::sleep(Duration::from_millis(200)).await;
     stdin.write_all(head.as_bytes()).await.expect("write head");
     stdin.flush().await.expect("flush head");
 
     // The slow tool call answers while the bridge waits for the rest of the
-    // line. Its response must not cancel the read.
-    tokio::time::sleep(DAEMON_DELAY).await;
+    // line. Reading that answer proves the handler finished while the
+    // half-line was pending; its response must not cancel the read.
+    let tool_response = read_response(&mut reader).await;
+    assert_eq!(tool_response["id"], 2, "unexpected tool response");
+
     stdin.write_all(tail.as_bytes()).await.expect("write tail");
     stdin.flush().await.expect("flush tail");
 
-    // Both requests are answered, and neither answer is a parse error.
-    let mut responses = Vec::new();
-    while responses.len() < 2 {
-        let Some(response) = read_response_timeout(&mut reader).await else {
-            break;
-        };
-        responses.push(response);
-    }
+    // The bridge answers the request that was split.
+    let list_response = read_response(&mut reader).await;
     let _ = child.kill().await;
     let _ = child.wait().await;
 
-    for response in &responses {
+    for response in [&tool_response, &list_response] {
         assert!(
             response.get("error").is_none(),
             "the bridge reported an error for a request it received whole: {response}"
         );
     }
-    assert!(
-        responses.iter().any(|response| response["id"] == 2),
-        "no response for the first tool call: {responses:?}"
-    );
-    assert!(
-        responses.iter().any(|response| response["id"] == 3),
-        "no response for the request that was written in two parts: {responses:?}"
-    );
+    assert_eq!(list_response["id"], 3, "unexpected list response");
 }
 
 /// Write one JSON-RPC message as a line.

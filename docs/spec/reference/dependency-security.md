@@ -100,17 +100,18 @@ requirements, and this bump did not add a new crates.io version to Liberado's
 graph.
 
 GitHub Actions use full commit SHAs. Dependabot proposes Action SHA changes.
-`turbovault*` and `turbomcp*` are the ForrestThump forks, pinned by commit SHA
-at their merge commits: `e64c3be` for turbovault (pull request #7, into
-`main`, on top of the pull request #6 jiff merge) and `119770d` for turbomcp
-(pull request #6, into `develop`, two commits on top of the pull request #4 jiff
-merge; it moves the line transports' input into a reader task, so a handler
-response cannot cancel a half-read JSON-RPC message). Those merges carry the
-same change this
-branch carries: `chrono` and `chrono-tz` are gone and `jiff` replaces them.
-Every pin is one `rev` per fork in the root manifest, so a bump is one
-search-and-replace per SHA. The forks publish no `liberado-*` tag for these
-merges; if one appears, swap each `rev` for the tag.
+`turbovault*` and `turbomcp*` are the ForrestThump forks, pinned by commit SHA:
+`e64c3be` for turbovault (the merge of pull request #7, into `main`, on top of
+the pull request #6 jiff merge) and `119770d` for turbomcp (the head of the
+open pull request #6, `fix/stdio-cancel-safe-read` on `develop`, two commits on
+top of the pull request #4 jiff merge; it moves the line transports' input
+into a reader task, so a handler response cannot cancel a half-read JSON-RPC
+message). The turbomcp pin moves to the fork's merge commit once that pull
+request is merged, the same flow as the turbovault pin. Both forks carry the
+same change this branch carries: `chrono` and `chrono-tz` are gone and `jiff`
+replaces them. Every pin is one `rev` per fork in the root manifest, so a bump
+is one search-and-replace per SHA. The forks publish no `liberado-*` tag for
+these commits; if one appears, swap each `rev` for the tag.
 
 The cargo-vet exemption set is the accepted graph at the time this gate was
 introduced. It is debt, not an audit claim. New exemptions may not be added
