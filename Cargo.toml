@@ -221,8 +221,9 @@ turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "1197
 
 # The git-pinned turbovault still declares the `turbomcp*` crates as "3.1.5" from crates.io.
 # Redirect them to the same ForrestThump fork so the whole tree builds against ONE turbomcp — the
-# jiff merge that also carries the request `_meta` pass-through. Swap these `rev` pins for a
-# `liberado-*` tag only if the fork publishes one for the merge.
+# pull request #6 head, which sits on the jiff merge that also carries the request `_meta`
+# pass-through. Swap these `rev` pins for a `liberado-*` tag only if the fork publishes one for the
+# merge.
 #
 # Every turbomcp-* crate turbovault names must be listed, not just the umbrella. Patching `turbomcp`
 # alone linked the fork's `turbomcp-core` (via the umbrella) alongside the registry's (via
