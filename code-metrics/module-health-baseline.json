@@ -2849,6 +2849,12 @@
     "functions": 12,
     "cyclomatic": 41
   },
+  "crates/daemon/src/vault_pings/task_tree.rs": {
+    "ploc": 246,
+    "lloc": 92,
+    "functions": 25,
+    "cyclomatic": 68
+  },
   "crates/daemon/src/vault_pings/tasks.rs": {
     "ploc": 200,
     "lloc": 69,
@@ -2878,6 +2884,12 @@
     "lloc": 38,
     "functions": 8,
     "cyclomatic": 10
+  },
+  "crates/daemon/src/vault_pings_task_tree_tests.rs": {
+    "ploc": 269,
+    "lloc": 87,
+    "functions": 25,
+    "cyclomatic": 27
   },
   "crates/daemon/src/vault_reminder_tests.rs": {
     "ploc": 337,

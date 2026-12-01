@@ -11,6 +11,7 @@ mod date;
 mod events;
 mod local_time;
 mod remind;
+mod task_tree;
 mod tasks;
 mod tick;
 mod walk;
@@ -48,3 +49,6 @@ mod vault_pings_event_tests;
 #[cfg(test)]
 #[path = "../vault_pings_task_tests.rs"]
 mod vault_pings_task_tests;
+#[cfg(test)]
+#[path = "../vault_pings_task_tree_tests.rs"]
+mod vault_pings_task_tree_tests;

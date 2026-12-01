@@ -1,16 +1,24 @@
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use jiff::civil::{Date, Time};
 
 use super::date::{date_from_display, format_hhmm, parse_ymd, time_hms};
+use super::task_tree::{TaskRef, TaskTree, build_task_tree};
 use super::walk::markdown_notes;
 use turbovault_core::{TaskItem, TaskPriority, TaskStatus};
 use turbovault_parser::parse_tasks;
 use turbovault_plugin_tasks::TasksConfig;
 
 const OBSIDIAN_TASKS_DATA_PATH: &str = ".obsidian/plugins/obsidian-tasks-plugin/data.json";
+
+/// How many characters of an ancestor text the `under:` hint keeps.
+const ANCESTOR_TEXT_LIMIT: usize = 40;
+
+/// How many characters the whole `under:` hint keeps.
+const ANCESTOR_HINT_LIMIT: usize = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OpenTask {
@@ -24,30 +32,53 @@ pub(crate) struct OpenTask {
     pub(crate) in_progress: bool,
     pub(crate) text: String,
     pub(crate) path: String,
+    /// The line the task is on, counted from 1.
+    pub(crate) line: usize,
+    /// The closest task that holds this one.
+    ///
+    /// A parent that is done is still the parent of an open child.
+    pub(crate) parent: Option<TaskRef>,
+    /// The tasks that hold this one, outermost first.
+    pub(crate) ancestors: Vec<TaskRef>,
+    /// The open tasks directly inside this one.
+    pub(crate) children: Vec<TaskRef>,
+    /// The number of open tasks inside this one, at any depth.
+    pub(crate) subtasks: usize,
 }
 
 pub(crate) fn task_ping_message(root: &Path, limit: u32, today: Date) -> String {
     let config = load_tasks_config(root);
     let mut tasks = Vec::new();
     for (rel, text) in markdown_notes(root) {
-        collect_tasks(&rel, &text, today, &config, &mut tasks);
+        tasks.extend(collect_tasks(&rel, &text, today, &config));
     }
     tasks.sort_by(task_rank);
     render_tasks(&tasks, limit, today)
 }
 
-fn collect_tasks(
+/// The open tasks of one note, with the hierarchy of that note.
+///
+/// The list is the one the digest reads: an open task carries the task that
+/// holds it, the tasks that hold it, and the open tasks it holds.
+pub(crate) fn collect_tasks(
     rel: &str,
     text: &str,
     today: Date,
     config: &TasksConfig,
-    out: &mut Vec<OpenTask>,
-) {
-    for task in parse_tasks_for_jobs(text) {
+) -> Vec<OpenTask> {
+    let parsed = parse_tasks_for_jobs(text);
+    let mut open = Vec::new();
+    for task in &parsed {
         if let Some(open_task) = open_task_from_parsed(rel, today, config, task) {
-            out.push(open_task);
+            open.push(open_task);
         }
     }
+    let tree = build_task_tree(text, &parsed, config);
+    let listed: HashSet<usize> = open.iter().map(|task| task.line).collect();
+    for task in &mut open {
+        add_hierarchy(task, &tree, &listed);
+    }
+    open
 }
 
 pub(super) fn load_tasks_config(root: &Path) -> TasksConfig {
@@ -191,12 +222,12 @@ fn open_task_from_parsed(
     rel: &str,
     today: Date,
     config: &TasksConfig,
-    task: TaskItem,
+    task: &TaskItem,
 ) -> Option<OpenTask> {
-    if !config.accepts(&task) || !task.status.is_open() {
+    if !config.accepts(task) || !task.status.is_open() {
         return None;
     }
-    let text = config.display_text(&task);
+    let text = config.display_text(task);
     if text.trim().is_empty() {
         return None;
     }
@@ -215,7 +246,48 @@ fn open_task_from_parsed(
         in_progress: task.status == TaskStatus::InProgress,
         text,
         path: rel.to_string(),
+        line: task.position.line,
+        parent: None,
+        ancestors: Vec::new(),
+        children: Vec::new(),
+        subtasks: 0,
     })
+}
+
+/// Add the hierarchy of a note to one open task.
+///
+/// The parent and the ancestors come from the list structure of the note.
+/// The children are the open tasks directly inside this one; a child that is
+/// done is not a task to work on, so it is not one.
+fn add_hierarchy(task: &mut OpenTask, tree: &TaskTree, listed: &HashSet<usize>) {
+    let Some(index) = tree.index_at_line(task.line) else {
+        return;
+    };
+    let path = task.path.clone();
+    let node = tree.node(index);
+    task.parent = node.parent.map(|parent| task_ref(tree, parent, &path));
+    task.ancestors = node
+        .ancestors
+        .iter()
+        .map(|ancestor| task_ref(tree, *ancestor, &path))
+        .collect();
+    task.children = node
+        .children
+        .iter()
+        .filter(|child| listed.contains(&tree.node(**child).line))
+        .map(|child| task_ref(tree, *child, &path))
+        .collect();
+    task.subtasks = tree.listed_descendant_count(index, listed);
+}
+
+/// The reference the digest shows for another task of the same note.
+fn task_ref(tree: &TaskTree, index: usize, path: &str) -> TaskRef {
+    let node = tree.node(index);
+    TaskRef {
+        line: node.line,
+        path: path.to_string(),
+        text: node.text.clone(),
+    }
 }
 
 /// The time of day TurboVault found for a date.
@@ -288,8 +360,42 @@ fn format_task_line(index: usize, task: &OpenTask, today: Date) -> String {
     if task.in_progress {
         parts.push("in progress".to_string());
     }
+    if !task.ancestors.is_empty() {
+        parts.push(format!("under: {}", ancestor_path(&task.ancestors)));
+    }
+    if task.subtasks > 0 {
+        parts.push(subtask_label(task.subtasks));
+    }
     parts.push(task.path.clone());
     parts.join(" — ")
+}
+
+/// The `under:` hint: the texts of the ancestors, outermost first.
+fn ancestor_path(ancestors: &[TaskRef]) -> String {
+    let path = ancestors
+        .iter()
+        .map(|ancestor| truncate(&ancestor.text, ANCESTOR_TEXT_LIMIT))
+        .collect::<Vec<_>>()
+        .join(" › ");
+    truncate(&path, ANCESTOR_HINT_LIMIT)
+}
+
+/// The label for the tasks inside a task.
+fn subtask_label(count: usize) -> String {
+    if count == 1 {
+        return "1 subtask".to_string();
+    }
+    format!("{count} subtasks")
+}
+
+/// Cut a text to `limit` characters, with an ellipsis when it was cut.
+fn truncate(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(limit.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 fn due_label(due: Date, clock: Option<Time>, today: Date) -> String {

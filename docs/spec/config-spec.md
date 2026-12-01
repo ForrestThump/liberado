@@ -2,7 +2,7 @@
 
 **Status**: Resolves Tier-3 Decision 14 (single source of truth for config / topology). Actionable.
 **Owner**: Shiloh Mangus
-**Last Updated**: October 16, 2026
+**Last Updated**: November 29, 2026
 **Related**:
 - `liberado-architecture-decisions.md` (Decision 14; Decision 10 secrets; Decision 4 policy)
 - Every companion spec contributes tunables (their "Tunables — single source of truth" tables)
@@ -399,6 +399,83 @@ which case they are civil time in that zone. Set `deliver = false` on these sche
 `LIBERADO_REMINDER_BOT_TOKEN` and `LIBERADO_REMINDER_CHAT_ID`. It does not append to the
 Telegram-bound chat, and it does not start a session. If the reminder variables are unset, the
 job still runs and the text is logged.
+
+### Task hierarchy in the digest
+
+`task-ping` reads the list structure of a note as well as the lines. A task that
+sits inside another task is a child of it. The rules follow the Obsidian Tasks
+plugin:
+
+- The parent of a task is the closest task that holds it.
+- Plain bullets, and checkboxes the global filter rejects, are skipped on the
+  way up to that parent.
+- A heading ends the nesting, at every level, even when the heading is
+  indented. So does a line that is not a list item, at an indent of its own or
+  less.
+- A fenced code block holds no list items.
+- The hierarchy never crosses a note.
+
+A task that is done is still a parent. Its open child names it, so a child of a
+finished task still says where it came from.
+
+The digest keeps the tasks flat, like Tasks does by default. A nested task is an
+entry of its own, in the same ranking as every other task. Two hints carry the
+structure:
+
+- a child entry carries `under:` and the texts of its ancestors, outermost
+  first, for example `under: Plan trip › Book flights`;
+- a task that holds open tasks says how many, for example `2 subtasks`.
+
+The `under:` hint is cut at 80 characters, so it stays on one line.
+
+This note:
+
+```markdown
+- [ ] Plan trip #task 📅 2026-12-01
+    - plain note bullet
+    - [ ] Book flights #task 🕘 09:00 📅 2026-11-30
+        - [ ] Pick dates #task
+- [ ] Unrelated #task
+```
+
+reads as:
+
+```text
+1. Book flights — due 2026-11-30 at 09:00 — under: Plan trip — 1 subtask — Tasks/Home.md
+2. Plan trip — due 2026-12-01 — 2 subtasks — Tasks/Home.md
+3. Pick dates — under: Plan trip › Book flights — Tasks/Home.md
+4. Unrelated — Tasks/Home.md
+```
+
+A task without hierarchy reads exactly as it did before: no `under:` hint, and no
+subtask count.
+
+### Intentional differences from the Obsidian Tasks plugin
+
+Liberado reads the same lines as the Obsidian Tasks plugin, with two deliberate
+differences.
+
+**The global filter is a token match, not a substring.** The Tasks plugin takes
+its global filter as a case-sensitive substring of the task text, so `#task`
+also picks up `#taskforce`, `#tasks`, and `#task/sub`. Liberado matches the
+whole `#task` token, so those three stay out of the digest. A `#task` followed
+by other text, or by a wikilink, still counts, because the token itself is
+there.
+
+**Times of day are read.** Tasks does not support a time of day: it stores
+midnight, and a clock after `📅 YYYY-MM-DD` keeps the plugin from reading the
+date at all. Liberado reads a clock after `📅`, `⏳`, or `🛫`, shows it as
+`at HH:MM`, and fires the reminder tick on the minute.
+
+Write the clock before the date when one line has to work in both places:
+
+```markdown
+- [ ] Book flights #task 🕘 09:00 📅 2026-11-30
+```
+
+Tasks reads the date from that line, and so does Liberado, which also reads the
+clock. A line that ends with the date and carries the clock after it
+(`📅 2026-11-30 🕘 09:00`) is read by Liberado and loses its date in Tasks.
 
 ### Obsidian deep links — `obsidian_vault_name`
 
