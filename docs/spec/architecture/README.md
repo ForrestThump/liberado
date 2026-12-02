@@ -10,7 +10,7 @@ Living description of **how Liberado works today**. Historical plans belong in [
 | [modularity.md](modularity.md) | Seam plan and “could someone use just this crate?” |
 | [failure-modes.md](failure-modes.md) | Seven recurring bug classes (read before safety PRs) |
 | [agentic-loops.md](agentic-loops.md) | Kernel vs domain packs; goals, verifiers, subagents |
-| [positioning.md](positioning.md) | Historical competitive note. Current direction is [direction.md](../../roadmap.md). |
+| [positioning.md](positioning.md) | Historical competitive note. Current direction is [roadmap.md](../../roadmap.md). |
 | [channels-and-interactivity.md](channels-and-interactivity.md) | Surfaces, AskHuman, messaging seams |
 | [session-surface-contract.md](session-surface-contract.md) | How surfaces should treat sessions |
 | [verifiers.md](verifiers.md) | Completeness gates / CI-in-the-loop sketch |

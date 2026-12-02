@@ -5,23 +5,25 @@ authority: normative
 domain: build
 canonical_for: slim-build
 open_items: false
-last_verified: 2026-09-18
+last_verified: 2026-12-01
 ---
 
 # Slim build profile
 
 The workspace contains every crate Liberado ships, including sidecars the
-Liberado product root does not run. The `just build` recipe compiles them all;
-this doc defines a narrower profile for a day-to-day slim build.
+Liberado product root does not run. `default-members` in the root `Cargo.toml`
+names the day-to-day set: `just build` and `just build-slim` compile it, and
+`just build-all` compiles the whole workspace.
 
 ## Recipes
 
 | Recipe | What it builds |
 |---|---|
-| `just build` | Full native workspace. CI, mutation campaign, `cargo test --workspace`. |
+| `just build` | Default product workspace (`default-members` in `Cargo.toml`). Day-to-day build. |
+| `just build-all` | Full native workspace, including the frozen coding pack and the sidecars: `cargo build --locked --workspace --exclude liberado-webui`. |
 | `just build-release` | Release binary of `-p liberado-cli` (the `liberado` binary), without the `coding` feature. |
-| `just build-slim` | Debug build of every workspace member that is a Liberado product crate. Excludes the sidecars in the next section. |
-| `just build-slim-release` | Release build of the same slim set, e.g. for shipping `liberado-conformance`. |
+| `just build-slim` | Alias of `just build` (`cargo build --locked`). |
+| `just build-slim-release` | Release build of the default product workspace, e.g. for shipping `liberado-conformance`. |
 
 The Dockerfile builds `-p liberado-cli -p liberado-conformance --features coding`.
 That is the homelab image: the live daemon still hosts the coding pack. A default
@@ -29,14 +31,17 @@ That is the homelab image: the live daemon still hosts the coding pack. A defaul
 
 ## Gated packages
 
-These crates stay in the workspace (CI still compiles them via `just build`)
-but are fenced out of `build-slim`:
+These crates stay in the workspace (the full build still compiles them via `just build-all`)
+but are fenced out of the default build by `default-members` in the root `Cargo.toml`:
 
 - `liberado-sysmap` — the 2D system-map library.
 - `liberado-sysmap-cli` — the `just sysmap` / `just sysmap-json` runner.
 - `liberado-sysmap-gui` — the native window.
 - `sysmap-core` — graph model shared by the sysmap crates.
 - `liberado-provider-free-proxy` — free-proxy provider binary.
+
+The frozen coding pack (`liberado-coder-*`, `liberado-acp-bridge`, `liberado-harness-eval`,
+`liberado-heuristics-tuner`) is fenced out of the default build too.
 
 None of these are runtime dependencies of `liberado-cli`, `liberado-server`,
 `liberado-daemon`, or `liberado-main-agent`. The `Runtime wiring for the 2D
@@ -49,29 +54,29 @@ host produces no useful artifact and the workspace Clippy already excludes it.
 
 ## Why the crates stay in the workspace
 
-CI must keep building everything (`cargo build --workspace`,
-`cargo test --workspace`). Removing the crates from `[workspace].members`
-would break that contract and every docs/impact binding. Excluding them on the
-build command keeps CI whole and gives the slim build a fast path.
+CI must keep building everything. Per-pull-request CI builds the default members only;
+the full workspace and the `--features coding` check run on pushes to `main` and on manual
+dispatch. Removing the crates from `[workspace].members` would break that contract and every
+docs/impact binding. Excluding them from `default-members` keeps CI whole and gives the slim
+build a fast path.
 
 ## Operator commands
 
 ```console
-# A: today's full workspace build (unchanged)
+# A: today's default product build (unchanged)
 just build
 # equivalent cargo:
-cargo build --locked --workspace
+cargo build --locked
 
-# B: slim build profile (debug)
+# B: the full native workspace, with the frozen coding pack and the sidecars
+just build-all
+# equivalent cargo:
+cargo build --locked --workspace --exclude liberado-webui
+
+# C: slim build profile (debug) — an alias of `just build`
 just build-slim
 # equivalent cargo:
-cargo build --locked --workspace \
-    --exclude liberado-webui \
-    --exclude liberado-sysmap \
-    --exclude liberado-sysmap-cli \
-    --exclude liberado-sysmap-gui \
-    --exclude sysmap-core \
-    --exclude liberado-provider-free-proxy
+cargo build --locked
 ```
 
 `just build-release` stays the default graph: `-p liberado-cli` with no features.

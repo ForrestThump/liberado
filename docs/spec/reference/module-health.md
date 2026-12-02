@@ -127,9 +127,10 @@ carry different grant / status / payload values). Hard ceilings and review dates
 any further growth in these files must be split, not waived.
 
 After an accepted improvement, run `just module-health-ratchet` and commit the
-lower baseline. The command does not save worse values. Linux `just ci` also
-ratchets this file; other hosts compare only. GitHub runs only the read-only
-comparison.
+lower baseline. The command does not save worse values. Module health is
+manual-only: it does not run inside `just ci`, `just ready`, or GitHub Actions,
+so no host rewrites `code-metrics/module-health-baseline.json` by itself. Run
+the ratchet on purpose and inspect the diff.
 
 ## License
 

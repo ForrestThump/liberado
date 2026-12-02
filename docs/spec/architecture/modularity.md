@@ -3,7 +3,7 @@
 This page records the concrete moves that turn the three pillars' "modular MCP/hook substrate" into
 reality. It is the engineering companion to [contracts.md](contracts.md) (the narrow-waist
 inventory) and the generated [crate map](../../spec/reference/crate-map.md). Product order is
-[direction.md](../../roadmap.md); the open implementation queue is the
+[roadmap.md](../../roadmap.md); the open implementation queue is the
 [backlog](../../roadmap.md). (The original
 [meshify idea](../../future-work/ideas/archive/meshify.md) is annotated — partly landed via traits + config, partly
 rejected; the canonical vocabulary is now kernel · domain packs · stores · surfaces.)

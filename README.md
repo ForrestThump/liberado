@@ -1,6 +1,6 @@
 # Liberado
 
-Rust-native **personal AI system** and **agentic orchestration** substrate: one daemon watches a vault, reasons with an LLM, and acts through MCP tools under capability/zone containment — without reacting to its own writes (provenance loop-break). Surfaces (TUI, WebUI, CLI, Telegram) are clients; they do not own the loop.
+Rust-native **personal AI system** and **agentic orchestration** substrate: one daemon watches a vault, reasons with an LLM, and acts through MCP tools under capability/zone containment — without reacting to its own writes (provenance loop-break). Surfaces (TUI, WebUI, CLI, Telegram, Matrix) are clients; they do not own the loop.
 
 ## Documentation hub
 
@@ -19,7 +19,7 @@ Rust-native **personal AI system** and **agentic orchestration** substrate: one 
 
 ## Strategy (short)
 
-Personal assistant first. Liberado owns the data, the rules, and reliable delivery: tasks, reminders, budget, and recovery. The coding pack is frozen. The next build work is in the [roadmap](docs/roadmap.md); it names the active track and the row order.
+Personal assistant first. Liberado owns the data, the rules, and reliable delivery: tasks, reminders, budget, and recovery. The coding pack is frozen. The life MCP (`/api/life/*` and `/mcp/life`) is in place; the next build work is the 14-day daily-use loop. The [roadmap](docs/roadmap.md) names the active track and the row order.
 
 Direction is in that same file. The July 2026 competitive note is historical: [docs/spec/architecture/positioning.md](docs/spec/architecture/positioning.md).
 
@@ -39,4 +39,4 @@ Nested MCP checkouts (`liberado-*-mcp/`, `turbovault/`, …) may appear for co-d
 
 See [LICENSE](LICENSE).
 
-**Last updated:** 2026-11-30 — strategy and the work queue are [docs/roadmap.md](docs/roadmap.md).
+**Last updated:** 2026-12-01 — the strategy and the work queue are [docs/roadmap.md](docs/roadmap.md).

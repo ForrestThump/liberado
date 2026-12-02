@@ -244,7 +244,8 @@ In order of strength:
    enumerates fields rather than naming them, so it cannot go stale.
 4. **An effective-config dump** (`liberado config check`, or a startup log with provenance). The
    only one that catches a value copied correctly and then overridden downstream, and the only one
-   available to an operator mid-incident. There is no top-level `liberado doctor` command.
+   available to an operator mid-incident. `liberado doctor` also reports the resolved config
+   directory and a config check, next to the `GET /api/health/ready` checks.
 
 ### 7b. The whole config file that was never loaded (2026-08-11)
 
