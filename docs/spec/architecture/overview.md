@@ -13,7 +13,7 @@ own work. This document is the cold-start map. Each crate has its own zoomed-in
 
 For how these pillars were compared with the free alternatives in July 2026, see
 [Positioning](positioning.md). That page is historical. Current direction is
-[`../../direction.md`](../../roadmap.md).
+[`../../roadmap.md`](../../roadmap.md).
 
 1. **Modular MCP/hook substrate.** Loose-coupled components (perceive / decide / execute / store) that
    talk through events; capability is composed from optional crates. TurboVault is the default,

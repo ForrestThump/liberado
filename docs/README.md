@@ -92,4 +92,4 @@ Personal assistant first: the data, the rules, and reliable delivery. The coding
 
 **Checking links:** run `just check-links` (or `cargo run --locked -p liberado-cli -- docs check-links`) to verify every relative markdown link in `docs/`, the repo-root `README.md`, and every `crates/*/ARCHITECTURE.md` resolves to a real file, resolved from each linking file's directory. External `http(s)`/protocol URLs and `.secret` files are skipped, so the check never needs network access. CI enforces the same check in the `doc-links` job.
 
-**Last updated:** 2026-11-20 — corrected stale counts, wrong crate paths, and the crate-architecture link. The 2026-09-18 archive of `docs/project/handoff.md` and `docs/project/design_questions.md` into `docs/future-work/archive/` still stands.
+**Last updated:** 2026-12-01 — the roadmap status and the stale references it lists were refreshed. The 2026-09-18 archive of `docs/project/handoff.md` and `docs/project/design_questions.md` into `docs/future-work/archive/` still stands.

@@ -8,7 +8,7 @@
         "command": ["liberado-acp"],
         "env": {
           "LIBERADO_ACP_MODEL": "deepseek/deepseek-v4-pro",
-          "LIBERADO_CONFIG_DIR": "C:\\path\\to\\life-os\\config"
+          "LIBERADO_CONFIG_DIR": "C:\\path\\to\\liberado\\config"
         },
         "params": {
           "supportsMcpServers": false

@@ -18,6 +18,7 @@ share everything.
               │  GET /api/schedules   GET /api/hooks   POST /api/hooks/{name} │
               │  /api/push/status  /api/push/subscriptions  /api/push/test │
               │  POST /api/push/weekly                                     │
+              │  /api/life/*   /mcp/life   GET /api/health/ready            │
               └───────────────┬───────────────────────────┬────────────────┘
                               │                            │
                     fetch / EventSource            reqwest (native)
@@ -346,6 +347,69 @@ A non-streaming `POST /api/chat` (`{message} → {reply, session}`) is kept as a
 clients that don't want to stream. It uses the same session-opening rules as the stream, including
 `profile`, `incognito`, and `background`.
 
+## Life domains (`/api/life/*`)
+
+Five Obsidian-backed domains — tasks, reminders, habits, events, and the daily note — sit behind one
+typed REST surface. The daemon is the single writer. Every route sits in the authenticated band, so a
+browser session or a `[[api.clients]]` bearer token opens it. A write from a client token is
+recorded as agent provenance, not as a human write.
+
+Errors use one shape: `{"error": "<reason>"}` with `400` (bad input), `404` (no such task, note, or
+reminder), `409` (a conflicting state), `503` (the life service is not available), or `500`.
+
+| Method | Path | Body / notes |
+|---|---|---|
+| GET | `/api/life/tasks` | Query `status` (`open` default, `done`, `all`), `note_path`, `limit` (default 100, 1–500). Returns a list of `{id, has_stable_id, text, status, note_path, due_date?, scheduled_date?, done_date?, priority?, recurring}`. `id` is the stable `^lib-…` block ID when the task has one. |
+| POST | `/api/life/tasks` | Body `{text, due_date?, scheduled_date?, priority?, note_path?, idempotency_key?}`. `201` when the task is new, `200` when `idempotency_key` matched an existing task. Returns `{created, task}`. |
+| POST | `/api/life/tasks/{id}/complete` | Body optional `{note_path}`. Returns `{id, note_path, already_completed, recurring, done_date}`. |
+| POST | `/api/life/tasks/{id}/snooze` | Body `{due_date, note_path?}`. Returns `{id, note_path, due_date}`. |
+| GET | `/api/life/reminders` | Query `status` (`pending` default, `all`), `limit` (default 50, 1–200). Returns `{counts: {pending, failed, dead, oldest_pending_secs?}, reminders: [{id, channel, target_host, title, state, attempts, created_at, last_error?}]}`. The rows come from the durable outbox. |
+| POST | `/api/life/reminders` | Body `{title, body?, due_at (RFC 3339 UTC), channel?, target?, idempotency_key?}`. `channel` is `webpush` (default), `telegram`, or `matrix`. Returns `{created, id, channel, due_at}`. |
+| POST | `/api/life/reminders/{id}/snooze` | Body `{minutes}`, at most 7 days. Returns `{id, follow_up_id, minutes}`. |
+| GET | `/api/life/habits` | Query `date?` (`YYYY-MM-DD`; the operator's local day by default). Returns a list of `{habit, current_streak, longest_streak, checked_in_today, total_checkins, recent_dates}`. |
+| POST | `/api/life/habits/checkin` | Body `{habit, date?, note?}`. Returns `{already_checked_in, date, status}`. |
+| GET | `/api/life/events` | Query `from_date?`, `days?` (default 7, at most 90). Returns a list of `{title, date, end_date, start_time?, end_time?, all_day, recurring, note_path}`. |
+| POST | `/api/life/events` | Body `{title, date, end_date?, start_time?, end_time?, all_day?, notes?, idempotency_key?}`. Returns `{created, event}`. |
+| GET | `/api/life/daily` | Query `date?`. Returns `{date, path, exists, content}`. The path comes from the `daily_note_pattern` in `[life]`. |
+| POST | `/api/life/daily/append` | Body `{text, date?, heading?, idempotency_key?}`. Returns `{date, path, appended}`. |
+
+The vault paths for these domains come from the `[life]` table in `topology.toml`
+([`config-spec.md`](../../spec/config-spec.md) §10).
+
+### Life MCP over HTTP (`/mcp/life`)
+
+`/mcp/life` is the same life service as a Streamable HTTP MCP server. A subscription assistant
+(Claude, Cursor, Codex, Grok Bot) on the tailnet calls it with the same bearer token it uses for
+the REST API. The stdio server `liberado-life-mcp` offers the same tools to a local client.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/mcp/life` | JSON-RPC 2.0. `initialize`, `ping`, `tools/list`, and `tools/call` are supported; the protocol version is `2025-03-26`. A notification (a `notifications/…` method with no `id`) gets `202` and an empty body. The session ID comes back in the `mcp-session-id` header. A tool result is `{content: [{type: "text", text}], structuredContent, isError}`. A failure is a JSON-RPC error object with HTTP `200`. |
+| GET | `/mcp/life` | `405`. The server opens no unsolicited SSE stream. |
+| DELETE | `/mcp/life` | `204`. The session is stateless, so teardown only closes it. |
+
+`tools/list` returns one tool per operation: `life_list_tasks`, `life_create_task`,
+`life_complete_task`, `life_snooze_task`, `life_list_reminders`, `life_create_reminder`,
+`life_snooze_reminder`, `life_list_habits`, `life_checkin_habit`, `life_list_events`,
+`life_create_event`, `life_read_daily_note`, and `life_append_daily_note`.
+
+Scopes, rate limits, approval cards for writes, and a revocation audit are not part of this
+endpoint. That work is still open; see the roadmap.
+
+## Readiness (`GET /api/health/ready`)
+
+`GET /api/health` says only that the process is up. `GET /api/health/ready` checks the real
+dependencies. It needs no credential, so a probe can use it without an API token.
+
+`200` means every required check passed. `503` means one required check failed. The body is the
+same in both cases: `{ready, checks: [{name, ok, required, status, detail?}], outbox: {pending,
+failed, dead, oldest_pending_secs?}, free_disk_bytes?}`.
+
+The checks are `vault_watcher`, `provider`, `telegram`, `mcp_pool`, `outbox`, and `disk`. A check
+that does not apply is `skipped` and not required: no provider, no Telegram bot token, no MCP
+peers, or no outbox attached. `liberado doctor` prints the same report and adds a config check and
+the resolved config directory.
+
 ## Interface roadmap
 
 Ordered by feel-impact. Each is a client + (sometimes) server change behind the same contract.
@@ -436,6 +500,15 @@ When `[api.webauthn]` is configured, the WebUI can register and sign in with pas
 https origins (or `http://localhost` for dev). Sessions are stored hashed in `liberado.db` with a
 30-day absolute lifetime and 14-day idle timeout. The human token remains available for scripts
 (`Authorization: Bearer`) and emergency browser sign-in.
+
+The sign-in routes:
+
+| Route | Auth | Role |
+|---|---|---|
+| `POST /api/auth/logout` | none | Revokes the session named by the cookie and clears the session and CSRF cookies. |
+| `GET /api/auth/passkeys` | human | Lists the registered passkeys. A client token gets `403`. |
+| `POST /api/auth/passkey/login/start` | none | Starts a passkey sign-in ceremony and returns the WebAuthn options. `404` when passkeys are not enabled, `403` for an origin that is not allowed, `400` when no passkey is registered yet. |
+| `POST /api/auth/passkey/login/finish` | none | Finishes the ceremony with `{credential}` and sets the session cookies. `400` when the ceremony cookie is missing or used, `401` when the passkey does not verify, `429` after too many failed attempts. |
 
 Cross-origin browser access still requires explicit `allowed_origins`; there is no wildcard CORS.
 Agent tools that can `GET` URLs may still reach loopback if granted a web-fetch MCP — treat MCP

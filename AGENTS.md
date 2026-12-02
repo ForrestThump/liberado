@@ -1,12 +1,12 @@
 # Working in this repo
 
 Liberado is a personal AI operating layer: a daemon that runs agent sessions against an Obsidian
-vault, with chat surfaces (TUI, WebUI, Telegram) and domain **packs** (coding first).
+vault, with chat surfaces (TUI, WebUI, CLI, Telegram, Matrix) and domain **packs** (coding first).
 
 This file is the orientation an agent needs before touching anything. It is deliberately short —
-everything else is a pointer, because 150+ docs read in full is worse than none. Run `just push`
-to validate and push: it runs full local CI, exact Linux CRAP, and final receipt checks. A green
-local run is how you keep GitHub from sending the work back.
+everything else is a pointer, because 150+ docs read in full is worse than none. Run `just ci` to
+validate, then `just push` to write the receipt and push. A green local run is how you keep GitHub
+from sending the work back.
 
 ## Build and test
 
@@ -21,15 +21,17 @@ inside this repo are not required; leftover directories stay gitignored if prese
 `.github/workflows/ci.yml` is the authority on what CI runs, and preflight mirrors it.
 
 ```bash
-just build-slim                               # day-to-day build (excludes heavy sidecars)
+just build-slim                               # day-to-day build (default members)
 just ci                                        # full local CI + CRAP diff gate; run before you push
 # Caps rustc jobs from free RAM (override LIBERADO_CI_JOBS). Workspace Clippy is the memory hog.
 just preflight                                 # fmt / clippy / test / deny, no llvm-cov
 just ready                                     # final gate + exact Linux CRAP + HEAD/tree receipt
 just crap-linux                                # exact Debian CRAP; uses Debian WSL on Windows
-just push                                      # canonical full validation and push path
+just push                                      # `just ready`, verify the receipt, then push
+just push-main                                 # `just ci`, `just ready`, verify the receipt, then push
 # a green `just ci` is a few lines. Failures are extracted. Full log: .liberado/ci.log
-cargo test --workspace --no-fail-fast          # --no-fail-fast matters; see below
+cargo test --locked --no-fail-fast            # day-to-day test run (default members)
+cargo test --workspace --no-fail-fast          # full workspace; --no-fail-fast matters; see below
 cargo clippy --workspace --exclude liberado-webui --all-targets -- -D warnings
 cargo fmt --all --check
 cargo test -p liberado-test-support             # the layer-rules gate
@@ -99,17 +101,20 @@ legacy function is over 29.9, and it caches that report at `.liberado/crap-base-
 the function or add tests. Do not edit a baseline by hand. A green `just ci` is a few lines; the
 full child log is always `.liberado/ci.log`.
 
-**Module-health and unwrap baselines write only on Linux `just ci`.** GitHub only reads
-`code-metrics/module-health-baseline.json` and `code-metrics/unwrap-classification-baseline.json`. Windows `just ci`
-compares them and does not rewrite, so the working tree stays clean for `just ready`. To record a
-new best off Linux, run `just module-health-ratchet` or `just unwrap-ratchet` and inspect the diff.
+**The unwrap baseline writes only on Linux `just ci`.** GitHub only reads
+`code-metrics/unwrap-classification-baseline.json`. Windows `just ci` compares it and does not
+rewrite, so the working tree stays clean for `just ready`. To record a new best off Linux, run
+`just unwrap-ratchet` and inspect the diff. **Module health is manual-only**: it is not in `just ci`,
+`just ready`, or GitHub Actions, so nothing rewrites `code-metrics/module-health-baseline.json` on
+its own. Run `just module-health-ratchet` on purpose and inspect the diff.
 
 **A rebase invalidates every earlier check.** A merge, rebase, conflict resolution, amend, or base
-update changes the artifact under review. Use `just push` after the final commit. It runs full local
-CI, then `just ready`; readiness includes exact Linux CRAP, natively on Debian and through Debian
-under WSL on Windows. The commands write gitignored receipts bound to HEAD and the complete tracked
-and untracked tree. `just ready` installs the committed pre-push verifier automatically, and
-`just push` refuses missing or stale evidence. Do not treat validation from before a rebase as evidence.
+update changes the artifact under review. Run `just ci`, then `just push`, after the final commit.
+`just push` runs `just ready` and pushes; readiness includes exact Linux CRAP, natively on Debian
+and through Debian under WSL on Windows. The commands write gitignored receipts bound to HEAD and
+the complete tracked and untracked tree. `just ready` installs the committed pre-push verifier
+automatically, and `just push` refuses missing or stale evidence. Do not treat validation from
+before a rebase as evidence.
 
 **Gates compare against the base commit, not against green.** Preflight
 (`crates/coder-sandbox/src/preflight.rs`) fails only on failures *absent from the base*, so a red
@@ -119,9 +124,10 @@ task.
 **Tests that shell out to git must set an identity.** `user.email`/`user.name` exist on every dev
 machine and on no CI runner, so `git commit` in a temp repo passes locally and fails in CI.
 
-**Windows is a first-class CI target and differs in ways that pass locally.** Line endings
+**Windows is a CI target and differs in ways that pass locally.** The `test-windows` job runs on
+pushes to `main` and on manual dispatch, not on every pull request. Line endings
 (`core.autocrlf` is on by default there), 8.3 short paths (`RUNNER~1` vs the canonical name), and
-`cmd` vs `sh`. Reproduce the runner's condition rather than trusting a green local run —
+`cmd` vs `sh` still bite. Reproduce the runner's condition rather than trusting a green local run —
 `GIT_CONFIG_GLOBAL=<file with autocrlf=true>` is often enough.
 
 **Never junction leftover `turbovault/` or `turbomcp/` directories into a git worktree.** Those
