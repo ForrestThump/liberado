@@ -207,7 +207,7 @@ matches `main`.
 | **1** | **A0a, A0b, A0c — fix the three runtime authority defects** | **Landed** ([#319](https://github.com/ForrestThump/liberado/pull/319)). |
 | **1** | **Step 1 — close the control plane** | **Landed** ([#320](https://github.com/ForrestThump/liberado/pull/320), [#322](https://github.com/ForrestThump/liberado/pull/322)). |
 | **2** | **Step 2 — make the docs agree with the direction** | Prose landed; mechanical `docs-audit` order check still optional. |
-| **3** | **Step 3 — Freeze the coding pack, and make the quality gates cheaper** | **Landed** (**#326**, **#327**, and the **R1** remainder in [#354](https://github.com/ForrestThump/liberado/pull/354)). |
+| **3** | **Step 3 — Freeze the coding pack, and make the quality gates cheaper** | **Landed** (**#326**, **#327**, and the **R1** remainder in [#354](https://github.com/ForrestThump/liberado/pull/354)); the coverage floor and the module-health rule stay open (see Order 3). |
 | **3** | **A1 — agent registry** | Deferred until after L4. |
 | **4** | **Step 4 — durable delivery outbox** | **Landed** ([#329](https://github.com/ForrestThump/liberado/pull/329)). |
 | **5** | **Step 5 — schedule catch-up and last-fire state** | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L3**). Catch-up covers every schedule, not only reminders. |
@@ -220,7 +220,7 @@ matches `main`.
 | **9** | **Step 7 — backup, restore, and export** | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L3**), except the timed real restore drill, which is still open. |
 | **10** | **A6 — per-agent routines and memory** | Deferred until after L4. |
 | **10** | **A7 — durable async workers** | Deferred until after L4. |
-| **11** | **Step 8 — task and reminder write API with stable IDs** | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L2**). |
+| **11** | **Step 8 — task and reminder write API with stable IDs** | **Partial** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L2**): the write API and the stable IDs landed. The Telegram commands and the WebUI task list are not in this repo. Keep the phone and WebUI half open. |
 | **12** | **Step 9 — scoped outside-agent access** | **Partial** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L2**): the Streamable-HTTP `/mcp/life` endpoint with per-client bearer tokens from `[[api.clients]]` shipped. Scopes, rate limits, approval-card writes, and the revocation audit are not verified. Keep this row open. |
 | **12** | **A10 — outside agents as mailbox clients** | Deferred until after A4 and L4. |
 | **13** | **Step 10 — interactive journal** | Daily-note capture promoted into **L2**; full two-way journal linking after L4. |
@@ -374,7 +374,7 @@ Daily budgets per agent and per root, enforced with priced tokens from `[[models
 
 ### Order 11 — Step 8, task and reminder write API
 
-**Landed** for the write API and the stable IDs ([#354](https://github.com/ForrestThump/liberado/pull/354), **L2**). The Telegram commands and the WebUI task list are not verified in this repo.
+**Partial** — landed for the write API and the stable IDs ([#354](https://github.com/ForrestThump/liberado/pull/354), **L2**). The Telegram commands and the WebUI task list are not in this repo. Keep the phone and WebUI half open.
 
 - You can create a timed reminder from your phone in under 10 seconds, and it appears in Obsidian.
 - Completing it in Obsidian stops any later reminders.

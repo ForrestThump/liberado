@@ -374,7 +374,7 @@ reminder), `409` (a conflicting state), `503` (the life service is not available
 | POST | `/api/life/daily/append` | Body `{text, date?, heading?, idempotency_key?}`. Returns `{date, path, appended}`. |
 
 The vault paths for these domains come from the `[life]` table in `topology.toml`
-([`config-spec.md`](../../spec/config-spec.md) §10).
+([`config-spec.md`](../config-spec.md) §10).
 
 ### Life MCP over HTTP (`/mcp/life`)
 
@@ -384,7 +384,7 @@ the REST API. The stdio server `liberado-life-mcp` offers the same tools to a lo
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/mcp/life` | JSON-RPC 2.0. `initialize`, `ping`, `tools/list`, and `tools/call` are supported; the protocol version is `2025-03-26`. A notification (a `notifications/…` method with no `id`) gets `202` and an empty body. The session ID comes back in the `mcp-session-id` header. A tool result is `{content: [{type: "text", text}], structuredContent, isError}`. A failure is a JSON-RPC error object with HTTP `200`. |
+| POST | `/mcp/life` | JSON-RPC 2.0. `initialize`, `ping`, `tools/list`, and `tools/call` are supported; the protocol version is `2025-03-26`. A notification (a `notifications/…` method with no `id`) gets `202` and an empty body. The `initialize` response sets the `mcp-session-id` header; other methods echo the header you send. A tool result is `{content: [{type: "text", text}], structuredContent, isError}`. A tool that fails returns HTTP `200` with a normal result whose `isError` is `true` and whose `content` holds the error text; that result has no `structuredContent`. A protocol error (unknown method, missing `params.name`) returns a JSON-RPC error object with HTTP `200`. |
 | GET | `/mcp/life` | `405`. The server opens no unsolicited SSE stream. |
 | DELETE | `/mcp/life` | `204`. The session is stateless, so teardown only closes it. |
 

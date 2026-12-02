@@ -101,7 +101,7 @@ legacy function is over 29.9, and it caches that report at `.liberado/crap-base-
 the function or add tests. Do not edit a baseline by hand. A green `just ci` is a few lines; the
 full child log is always `.liberado/ci.log`.
 
-**The unwrap baseline writes only on Linux `just ci`.** GitHub only reads
+**The unwrap baseline writes only on Linux `just ci`.** Nothing in GitHub Actions reads or writes
 `code-metrics/unwrap-classification-baseline.json`. Windows `just ci` compares it and does not
 rewrite, so the working tree stays clean for `just ready`. To record a new best off Linux, run
 `just unwrap-ratchet` and inspect the diff. **Module health is manual-only**: it is not in `just ci`,
