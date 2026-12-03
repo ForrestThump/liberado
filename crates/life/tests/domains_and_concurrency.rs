@@ -53,6 +53,12 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
     assert!(created.created);
     assert!(created.task.has_stable_id);
     assert!(created.task.id.starts_with("lib-"));
+    assert_eq!(created.task.priority.as_deref(), Some("high"));
+    let inbox = dir.path().join("vault/Tasks/Inbox.md");
+    assert!(
+        !inbox.exists(),
+        "create stores the task in SQLite and does not write the inbox note"
+    );
 
     // Retry with the same idempotency key does not duplicate the task.
     let retry = svc
@@ -72,12 +78,17 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
     assert!(!retry.created);
     assert_eq!(retry.task.id, created.task.id);
 
-    // Simulate Obsidian inserting unrelated lines above the task.
-    let inbox = dir.path().join("vault/Tasks/Inbox.md");
-    let raw = std::fs::read_to_string(&inbox).unwrap();
-    std::fs::write(&inbox, format!("# Header\n\nInserted note\n\n{raw}")).unwrap();
+    // An Obsidian edit of a note is not a second record. The row stays put.
+    std::fs::create_dir_all(inbox.parent().unwrap()).unwrap();
+    std::fs::write(
+        &inbox,
+        format!(
+            "- [x] Pay the water bill ✅ 2026-01-01 ^{}\n",
+            created.task.id
+        ),
+    )
+    .unwrap();
 
-    // Snooze still locates the exact line via ^lib- ID.
     let snoozed = svc
         .snooze_task(
             &created.task.id,
@@ -90,21 +101,23 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
         .await
         .unwrap();
     assert_eq!(snoozed.due_date, "2026-12-05");
-    let after_snooze = std::fs::read_to_string(&inbox).unwrap();
-    assert!(after_snooze.contains("📅 2026-12-05"));
-    assert!(after_snooze.contains(&format!("^{}", created.task.id)));
+    assert_eq!(snoozed.id, created.task.id);
+    let note_after_snooze = std::fs::read_to_string(&inbox).unwrap();
+    assert!(note_after_snooze.contains("Pay the water bill"));
+    assert!(!note_after_snooze.contains("2026-12-05"));
 
-    // Complete checks off the task and stamps ✅ YYYY-MM-DD before ^lib-.
     let done = svc
         .complete_task(&created.task.id, &CompleteTaskRequest::default(), &prov)
         .await
         .unwrap();
     assert!(!done.already_completed);
-    let after_done = std::fs::read_to_string(&inbox).unwrap();
-    assert!(after_done.contains("- [x] Pay water bill"));
-    assert!(after_done.contains(&format!("✅ {} ^{}", done.done_date, created.task.id)));
+    assert!(!done.recurring);
+    assert_eq!(
+        std::fs::read_to_string(&inbox).unwrap(),
+        note_after_snooze,
+        "complete does not rewrite the note"
+    );
 
-    // Completing again is idempotent.
     let done_again = svc
         .complete_task(&created.task.id, &CompleteTaskRequest::default(), &prov)
         .await
@@ -120,6 +133,24 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
         .await
         .unwrap();
     assert!(open.is_empty());
+    let listed = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("done".into()),
+            note_path: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].text, "Pay water bill");
+    assert_eq!(listed[0].due_date.as_deref(), Some("2026-12-05"));
+
+    let task_id = created.task.id.clone();
+    drop(svc);
+    let reopened = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let stored = reopened.get_task(&task_id).unwrap().unwrap();
+    assert_eq!(stored.status, "done");
+    assert_eq!(stored.text, "Pay water bill");
 }
 
 #[tokio::test]
@@ -333,7 +364,7 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
     let (dir, svc) = setup().await;
     let prov = WriteProvenance::agent("life-mcp", "parallel-test");
 
-    // Fire 12 concurrent task creations into the SAME Tasks/Inbox.md file.
+    // Fire 12 concurrent task creates. They share one database, not one note.
     let mut handles = Vec::new();
     for i in 0..12 {
         let svc_clone = svc.clone();
@@ -370,8 +401,10 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
         .unwrap();
     assert_eq!(tasks.len(), 12, "all 12 parallel creates must survive");
 
-    // Simulate an external Obsidian edit landing AFTER read and BEFORE CAS write on attempt 1.
+    // Note CAS still protects habit, event, and daily-note writes. Task create no longer
+    // creates the inbox, so this check starts from an empty note directory.
     let inbox_fs = dir.path().join("vault/Tasks/Inbox.md");
+    std::fs::create_dir_all(inbox_fs.parent().unwrap()).unwrap();
     let attempts = Arc::new(AtomicUsize::new(0));
     let attempts_inner = attempts.clone();
     svc.update_note_cas("Tasks/Inbox.md", &prov, move |current| {
@@ -509,12 +542,18 @@ async fn recurring_task_completions_keep_every_row_and_require_outbox() {
     assert!(first.recurring && second.recurring);
 
     let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
-    let rows = outbox.list_completions(None, 20).unwrap();
-    assert_eq!(
-        rows.len(),
-        2,
-        "every recurring completion must persist (outbox_id = NULL, no unique collision)"
-    );
+    let row = outbox.get_task(&created.task.id).unwrap().unwrap();
+    assert_eq!(row.status, "open");
+    assert!(row.done_date.is_none());
+    assert!(row.recurrence.is_some());
+    let completes = outbox
+        .list_task_events(&created.task.id)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "complete")
+        .count();
+    assert_eq!(completes, 2, "every recurring completion appends an event");
+    assert!(!dir.path().join("vault/Tasks/Inbox.md").exists());
 
     let vault_only = Vault::open("no-outbox", dir.path().join("vault"))
         .await
@@ -530,7 +569,7 @@ async fn recurring_task_completions_keep_every_row_and_require_outbox() {
 
 #[tokio::test]
 async fn same_task_idempotency_key_in_two_notes_creates_distinct_block_ids() {
-    let (_dir, svc) = setup().await;
+    let (dir, svc) = setup().await;
     let prov = WriteProvenance::human();
 
     let a = svc
@@ -565,6 +604,18 @@ async fn same_task_idempotency_key_in_two_notes_creates_distinct_block_ids() {
         a.task.id, b.task.id,
         "distinct notes must not collide on block ID"
     );
+    assert!(!dir.path().join("vault/Projects/Alpha.md").exists());
+    let wrong_note = svc
+        .complete_task(
+            &b.task.id,
+            &CompleteTaskRequest {
+                note_path: Some("Projects/Alpha.md".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong_note, LifeError::NotFound(_)));
 
     let done_b = svc
         .complete_task(&b.task.id, &CompleteTaskRequest::default(), &prov)
@@ -731,4 +782,106 @@ async fn reminders_filter_open_before_limit_and_webpush_validates_and_fans_out()
         .unwrap();
     assert_eq!(limited.reminders.len(), 1);
     assert_eq!(limited.reminders[0].title, "Stretch");
+}
+
+#[tokio::test]
+async fn import_keeps_lib_ids_leaves_notes_and_ignores_a_later_edit() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("liberado-life", "task-import");
+    let vault = dir.path().join("vault");
+    write_note(
+        &vault,
+        "Tasks/Inbox.md",
+        concat!(
+            "# Inbox\n\n",
+            "- [ ] Pay water 📅 2026-12-01 ^lib-abc12345\n",
+            "- [ ] Call dentist\n",
+            "- [x] File taxes ✅ 2026-11-01\n",
+            "not a task\n",
+        ),
+    );
+    write_note(
+        &vault,
+        "Tasks/Later.md",
+        "- [ ] Pay water 📅 2026-12-09 ^lib-abc12345\n",
+    );
+    write_note(&vault, "Archive/Old.md", "- [ ] Hidden archive task\n");
+    let before = std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap();
+
+    let first = svc.import_tasks(&prov).unwrap();
+    assert_eq!(first.imported, 3);
+    assert_eq!(first.failed, 1);
+    assert_eq!(first.skipped, 0);
+    assert_eq!(first.updated, 0);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        before
+    );
+
+    let tasks = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("all".into()),
+            note_path: None,
+            limit: Some(20),
+        })
+        .await
+        .unwrap();
+    assert_eq!(tasks.len(), 3);
+    let pay = tasks.iter().find(|task| task.text == "Pay water").unwrap();
+    assert_eq!(pay.id, "lib-abc12345");
+    assert!(pay.has_stable_id);
+    assert_eq!(pay.status, "open");
+    assert_eq!(pay.due_date.as_deref(), Some("2026-12-01"));
+    assert_eq!(pay.note_path, "Tasks/Inbox.md");
+    let dentist = tasks
+        .iter()
+        .find(|task| task.text == "Call dentist")
+        .unwrap();
+    assert!(!dentist.has_stable_id);
+    assert!(dentist.id.starts_with("line-"));
+    let taxes = tasks.iter().find(|task| task.text == "File taxes").unwrap();
+    assert_eq!(taxes.status, "done");
+    assert_eq!(taxes.done_date.as_deref(), Some("2026-11-01"));
+    assert!(tasks.iter().all(|task| task.text != "Hidden archive task"));
+
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let stored = outbox.get_task(&dentist.id).unwrap().unwrap();
+    assert_eq!(stored.legacy_text_key.as_deref(), Some("Call dentist"));
+
+    let second = svc.import_tasks(&prov).unwrap();
+    assert_eq!(second.imported, 0);
+    assert_eq!(second.skipped, 3);
+    assert_eq!(second.failed, 1);
+
+    write_note(
+        &vault,
+        "Tasks/Inbox.md",
+        "- [x] Pay the water bill now ✅ 2026-12-02 ^lib-abc12345\n",
+    );
+    let after_edit = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("all".into()),
+            note_path: Some("Tasks/Inbox.md".into()),
+            limit: None,
+        })
+        .await
+        .unwrap();
+    let pay_again = after_edit
+        .iter()
+        .find(|task| task.id == "lib-abc12345")
+        .unwrap();
+    assert_eq!(pay_again.text, "Pay water");
+    assert_eq!(pay_again.status, "open");
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        "- [x] Pay the water bill now ✅ 2026-12-02 ^lib-abc12345\n"
+    );
+}
+
+fn write_note(vault: &std::path::Path, rel: &str, body: &str) {
+    let path = vault.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, body).unwrap();
 }

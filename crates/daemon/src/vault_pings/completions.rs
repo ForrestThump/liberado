@@ -4,6 +4,9 @@
 //! on, this pass counts every task the Obsidian Tasks global filter accepts
 //! and writes one log row per real checkoff. The first sighting of a note only
 //! seeds the snapshot. Unchanged notes are skipped by content hash.
+//!
+//! The log is not the task record. This pass does not write `tasks` or
+//! `task_events`. An edit in Obsidian does not change a task row.
 
 use std::collections::BTreeMap;
 use std::path::Path;

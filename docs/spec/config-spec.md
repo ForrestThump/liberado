@@ -740,4 +740,6 @@ daily_note_pattern = "Journal/{YYYY}/{MM}/{DD}.md"
 
 All four fields are validated at config load as safe vault-relative paths (no leading `/`, no `..` traversal), and `daily_note_pattern` must contain `{YYYY}`, `{MM}`, and `{DD}`.
 
+`tasks_inbox` is the default source path stored on a new task. The task row is in `liberado.db`. Create, complete, and snooze do not rewrite that note. Habits, events, and daily notes still use their Markdown paths.
+
 

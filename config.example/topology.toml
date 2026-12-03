@@ -762,7 +762,8 @@ cached_input = 0.0028
 # origins = ["https://homelab-node-ai.mermaid-halfbeak.ts.net:8444"]
 # rp_name = "Liberado"
 
-# Optional: vault-relative paths for the five life domains (/api/life/*, /mcp/life, liberado-life-mcp).
+# Optional: vault-relative paths for the life domains (/api/life/*, /mcp/life, liberado-life-mcp).
+# tasks_inbox is the default source path stored on a new task. The task record is liberado.db.
 # [life]
 # tasks_inbox = "Tasks/Inbox.md"
 # habits_file = "Life/Habits/Habits.md"

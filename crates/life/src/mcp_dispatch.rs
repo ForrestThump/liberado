@@ -21,7 +21,7 @@ pub fn tool_schemas() -> Vec<Value> {
     vec![
         tool_def(
             "life_list_tasks",
-            "List Obsidian tasks from the vault with stable ^lib- IDs.",
+            "List tasks stored in Liberado. A stable id starts with lib-.",
             json!({
                 "type": "object",
                 "properties": {
@@ -33,7 +33,7 @@ pub fn tool_schemas() -> Vec<Value> {
         ),
         tool_def(
             "life_create_task",
-            "Create a new Obsidian task with a stable ^lib- block ID (idempotent when idempotency_key is provided).",
+            "Create a task in Liberado. The same idempotency key and note path return the existing task. This does not edit the vault.",
             json!({
                 "type": "object",
                 "required": ["text"],
@@ -49,7 +49,7 @@ pub fn tool_schemas() -> Vec<Value> {
         ),
         tool_def(
             "life_complete_task",
-            "Mark an Obsidian task done by its stable ^lib- ID and stamp its completion date.",
+            "Mark a Liberado task done by id. A recurring task stays open and records the completion.",
             json!({
                 "type": "object",
                 "required": ["id"],
@@ -61,7 +61,7 @@ pub fn tool_schemas() -> Vec<Value> {
         ),
         tool_def(
             "life_snooze_task",
-            "Reschedule an Obsidian task's due date by its stable ^lib- ID.",
+            "Change a Liberado task's due date by id. This does not edit the vault.",
             json!({
                 "type": "object",
                 "required": ["id", "due_date"],

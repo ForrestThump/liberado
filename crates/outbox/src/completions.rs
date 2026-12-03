@@ -1,8 +1,10 @@
 //! Completion rows and the per-note snapshot in `liberado.db`.
 //!
-//! Rows are kept. `Outbox::prune` does not read these tables. A unique index
-//! on `outbox_id` makes a Done tap idempotent. Tick rows leave `outbox_id`
-//! null, and SQLite allows many nulls.
+//! This log is not the task record. A checkbox edit does not change a `tasks`
+//! row or a `task_events` row. Task create, complete, snooze, and void write
+//! those tables. Rows here are kept. `Outbox::prune` does not read these tables.
+//! A unique index on `outbox_id` makes a Done tap idempotent. Tick rows leave
+//! `outbox_id` null, and SQLite allows many nulls.
 
 use std::collections::BTreeMap;
 

@@ -33,6 +33,7 @@ impl From<liberado_outbox::Error> for LifeError {
     fn from(err: liberado_outbox::Error) -> Self {
         match err {
             liberado_outbox::Error::Invalid(msg) => Self::BadRequest(msg),
+            liberado_outbox::Error::NotFound(msg) => Self::NotFound(msg),
             other => Self::Internal(other.to_string()),
         }
     }

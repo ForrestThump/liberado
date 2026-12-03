@@ -63,7 +63,8 @@ desktop, and it keeps the journal and the notes. Ingest the existing task lines 
 `#task` so those lines are not a second record. Habits, events, and daily notes stay Markdown
 until the task rows land. Journal, memory, sessions, Qdrant, CalDAV, and Actual Budget stay as
 they are. Rows R1–R4 and L1–L3 of the November active track landed in
-[#354](https://github.com/ForrestThump/liberado/pull/354). **T1 has not started.** The 14-day gripe
+[#354](https://github.com/ForrestThump/liberado/pull/354). **T1 and T3 have landed.** The
+note-preserving import has landed with them. **T2** still has to drop `#task`. The 14-day gripe
 loop (**L4**) waits until **T5** has landed. The row order stays in
 [the work queue below](#backlog--implement-in-this-order).
 
@@ -116,14 +117,14 @@ foundational rows, and rows R1–L3 of the November active track have already la
 - Workspace and CI drag cut, coupling fixes, the life MCP, and the trust work — rows **R1–R4** and **L1–L3** of the November active track ([#354](https://github.com/ForrestThump/liberado/pull/354))
 
 **Operator note (2026-12-02).** This note overrides the 2026-12-01 selection of **L4**. The next
-implementation row is **T1** in
+implementation row is **T2** in
 [SQLite task record (2026-12-02)](#active-track--sqlite-task-record-2026-12-02). One PR per row.
-**T1** is the schema on the existing file. Do not ingest, cut over the tools, or build the plugin
-in the T1 pull request. **L4** stays in the queue and is not next. The open phone and WebUI half
-of Step 8 is **T4**: the view calls Liberado, and Liberado stores the task.
+**T1**, the note-preserving import, and **T3** landed together. Do not build the plugin in that
+work. **T2** is the remaining `#task` removal. **L4** stays in the queue and is not next. The open
+phone and WebUI half of Step 8 is **T4**: the view calls Liberado, and Liberado stores the task.
 
 **Active track:** [SQLite task record (2026-12-02)](#active-track--sqlite-task-record-2026-12-02)
-below. **T1** is next and has not started. Rows R1–L3 of the November track are **Landed**.
+below. **T2** is next. **T1** and **T3** are **Landed**. Rows R1–L3 of the November track are **Landed**.
 **L4** waits until **T5** has landed.
 The remaining October 2026 table stays deferred until L4 is complete and daily-driver.
 
@@ -173,7 +174,7 @@ integration R1–R4 and L1–L3
 
 ## Active track — SQLite task record (2026-12-02)
 
-**Status: not started. T1 is next. L4 waits until T5 has landed.**
+**Status: T1 and T3 landed. The note-preserving import landed with them. T2 (`#task` removal) is next. L4 waits until T5 has landed.**
 
 Goal: `liberado.db` is the only record for tasks, and then for habits. Liberado is the business
 logic. An agent adds a task through the life MCP, and that tool writes SQLite. Obsidian, on
@@ -182,32 +183,29 @@ row. Do not add a second database. Do not start L4.
 
 | Step | Phase | Item | Dependency | Status |
 |---:|---|---|---|---|
-| **T1** | Task record | **Task rows on the existing `liberado.db`** — schema version 6 beside the outbox tables in `crates/outbox/src/migrate.rs`. One current-state row and a history of create, complete, snooze, and void. Store the fields the life task API already stores: id, text, status, due, scheduled, done date, priority, recurrence, source note path, and provenance. A recurring complete leaves the row open and appends a completion. Use the `Outbox` connection in `crates/outbox/src/store.rs`. No new database file and no new database crate. Habits, events, and daily notes stay on their Markdown paths. Journal, memory, sessions, Qdrant, CalDAV, and Actual Budget stay as they are. Parent, start, and project stay out until a vault inventory shows they are in use. | L2, L3 | **Next — not started** |
-| **T2** | Task record | **Ingest once, then drop `#task`** — walk the notes `list_tasks` already walks. Keep `^lib-` ids. Assign an id for a line that has none, and record the old text key. Idempotent. Report imported, skipped, updated, and failed. After a line is in SQLite, remove `#task` from that line so the vault tick and the digest do not treat it as a second record. Leave the rest of the note. | T1 | Blocked on T1 |
-| **T3** | Task record | **Life task tools write SQLite** — `life_list_tasks`, `life_create_task`, `life_complete_task`, and `life_snooze_task` commit one transaction on `liberado.db`. HTTP stays `/api/life/tasks`. Create writes SQLite and does not edit the vault. Tool text stops calling the vault the store. The vault tick in `crates/daemon/src/vault_pings/completions.rs` stops treating a checkbox diff as the task record. Until a later import rule exists, an Obsidian edit of an old line does not change the row. Habit, event, reminder, and daily-note tools stay on their current stores. | T2 | Blocked on T2 |
-| **T4** | Task record | **Obsidian view calls Liberado** — a plugin on mobile and desktop lists open tasks and can filter, sort, and complete. Checking a box calls Liberado over the existing loopback HTTP API and the existing auth. Liberado stores the completion and the time. The plugin does not open `liberado.db`. Liberado is the only writer. As of 2026-12-02 the repo has no Obsidian plugin; this row adds one. | T3 | Blocked on T3 |
+| **T1** | Task record | **Task rows on the existing `liberado.db`** — schema version 6 beside the outbox tables in `crates/outbox/src/migrate.rs`. One current-state row and a history of create, complete, snooze, and void. Store the fields the life task API already stores: id, text, status, due, scheduled, done date, priority, recurrence, source note path, and provenance. A recurring complete leaves the row open and appends a completion. Use the `Outbox` connection in `crates/outbox/src/store.rs`. No new database file and no new database crate. Habits, events, and daily notes stay on their Markdown paths. Journal, memory, sessions, Qdrant, CalDAV, and Actual Budget stay as they are. Parent, start, and project stay out until a vault inventory shows they are in use. | L2, L3 | **Landed** |
+| **T2** | Task record | **Drop `#task` after the import** — the one-time import has landed. It walks the notes `list_tasks` used to walk, keeps `^lib-` ids, assigns an id and stores the old text key when a line has none, and reports imported, skipped, updated, and failed. It leaves the note in place. This row removes `#task` from each imported line so the vault tick and the digest do not treat that line as a second record. Leave the rest of the note. A second import still imports nothing. | T1 | **Next — not started** |
+| **T3** | Task record | **Life task tools write SQLite** — `life_list_tasks`, `life_create_task`, `life_complete_task`, and `life_snooze_task` commit one transaction on `liberado.db`. HTTP stays `/api/life/tasks`. Create writes SQLite and does not edit the vault. Tool text stops calling the vault the store. The vault tick in `crates/daemon/src/vault_pings/completions.rs` does not treat a checkbox diff as the task record. Until a later import rule exists, an Obsidian edit of an old line does not change the row. The derived completion log is unchanged and is not the task row. Habit, event, reminder, and daily-note tools stay on their current stores. | T1 | **Landed** |
+| **T4** | Task record | **Obsidian view calls Liberado** — a plugin on mobile and desktop lists open tasks and can filter, sort, and complete. Checking a box calls Liberado over the existing loopback HTTP API and the existing auth. Liberado stores the completion and the time. The plugin does not open `liberado.db`. Liberado is the only writer. As of 2026-12-02 the repo has no Obsidian plugin; this row adds one. | T3 | After T2 — not started |
 | **T5** | Habits | **Habits move to the same SQLite file** — only after the task rows are the record. Check-in and streak read and write `liberado.db`. Events stay Markdown. Daily notes stay Markdown. | T4 | Blocked on T4 |
 
 ### Done when (SQLite task record)
 
-- **T1 — not started:** Schema version is 6 on the existing `liberado.db`. A task row and a history of create, complete, snooze, and void sit beside the outbox tables. A test on the outbox connection creates a row, completes it, snoozes it, and voids it. Habits, events, and daily notes are still Markdown. No new database file.
-- **T2 — not started:** An ingest of the current task lines is idempotent and reports imported, skipped, updated, and failed. `^lib-` ids are kept. A line with no id gets one, and the old text key is stored. Each ingested line no longer contains `#task`. A second run imports nothing. The rest of the note stays.
-- **T3 — not started:** The four task tools and `/api/life/tasks` read and write one SQLite transaction. Create does not append to the tasks inbox. A daemon restart keeps the row. The vault completion tick does not treat a checkbox diff as the record.
+- **T1 — Landed:** Schema version is 6 on the existing `liberado.db`. A task row and a history of create, complete, snooze, and void sit beside the outbox tables. A test on the outbox connection creates a row, completes it, snoozes it, and voids it. Habits, events, and daily notes are still Markdown. No new database file.
+- **T2 — not started:** The import is idempotent and reports imported, skipped, updated, and failed. `^lib-` ids are kept. A line with no id gets one, and the old text key is stored. That part has landed, and it leaves the note in place. This row is done when each imported line no longer contains `#task` and the rest of the note stays. A second run imports nothing.
+- **T3 — Landed:** The four task tools and `/api/life/tasks` read and write one SQLite transaction. Create does not append to the tasks inbox. A daemon restart keeps the row. The vault completion tick does not change a task row. The derived completion log still records checkbox diffs and is not the task record.
 - **T4 — not started:** An Obsidian plugin on mobile and on desktop lists open tasks. Checking a box calls Liberado. Liberado stores the completion and the time. The plugin does not open `liberado.db`.
 - **T5 — not started:** A habit check-in writes `liberado.db`. The habits note is not the record. Events and daily notes are still Markdown.
 
 ### Files the next agent opens first
 
-Check these against the tree before editing. This list is a pointer for **T1**. It is not a second queue.
+Check these against the tree before editing. This list is a pointer for **T2**. It is not a second queue.
 
-- `crates/outbox/src/migrate.rs` — schema version, currently 5
-- `crates/outbox/src/store.rs` — the one connection
-- `crates/outbox/src/task_line.rs` — line identity for the T2 ingest
-- `crates/outbox/src/completions.rs` — the derived completion log
-- `crates/life/src/tasks.rs` — task operations; T3 stops using the note as the record
-- `crates/life/src/mcp_dispatch.rs` — tool names and storage wording
-- `crates/daemon/src/vault_pings/completions.rs` — checkbox tick; T3 stops it owning completion truth
-- `crates/life/tests/domains_and_concurrency.rs` — tests that currently expect a Markdown task write
+- `crates/life/src/task_import.rs` — the import that leaves notes in place
+- `crates/outbox/src/task_record.rs` — task rows and events on the existing connection
+- `crates/outbox/src/task_line.rs` — line identity
+- `crates/daemon/src/vault_pings/tasks.rs` — the digest still reads vault lines
+- `crates/daemon/src/vault_pings/completions.rs` — the derived completion log, not the task row
 
 ## Active track — refactor and daily life integration (2026-11-28)
 

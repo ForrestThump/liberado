@@ -349,8 +349,9 @@ clients that don't want to stream. It uses the same session-opening rules as the
 
 ## Life domains (`/api/life/*`)
 
-Five Obsidian-backed domains — tasks, reminders, habits, events, and the daily note — sit behind one
-typed REST surface. The daemon is the single writer. Every route sits in the authenticated band, so a
+Tasks, reminders, habits, events, and the daily note sit behind one typed REST surface.
+Task rows are in `liberado.db`. Reminders are outbox rows in that same file. Habits, events, and
+the daily note stay in the vault. The daemon is the single writer. Every route sits in the authenticated band, so a
 browser session or a `[[api.clients]]` bearer token opens it. A write from a client token is
 recorded as agent provenance, not as a human write.
 
@@ -359,8 +360,8 @@ reminder), `409` (a conflicting state), `503` (the life service is not available
 
 | Method | Path | Body / notes |
 |---|---|---|
-| GET | `/api/life/tasks` | Query `status` (`open` default, `done`, `all`), `note_path`, `limit` (default 100, 1–500). Returns a list of `{id, has_stable_id, text, status, note_path, due_date?, scheduled_date?, done_date?, priority?, recurring}`. `id` is the stable `^lib-…` block ID when the task has one. |
-| POST | `/api/life/tasks` | Body `{text, due_date?, scheduled_date?, priority?, note_path?, idempotency_key?}`. `201` when the task is new, `200` when `idempotency_key` matched an existing task. Returns `{created, task}`. |
+| GET | `/api/life/tasks` | Query `status` (`open` default, `done`, `all`), `note_path`, `limit` (default 100, 1–500). Returns a list of `{id, has_stable_id, text, status, note_path, due_date?, scheduled_date?, done_date?, priority?, recurring}` from `liberado.db`. A created task id is `lib-` plus eight hex characters. An imported line with no block id uses `line-` plus eight hex characters. |
+| POST | `/api/life/tasks` | Body `{text, due_date?, scheduled_date?, priority?, note_path?, idempotency_key?}`. `201` when the task is new, `200` when `idempotency_key` matched an existing task. Returns `{created, task}`. The call writes SQLite and does not edit the vault. `note_path` is stored as the source path and defaults to `tasks_inbox`. |
 | POST | `/api/life/tasks/{id}/complete` | Body optional `{note_path}`. Returns `{id, note_path, already_completed, recurring, done_date}`. |
 | POST | `/api/life/tasks/{id}/snooze` | Body `{due_date, note_path?}`. Returns `{id, note_path, due_date}`. |
 | GET | `/api/life/reminders` | Query `status` (`pending` default, `all`), `limit` (default 50, 1–200). Returns `{counts: {pending, failed, dead, oldest_pending_secs?}, reminders: [{id, channel, target_host, title, state, attempts, created_at, last_error?}]}`. The rows come from the durable outbox. |

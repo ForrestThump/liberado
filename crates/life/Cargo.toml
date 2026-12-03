@@ -1,7 +1,7 @@
 [package]
 name = "liberado-life"
 version = "0.1.0"
-description = "Obsidian-backed daily life domain service (tasks, reminders, habits, events, daily notes) with per-note locking, optimistic CAS retries, and stable IDs."
+description = "Life domain service. Tasks are rows in liberado.db. Habits, events, and daily notes stay in the vault."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
