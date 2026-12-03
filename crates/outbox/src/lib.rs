@@ -1,8 +1,9 @@
 //! Durable reminder outbox.
 //!
 //! The file is `<data_dir>/liberado.db`. A `schema_meta` row leaves room for a later
-//! mailbox in the same file. The worker is the only sender. Claim, accept, and fail
-//! are single transactions.
+//! mailbox in the same file. Schema version 6 adds the task row and its event
+//! history beside the outbox tables. The worker is the only sender. Claim, accept,
+//! and fail are single transactions.
 
 mod ack;
 mod auth_store;
@@ -26,6 +27,7 @@ mod source;
 mod store;
 mod subs;
 mod task_line;
+mod task_record;
 mod time;
 
 pub use ack::constant_time_eq;
@@ -63,6 +65,10 @@ pub use store::Outbox;
 pub use subs::{NewSubscription, SubscriptionKeys, SubscriptionView, WeekTarget};
 pub use task_line::{
     collapse_whitespace, line_is_recurring, strip_task_metadata, task_identity_key,
+};
+pub use task_record::{
+    EVENT_COMPLETE, EVENT_CREATE, EVENT_SNOOZE, EVENT_VOID, STATUS_DONE, STATUS_OPEN, TaskComplete,
+    TaskEvent, TaskImportOutcome, TaskListQuery, TaskRecord, TaskWrite,
 };
 
 #[cfg(test)]

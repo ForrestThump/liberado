@@ -1,9 +1,11 @@
 //! # liberado-life
 //!
-//! Typed Obsidian-backed life domain service shared by `/api/life/*`, the Streamable HTTP
-//! `/mcp/life` endpoint, and the `liberado-life-mcp` stdio bridge.
+//! Life domain service shared by `/api/life/*`, the Streamable HTTP `/mcp/life`
+//! endpoint, and the `liberado-life-mcp` stdio bridge.
 //!
-//! All vault mutations go through [`LifeService::update_note_cas`]:
+//! Tasks are rows in `liberado.db`. List, create, complete, and snooze write
+//! that file and do not rewrite a note. Habits, events, and daily notes stay
+//! in the vault. Those note writes go through [`LifeService::update_note_cas`]:
 //! 1. Per-note in-process async mutex prevents local write contention while letting distinct notes
 //!    run in parallel.
 //! 2. Optimistic compare-and-swap (`Precondition::ExpectBlob` / `Precondition::ExpectAbsent`)
@@ -19,6 +21,7 @@ pub mod habits;
 pub mod mcp_dispatch;
 pub mod reminders;
 pub mod store;
+mod task_import;
 pub mod tasks;
 
 pub use daily::{AppendDailyNoteRequest, AppendDailyNoteResponse, DailyNoteView};
@@ -33,6 +36,7 @@ pub use reminders::{
     SnoozeReminderRequest, SnoozeReminderResponse,
 };
 pub use store::LifeService;
+pub use task_import::TaskImportReport;
 pub use tasks::{
     CompleteTaskRequest, CompleteTaskResponse, CreateTaskRequest, CreateTaskResponse, LifeTask,
     ListTasksQuery, SnoozeTaskRequest, SnoozeTaskResponse,

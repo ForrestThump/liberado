@@ -1,14 +1,19 @@
-//! Obsidian Tasks domain: list, create, complete, and snooze with stable `^lib-xxxxxxxx` IDs.
+//! Task domain. The row in `liberado.db` is the record.
+//!
+//! List, create, complete, and snooze commit one transaction on that file.
+//! They do not rewrite a note. A stable id is `lib-` plus eight hex characters.
+//! Import keeps a `^lib-` id and assigns `line-` plus eight hex characters when
+//! a checkbox has none.
 
 use liberado_common::{UtcStamp, WriteProvenance};
 use liberado_outbox::{
-    liberado_life_completion, line_is_recurring, strip_task_metadata, task_identity_key,
+    TaskComplete, TaskListQuery, TaskRecord, TaskWrite, line_is_recurring, strip_task_metadata,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{LifeError, LifeResult};
-use crate::store::{CasDecision, LifeService, normalize_rel_path, parse_ymd, walk_markdown_notes};
+use crate::store::{LifeService, normalize_rel_path, parse_ymd};
 
 const BLOCK_PREFIX: &str = "^lib-";
 
@@ -86,38 +91,16 @@ impl LifeService {
     pub async fn list_tasks(&self, query: &ListTasksQuery) -> LifeResult<Vec<LifeTask>> {
         let filter = parse_status_filter(query.status.as_deref())?;
         let limit = query.limit.unwrap_or(100).clamp(1, 500);
-        let notes = match query.note_path.as_deref() {
-            Some(rel) => {
-                let norm = normalize_rel_path(rel)?;
-                match self.vault().read_optional(&norm).await? {
-                    Some(content) => vec![(norm, content)],
-                    None => Vec::new(),
-                }
-            }
-            None => walk_markdown_notes(self.vault().root(), None),
+        let note_path = match query.note_path.as_deref() {
+            Some(rel) => Some(normalize_rel_path(rel)?),
+            None => None,
         };
-
-        let mut tasks = Vec::new();
-        for (rel, content) in notes {
-            for line in content.lines() {
-                let Some(task) = parse_life_task(&rel, line) else {
-                    continue;
-                };
-                if matches_status(&task, filter) {
-                    tasks.push(task);
-                }
-            }
-        }
-        tasks.sort_by(|a, b| {
-            a.due_date
-                .as_deref()
-                .unwrap_or("9999-99-99")
-                .cmp(b.due_date.as_deref().unwrap_or("9999-99-99"))
-                .then_with(|| a.note_path.cmp(&b.note_path))
-                .then_with(|| a.text.cmp(&b.text))
-        });
-        tasks.truncate(limit);
-        Ok(tasks)
+        let rows = self.require_outbox()?.list_tasks(&TaskListQuery {
+            status: status_param(filter),
+            note_path: note_path.as_deref(),
+            limit: u32::try_from(limit).unwrap_or(500),
+        })?;
+        Ok(rows.into_iter().map(to_life_task).collect())
     }
 
     pub async fn create_task(
@@ -125,50 +108,16 @@ impl LifeService {
         req: &CreateTaskRequest,
         provenance: &WriteProvenance,
     ) -> LifeResult<CreateTaskResponse> {
-        let text = sanitize_single_line(&req.text, "task text")?;
-        if let Some(due) = req.due_date.as_deref() {
-            parse_ymd(due)?;
-        }
-        if let Some(sched) = req.scheduled_date.as_deref() {
-            parse_ymd(sched)?;
-        }
-        let priority_emoji = priority_to_emoji(req.priority.as_deref())?;
-        let note_path = match req.note_path.as_deref() {
-            Some(p) => normalize_rel_path(p)?,
-            None => normalize_rel_path(&self.config().tasks_inbox)?,
-        };
-        let stable_id = stable_task_id(&note_path, req.idempotency_key.as_deref());
-        let block_ref = format!("{BLOCK_PREFIX}{stable_id}");
-        let formatted = format_task_line(
-            &text,
-            priority_emoji,
-            req.scheduled_date.as_deref(),
-            req.due_date.as_deref(),
-            &block_ref,
-        );
-
-        let note_for_task = note_path.clone();
-        self.update_note_cas(&note_path, provenance, |current| {
-            if let Some(existing) = current
-                && let Some(found) = find_task_by_block(existing, &note_for_task, &block_ref)
-            {
-                return Ok(CasDecision::NoChange(CreateTaskResponse {
-                    created: false,
-                    task: found,
-                }));
-            }
-            let updated = append_task_line(current, &formatted);
-            let task = parse_life_task(&note_for_task, &formatted)
-                .ok_or_else(|| LifeError::Internal("failed to parse newly created task".into()))?;
-            Ok(CasDecision::Write {
-                content: updated,
-                value: CreateTaskResponse {
-                    created: true,
-                    task,
-                },
-            })
+        let write = task_write_from_create(self, req, provenance)?;
+        let outbox = self.require_outbox()?;
+        let created = outbox.insert_task(&write, UtcStamp::now())?;
+        let row = outbox
+            .get_task(&write.id)?
+            .ok_or_else(|| LifeError::Internal("task insert did not store a row".into()))?;
+        Ok(CreateTaskResponse {
+            created,
+            task: to_life_task(row),
         })
-        .await
     }
 
     pub async fn complete_task(
@@ -177,37 +126,15 @@ impl LifeService {
         req: &CompleteTaskRequest,
         provenance: &WriteProvenance,
     ) -> LifeResult<CompleteTaskResponse> {
-        let id = normalize_task_id(raw_id)?;
-        let block_ref = format!("{BLOCK_PREFIX}{id}");
-        let note_path = self
-            .locate_task_note(&block_ref, req.note_path.as_deref())
-            .await?;
+        let row = self.resolve_task(raw_id, req.note_path.as_deref())?;
         let done_date = self.today_local().to_string();
-
-        let (already_completed, recurring_identity) = self
-            .update_note_cas(&note_path, provenance, |current| {
-                let content = current.ok_or_else(|| {
-                    LifeError::NotFound(format!("task note '{note_path}' not found"))
-                })?;
-                plan_complete_by_block(content, &block_ref, &done_date)
-            })
-            .await?;
-
-        let recurring = recurring_identity.is_some();
-        if let Some(identity) = recurring_identity {
-            let outbox = self.require_outbox()?;
-            let row =
-                liberado_life_completion(&note_path, &identity, UtcStamp::now(), self.timezone());
-            outbox.insert_completion(&row)?;
-        }
-
-        Ok(CompleteTaskResponse {
-            id: format!("lib-{id}"),
-            note_path,
-            already_completed,
-            recurring,
-            done_date,
-        })
+        let outcome = self.require_outbox()?.complete_task(
+            &row.id,
+            &done_date,
+            UtcStamp::now(),
+            &provenance_json(provenance)?,
+        )?;
+        Ok(complete_response(row, outcome, done_date))
     }
 
     pub async fn snooze_task(
@@ -216,58 +143,42 @@ impl LifeService {
         req: &SnoozeTaskRequest,
         provenance: &WriteProvenance,
     ) -> LifeResult<SnoozeTaskResponse> {
-        let id = normalize_task_id(raw_id)?;
         let due_date = parse_ymd(&req.due_date)?.to_string();
-        let block_ref = format!("{BLOCK_PREFIX}{id}");
-        let note_path = self
-            .locate_task_note(&block_ref, req.note_path.as_deref())
-            .await?;
-
-        self.update_note_cas(&note_path, provenance, |current| {
-            let content = current
-                .ok_or_else(|| LifeError::NotFound(format!("task note '{note_path}' not found")))?;
-            let updated = rewrite_due_date_by_block(content, &block_ref, &due_date)?;
-            Ok(CasDecision::Write {
-                content: updated,
-                value: (),
-            })
-        })
-        .await?;
-
+        let row = self.resolve_task(raw_id, req.note_path.as_deref())?;
+        self.require_outbox()?.snooze_task(
+            &row.id,
+            &due_date,
+            UtcStamp::now(),
+            &provenance_json(provenance)?,
+        )?;
         Ok(SnoozeTaskResponse {
-            id: format!("lib-{id}"),
-            note_path,
+            id: row.id,
+            note_path: row.source_note_path,
             due_date,
         })
     }
 
-    async fn locate_task_note(
-        &self,
-        block_ref: &str,
-        hint_path: Option<&str>,
-    ) -> LifeResult<String> {
-        if let Some(hint) = hint_path {
-            let norm = normalize_rel_path(hint)?;
-            let content = self
-                .vault()
-                .read_optional(&norm)
-                .await?
-                .ok_or_else(|| LifeError::NotFound(format!("note '{norm}' not found")))?;
-            if content.lines().any(|line| line_has_block(line, block_ref)) {
-                return Ok(norm);
+    fn resolve_task(&self, raw_id: &str, hint_path: Option<&str>) -> LifeResult<TaskRecord> {
+        let normalized = normalize_task_id(raw_id)?;
+        let hint = match hint_path {
+            Some(path) => Some(normalize_rel_path(path)?),
+            None => None,
+        };
+        let outbox = self.require_outbox()?;
+        for id in id_candidates(&normalized) {
+            let Some(row) = outbox.get_task(&id)? else {
+                continue;
+            };
+            if let Some(path) = hint.as_deref()
+                && row.source_note_path != path
+            {
+                return Err(LifeError::NotFound(format!(
+                    "task '{raw_id}' not found in '{path}'"
+                )));
             }
-            return Err(LifeError::NotFound(format!(
-                "task '{block_ref}' not found in '{norm}'"
-            )));
+            return Ok(row);
         }
-        for (rel, content) in walk_markdown_notes(self.vault().root(), None) {
-            if content.lines().any(|line| line_has_block(line, block_ref)) {
-                return Ok(rel);
-            }
-        }
-        Err(LifeError::NotFound(format!(
-            "task '{block_ref}' not found in vault"
-        )))
+        Err(LifeError::NotFound(format!("task '{raw_id}' not found")))
     }
 }
 
@@ -289,12 +200,116 @@ fn parse_status_filter(raw: Option<&str>) -> LifeResult<StatusFilter> {
     }
 }
 
-fn matches_status(task: &LifeTask, filter: StatusFilter) -> bool {
+fn status_param(filter: StatusFilter) -> Option<&'static str> {
     match filter {
-        StatusFilter::Open => task.status == "open",
-        StatusFilter::Done => task.status == "done",
-        StatusFilter::All => true,
+        StatusFilter::Open => Some("open"),
+        StatusFilter::Done => Some("done"),
+        StatusFilter::All => None,
     }
+}
+
+fn task_write_from_create(
+    service: &LifeService,
+    req: &CreateTaskRequest,
+    provenance: &WriteProvenance,
+) -> LifeResult<TaskWrite> {
+    let text = sanitize_single_line(&req.text, "task text")?;
+    if let Some(due) = req.due_date.as_deref() {
+        parse_ymd(due)?;
+    }
+    if let Some(sched) = req.scheduled_date.as_deref() {
+        parse_ymd(sched)?;
+    }
+    let priority_emoji = priority_to_emoji(req.priority.as_deref())?;
+    let note_path = match req.note_path.as_deref() {
+        Some(path) => normalize_rel_path(path)?,
+        None => normalize_rel_path(&service.config().tasks_inbox)?,
+    };
+    let stable_id = stable_task_id(&note_path, req.idempotency_key.as_deref());
+    let block_ref = format!("{BLOCK_PREFIX}{stable_id}");
+    let formatted = format_task_line(
+        &text,
+        priority_emoji,
+        req.scheduled_date.as_deref(),
+        req.due_date.as_deref(),
+        &block_ref,
+    );
+    let parsed = parse_life_task(&note_path, &formatted)
+        .ok_or_else(|| LifeError::Internal("failed to parse newly created task".into()))?;
+    Ok(TaskWrite {
+        id: parsed.id,
+        text: parsed.text,
+        status: parsed.status,
+        due_date: parsed.due_date,
+        scheduled_date: parsed.scheduled_date,
+        done_date: None,
+        priority: parsed.priority,
+        recurrence: recurrence_rule(&formatted),
+        source_note_path: note_path,
+        provenance: provenance_json(provenance)?,
+        legacy_text_key: None,
+        has_stable_id: true,
+    })
+}
+
+fn to_life_task(row: TaskRecord) -> LifeTask {
+    LifeTask {
+        id: row.id,
+        has_stable_id: row.has_stable_id,
+        text: row.text,
+        status: row.status,
+        note_path: row.source_note_path,
+        due_date: row.due_date,
+        scheduled_date: row.scheduled_date,
+        done_date: row.done_date,
+        priority: row.priority,
+        recurring: row.recurrence.is_some(),
+    }
+}
+
+fn complete_response(
+    row: TaskRecord,
+    outcome: TaskComplete,
+    done_date: String,
+) -> CompleteTaskResponse {
+    CompleteTaskResponse {
+        id: row.id,
+        note_path: row.source_note_path,
+        already_completed: outcome.already_completed,
+        recurring: outcome.recurring,
+        done_date,
+    }
+}
+
+fn id_candidates(normalized: &str) -> Vec<String> {
+    let mut ids = vec![normalized.to_string()];
+    if !normalized.starts_with("lib-") && !normalized.starts_with("line-") {
+        ids.push(format!("lib-{normalized}"));
+    }
+    ids
+}
+
+pub(crate) fn provenance_json(provenance: &WriteProvenance) -> LifeResult<String> {
+    serde_json::to_string(provenance).map_err(|err| LifeError::Internal(err.to_string()))
+}
+
+/// Text after 🔁, cut at the next task marker. `None` when the line does not recur.
+pub(crate) fn recurrence_rule(line: &str) -> Option<String> {
+    let marker = "🔁";
+    let idx = line.find(marker)?;
+    let after = line[idx + marker.len()..].trim_start();
+    let end = recurrence_end(after);
+    Some(after[..end].trim().to_string())
+}
+
+fn recurrence_end(after: &str) -> usize {
+    let mut end = after.len();
+    for marker in ["📅", "⏳", "🛫", "✅", "❌", " #", " ^"] {
+        if let Some(idx) = after.find(marker) {
+            end = end.min(idx);
+        }
+    }
+    end
 }
 
 fn sanitize_single_line(raw: &str, field: &str) -> LifeResult<String> {
@@ -382,140 +397,7 @@ fn format_task_line(
     parts.join(" ")
 }
 
-fn append_task_line(current: Option<&str>, line: &str) -> String {
-    match current {
-        None => format!("# Tasks\n\n{line}\n"),
-        Some("") => format!("{line}\n"),
-        Some(existing) if existing.ends_with('\n') => format!("{existing}{line}\n"),
-        Some(existing) => format!("{existing}\n{line}\n"),
-    }
-}
-
-fn find_task_by_block(content: &str, note_path: &str, block_ref: &str) -> Option<LifeTask> {
-    content
-        .lines()
-        .find(|line| line_has_block(line, block_ref))
-        .and_then(|line| parse_life_task(note_path, line))
-}
-
-fn line_has_block(line: &str, block_ref: &str) -> bool {
-    line.split_whitespace().last() == Some(block_ref)
-}
-
-fn plan_complete_by_block(
-    content: &str,
-    block_ref: &str,
-    done_date: &str,
-) -> LifeResult<CasDecision<(bool, Option<String>)>> {
-    let mut found_idx = None;
-    let lines: Vec<&str> = content.lines().collect();
-    for (idx, line) in lines.iter().enumerate() {
-        if line_has_block(line, block_ref) {
-            found_idx = Some(idx);
-            break;
-        }
-    }
-    let idx =
-        found_idx.ok_or_else(|| LifeError::Conflict(format!("task '{block_ref}' disappeared")))?;
-    let line = lines[idx];
-    if line_is_recurring(line) {
-        let identity = task_identity_key(line).unwrap_or_else(|| line.trim().to_string());
-        return Ok(CasDecision::NoChange((false, Some(identity))));
-    }
-    if checkbox_is_done(line) {
-        return Ok(CasDecision::NoChange((true, None)));
-    }
-    let updated_line = check_off_line(line, done_date, block_ref)?;
-    let mut rebuilt: Vec<String> = lines.into_iter().map(str::to_string).collect();
-    rebuilt[idx] = updated_line;
-    Ok(CasDecision::Write {
-        content: join_lines_preserving_newline(content, &rebuilt),
-        value: (false, None),
-    })
-}
-
-fn rewrite_due_date_by_block(content: &str, block_ref: &str, new_due: &str) -> LifeResult<String> {
-    let lines: Vec<&str> = content.lines().collect();
-    let idx = lines
-        .iter()
-        .position(|line| line_has_block(line, block_ref))
-        .ok_or_else(|| LifeError::Conflict(format!("task '{block_ref}' disappeared")))?;
-    let updated_line = replace_or_insert_due(lines[idx], new_due, block_ref);
-    let mut rebuilt: Vec<String> = lines.into_iter().map(str::to_string).collect();
-    rebuilt[idx] = updated_line;
-    Ok(join_lines_preserving_newline(content, &rebuilt))
-}
-
-fn check_off_line(line: &str, done_date: &str, block_ref: &str) -> LifeResult<String> {
-    let toggled = line
-        .replacen("- [ ] ", "- [x] ", 1)
-        .replacen("* [ ] ", "* [x] ", 1)
-        .replacen("+ [ ] ", "+ [x] ", 1);
-    if toggled == line {
-        return Err(LifeError::Conflict(format!(
-            "task '{block_ref}' is not an open checkbox line"
-        )));
-    }
-    if toggled.contains("✅") {
-        return Ok(toggled);
-    }
-    Ok(insert_before_block(
-        &toggled,
-        &format!("✅ {done_date}"),
-        block_ref,
-    ))
-}
-
-fn replace_or_insert_due(line: &str, new_due: &str, block_ref: &str) -> String {
-    let tokens: Vec<&str> = line.split_whitespace().collect();
-    if let Some(pos) = tokens.iter().position(|t| *t == "📅") {
-        let mut out: Vec<String> = Vec::with_capacity(tokens.len());
-        let mut i = 0;
-        while i < tokens.len() {
-            if i == pos {
-                out.push("📅".into());
-                out.push(new_due.into());
-                i += if tokens.get(i + 1).is_some() { 2 } else { 1 };
-                continue;
-            }
-            out.push(tokens[i].into());
-            i += 1;
-        }
-        return restore_indent(line, &out.join(" "));
-    }
-    insert_before_block(line, &format!("📅 {new_due}"), block_ref)
-}
-
-fn insert_before_block(line: &str, fragment: &str, block_ref: &str) -> String {
-    let Some(pos) = line.rfind(block_ref) else {
-        return format!("{line} {fragment}");
-    };
-    let head = line[..pos].trim_end();
-    format!("{head} {fragment} {block_ref}")
-}
-
-fn restore_indent(original: &str, body: &str) -> String {
-    let indent_len = original.len() - original.trim_start().len();
-    format!("{}{body}", &original[..indent_len])
-}
-
-fn join_lines_preserving_newline(original: &str, lines: &[String]) -> String {
-    let mut joined = lines.join("\n");
-    if original.ends_with('\n') || !joined.is_empty() {
-        joined.push('\n');
-    }
-    joined
-}
-
-fn checkbox_is_done(line: &str) -> bool {
-    let t = line.trim_start();
-    t.starts_with("- [x] ")
-        || t.starts_with("- [X] ")
-        || t.starts_with("* [x] ")
-        || t.starts_with("+ [x] ")
-}
-
-fn parse_life_task(note_path: &str, line: &str) -> Option<LifeTask> {
+pub(crate) fn parse_life_task(note_path: &str, line: &str) -> Option<LifeTask> {
     let trimmed = line.trim_start();
     let (status, rest) = if let Some(r) = trimmed
         .strip_prefix("- [ ] ")

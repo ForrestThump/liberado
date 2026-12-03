@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 use crate::time::stamp;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 const V5_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS task_completions (
@@ -38,6 +38,39 @@ CREATE TABLE IF NOT EXISTS task_file_state (
     path TEXT PRIMARY KEY,
     fingerprint TEXT NOT NULL
 );
+";
+
+const V6_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    status TEXT NOT NULL,
+    due_date TEXT,
+    scheduled_date TEXT,
+    done_date TEXT,
+    priority TEXT,
+    recurrence TEXT,
+    source_note_path TEXT NOT NULL,
+    provenance TEXT NOT NULL,
+    legacy_text_key TEXT,
+    has_stable_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tasks_legacy_key
+    ON tasks(source_note_path, legacy_text_key)
+    WHERE legacy_text_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS tasks_status_due ON tasks(status, due_date);
+CREATE TABLE IF NOT EXISTS task_events (
+    id INTEGER PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    at TEXT NOT NULL,
+    due_date TEXT,
+    done_date TEXT,
+    provenance TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_events_task ON task_events(task_id, id);
 ";
 
 const V2_TABLES: &str = "
@@ -159,6 +192,12 @@ fn migrate_v3_to_v4(conn: &Connection) -> Result<()> {
 
 fn migrate_v4_to_v5(conn: &Connection) -> Result<()> {
     conn.execute_batch(V5_TABLES)?;
+    set_version(conn, 5)?;
+    Ok(())
+}
+
+fn migrate_v5_to_v6(conn: &Connection) -> Result<()> {
+    conn.execute_batch(V6_TABLES)?;
     set_version(conn, SCHEMA_VERSION)?;
     Ok(())
 }
@@ -182,7 +221,11 @@ fn upgrade(conn: &Connection, version: i64) -> Result<()> {
         return upgrade(conn, 4);
     }
     if version == 4 {
-        return migrate_v4_to_v5(conn);
+        migrate_v4_to_v5(conn)?;
+        return upgrade(conn, 5);
+    }
+    if version == 5 {
+        return migrate_v5_to_v6(conn);
     }
     Err(Error::Invalid(format!(
         "unsupported liberado.db schema version {version}"
@@ -466,7 +509,7 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
     }
 
     #[test]
-    fn fresh_database_reaches_v5_with_the_week_column_and_completion_tables() {
+    fn fresh_database_reaches_v6_with_task_rows_and_completion_tables() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("liberado.db");
         drop(Outbox::open(&path).unwrap());
@@ -474,6 +517,38 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
         assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
         assert!(column_exists(&conn, "push_subscriptions", "last_sent_week").unwrap());
         assert_completion_tables(&conn);
+        assert_task_tables(&conn);
+    }
+
+    #[test]
+    fn v5_database_gains_task_rows_and_keeps_the_completion_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("liberado.db")).unwrap();
+        conn.execute_batch(V5_TABLES).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO schema_meta(key, value) VALUES ('version', '5');
+             INSERT INTO task_completions(
+                 completed_at, local_date, precision, source, path, task_text, detected_at
+             ) VALUES (
+                 '2026-11-01T12:00:00Z', '2026-11-01', 'tick', 'obsidian',
+                 'Home.md', 'Call dentist', '2026-11-01T12:00:00Z'
+             );",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
+        let text: String = conn
+            .query_row(
+                "SELECT task_text FROM task_completions WHERE path = 'Home.md'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(text, "Call dentist");
+        assert_task_tables(&conn);
+        migrate(&conn).unwrap();
+        assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
@@ -521,6 +596,7 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
             )
             .unwrap();
         assert_eq!(week_again, "2026-11-02");
+        assert_task_tables(&conn);
     }
 
     fn assert_completion_tables(conn: &Connection) {
@@ -530,5 +606,13 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
         assert!(column_exists(conn, "task_snapshot", "open_count").unwrap());
         assert!(table_exists(conn, "task_file_state").unwrap());
         assert!(column_exists(conn, "task_file_state", "fingerprint").unwrap());
+    }
+
+    fn assert_task_tables(conn: &Connection) {
+        assert!(table_exists(conn, "tasks").unwrap());
+        assert!(column_exists(conn, "tasks", "legacy_text_key").unwrap());
+        assert!(column_exists(conn, "tasks", "recurrence").unwrap());
+        assert!(table_exists(conn, "task_events").unwrap());
+        assert!(column_exists(conn, "task_events", "kind").unwrap());
     }
 }

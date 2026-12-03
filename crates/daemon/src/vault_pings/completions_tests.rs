@@ -382,6 +382,39 @@ fn the_log_stays_off_until_both_switches_are_on() {
 }
 
 #[test]
+fn a_checkbox_edit_does_not_change_the_task_row() {
+    let world = World::new();
+    let at = UtcStamp::from_civil_utc(2026, 12, 2, 18, 0, 0).unwrap();
+    let task = liberado_outbox::TaskWrite {
+        id: "lib-aabbccdd".into(),
+        text: "Call dentist".into(),
+        status: liberado_outbox::STATUS_OPEN.into(),
+        due_date: Some("2026-12-01".into()),
+        scheduled_date: None,
+        done_date: None,
+        priority: None,
+        recurrence: None,
+        source_note_path: "Home.md".into(),
+        provenance: "test".into(),
+        legacy_text_key: None,
+        has_stable_id: true,
+    };
+    assert!(world.outbox.insert_task(&task, at).unwrap());
+    world.write("Home.md", "- [ ] Call dentist\n");
+    world.run(noon());
+    world.write("Home.md", "- [x] Call dentist ✅ 2026-11-10\n");
+    world.run(noon());
+    let stored = world.outbox.get_task("lib-aabbccdd").unwrap().unwrap();
+    assert_eq!(stored.status, liberado_outbox::STATUS_OPEN);
+    assert_eq!(stored.text, "Call dentist");
+    assert_eq!(stored.due_date.as_deref(), Some("2026-12-01"));
+    assert!(stored.done_date.is_none());
+    let events = world.outbox.list_task_events("lib-aabbccdd").unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, liberado_outbox::EVENT_CREATE);
+}
+
+#[test]
 fn a_recurring_tap_row_is_not_logged_again_while_the_line_stays_open() {
     let world = World::new();
     let original = "- [ ] Call dentist 🔁 every day\n";

@@ -1,3 +1,9 @@
+//! Open-task digest read from vault notes.
+//!
+//! This is a view of Markdown lines for reminder copy. It is not the task
+//! record. Task rows live in `liberado.db`. A checkbox edit does not change
+//! those rows.
+
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fs;

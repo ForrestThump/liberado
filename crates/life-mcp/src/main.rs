@@ -1,7 +1,8 @@
 //! Liberado life MCP stdio bridge.
 //!
-//! Thin `stdio` server that exposes the five Obsidian-backed life domains (tasks, reminders,
-//! habits, events, daily notes) by calling the running `liberado` daemon's `/api/life/*` HTTP API.
+//! Thin `stdio` server that exposes the life domains by calling the running
+//! `liberado` daemon's `/api/life/*` HTTP API. Tasks are rows in Liberado.
+//! Habits, events, and daily notes stay in the vault.
 //! Because all mutations pass through the daemon, local and remote clients share per-note locks,
 //! optimistic CAS retries, SQLite WAL durability, and provenance attribution.
 
@@ -51,10 +52,10 @@ fn encode_segment(raw: &str) -> Result<String, McpError> {
 #[turbomcp::server(
     name = "liberado-life",
     version = "0.1.0",
-    description = "Obsidian-backed life tools (tasks, reminders, habits, events, daily notes) via the Liberado daemon HTTP API."
+    description = "Life tools via the Liberado daemon HTTP API. Tasks are stored in Liberado. Habits, events, and daily notes stay in the vault."
 )]
 impl LifeMcpServer {
-    #[tool(description = "List Obsidian tasks from the vault with stable ^lib- IDs.")]
+    #[tool(description = "List tasks stored in Liberado. A stable id starts with lib-.")]
     async fn life_list_tasks(
         &self,
         status: Option<String>,
@@ -80,7 +81,7 @@ impl LifeMcpServer {
     }
 
     #[tool(
-        description = "Create a new Obsidian task with a stable ^lib- block ID (idempotent when idempotency_key is provided)."
+        description = "Create a task in Liberado. The same idempotency key and note path return the existing task. This does not edit the vault."
     )]
     async fn life_create_task(
         &self,
@@ -110,7 +111,7 @@ impl LifeMcpServer {
     }
 
     #[tool(
-        description = "Mark an Obsidian task done by its stable ^lib- ID and stamp its completion date."
+        description = "Mark a Liberado task done by id. A recurring task stays open and records the completion."
     )]
     async fn life_complete_task(&self, id: String, note_path: Option<String>) -> McpResult<String> {
         let seg = encode_segment(&id)?;
@@ -125,7 +126,7 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
-    #[tool(description = "Reschedule an Obsidian task's due date by its stable ^lib- ID.")]
+    #[tool(description = "Change a Liberado task's due date by id. This does not edit the vault.")]
     async fn life_snooze_task(
         &self,
         id: String,

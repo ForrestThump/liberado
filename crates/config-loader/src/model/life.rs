@@ -16,7 +16,8 @@ pub const DEFAULT_DAILY_NOTE_PATTERN: &str = "Journal/{YYYY}/{MM}/{DD}.md";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LifeConfig {
-    /// Vault-relative Markdown file where newly created tasks are appended by default.
+    /// Default source path stored on a new task when the caller omits `note_path`.
+    /// The task row is in `liberado.db`. This file is not the task database.
     pub tasks_inbox: String,
     /// Vault-relative Markdown file storing habit sections and check-in dates.
     pub habits_file: String,
