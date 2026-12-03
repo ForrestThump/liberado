@@ -1,7 +1,7 @@
 [package]
 name = "liberado-life-mcp"
 version = "0.1.0"
-description = "Thin stdio MCP bridge for Liberado's five Obsidian-backed life domains (tasks, reminders, habits, events, daily notes), forwarding every call to the daemon's /api/life/* endpoints."
+description = "Thin stdio MCP bridge for the life domains. Tasks are rows in liberado.db. Habits, events, reminders, and daily notes stay in the vault. Forwards every call to /api/life/*."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
