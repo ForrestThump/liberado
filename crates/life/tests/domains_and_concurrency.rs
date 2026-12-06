@@ -11,7 +11,7 @@ use liberado_life::{
     ListRemindersQuery, ListTasksQuery, SnoozeReminderRequest, SnoozeTaskRequest, dispatch_tool,
     store::CasDecision, tool_schemas,
 };
-use liberado_outbox::Outbox;
+use liberado_outbox::{EVENT_COMPLETE, EVENT_CREATE, Outbox};
 use liberado_vault::Vault;
 use serde_json::json;
 use tempfile::TempDir;
@@ -876,6 +876,111 @@ async fn import_keeps_lib_ids_leaves_notes_and_ignores_a_later_edit() {
         std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
         "- [x] Pay the water bill now ✅ 2026-12-02 ^lib-abc12345\n"
     );
+}
+
+#[tokio::test]
+async fn complete_noted_task_writes_the_row_and_an_event_and_leaves_the_note() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+    let created = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Call dentist".into(),
+                due_date: None,
+                scheduled_date: None,
+                priority: None,
+                note_path: Some("Tasks/Inbox.md".into()),
+                idempotency_key: Some("dentist".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    let vault = dir.path().join("vault");
+    let original = "- [ ] Call dentist 📅 2026-12-06 #task ^lib-placeholder\n";
+    write_note(&vault, "Tasks/Inbox.md", original);
+
+    let missing = svc
+        .complete_noted_task("Tasks/Inbox.md", "Other task", &prov)
+        .await
+        .unwrap();
+    assert!(missing.is_none());
+
+    let done = svc
+        .complete_noted_task("Tasks/Inbox.md", "Call dentist", &prov)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.id, created.task.id);
+    assert!(!done.already_completed);
+    assert!(!done.recurring);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        original
+    );
+
+    let id = done.id.clone();
+    drop(svc);
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let row = outbox.get_task(&id).unwrap().unwrap();
+    assert_eq!(row.status, "done");
+    assert_eq!(row.done_date.as_deref(), Some(done.done_date.as_str()));
+    let kinds: Vec<_> = outbox
+        .list_task_events(&id)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![EVENT_CREATE.to_string(), EVENT_COMPLETE.to_string()]
+    );
+}
+
+#[tokio::test]
+async fn complete_noted_task_prefers_the_open_row_and_refuses_two_open_rows() {
+    let (_dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+    let make = |key: &str| CreateTaskRequest {
+        text: "Call dentist".into(),
+        due_date: None,
+        scheduled_date: None,
+        priority: None,
+        note_path: Some("Tasks/Inbox.md".into()),
+        idempotency_key: Some(key.into()),
+    };
+    let done_row = svc.create_task(&make("done"), &prov).await.unwrap();
+    svc.complete_task(&done_row.task.id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    let open_row = svc.create_task(&make("open"), &prov).await.unwrap();
+    let done = svc
+        .complete_noted_task("Tasks/Inbox.md", "Call dentist", &prov)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.id, open_row.task.id);
+    assert!(!done.already_completed);
+
+    let left = svc.create_task(&make("left"), &prov).await.unwrap();
+    let right = svc.create_task(&make("right"), &prov).await.unwrap();
+    let err = svc
+        .complete_noted_task("Tasks/Inbox.md", "Call dentist", &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, LifeError::Conflict(_)));
+    let still_open = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("open".into()),
+            note_path: Some("Tasks/Inbox.md".into()),
+            limit: None,
+        })
+        .await
+        .unwrap();
+    let ids: Vec<_> = still_open.iter().map(|task| task.id.as_str()).collect();
+    assert!(ids.contains(&left.task.id.as_str()));
+    assert!(ids.contains(&right.task.id.as_str()));
+    assert!(!ids.contains(&open_row.task.id.as_str()));
 }
 
 fn write_note(vault: &std::path::Path, rel: &str, body: &str) {

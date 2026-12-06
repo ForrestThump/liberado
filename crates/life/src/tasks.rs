@@ -1,13 +1,16 @@
 //! Task domain. The row in `liberado.db` is the record.
 //!
 //! List, create, complete, and snooze commit one transaction on that file.
-//! They do not rewrite a note. A stable id is `lib-` plus eight hex characters.
+//! They do not rewrite a note. Notification Done reuses [`LifeService::complete_task`]
+//! through [`LifeService::complete_noted_task`] and also leaves the note in place.
+//! A stable id is `lib-` plus eight hex characters.
 //! Import keeps a `^lib-` id and assigns `line-` plus eight hex characters when
 //! a checkbox has none.
 
 use liberado_common::{UtcStamp, WriteProvenance};
 use liberado_outbox::{
-    TaskComplete, TaskListQuery, TaskRecord, TaskWrite, line_is_recurring, strip_task_metadata,
+    STATUS_OPEN, TaskComplete, TaskListQuery, TaskRecord, TaskWrite, line_is_recurring,
+    strip_task_metadata,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -137,6 +140,33 @@ impl LifeService {
         Ok(complete_response(row, outcome, done_date))
     }
 
+    /// Complete the stored task named by a notification source.
+    ///
+    /// `note_path` and `text` are the outbox vault source. A match goes through
+    /// [`Self::complete_task`], which writes the task row and a completion
+    /// event. This does not read or write the note. `Ok(None)` means no row
+    /// has that path and text. Two open rows with that text are a conflict.
+    pub async fn complete_noted_task(
+        &self,
+        note_path: &str,
+        text: &str,
+        provenance: &WriteProvenance,
+    ) -> LifeResult<Option<CompleteTaskResponse>> {
+        let Some(row) = self.noted_task(note_path, text)? else {
+            return Ok(None);
+        };
+        let response = self
+            .complete_task(
+                &row.id,
+                &CompleteTaskRequest {
+                    note_path: Some(row.source_note_path),
+                },
+                provenance,
+            )
+            .await?;
+        Ok(Some(response))
+    }
+
     pub async fn snooze_task(
         &self,
         raw_id: &str,
@@ -180,6 +210,24 @@ impl LifeService {
         }
         Err(LifeError::NotFound(format!("task '{raw_id}' not found")))
     }
+
+    fn noted_task(&self, note_path: &str, text: &str) -> LifeResult<Option<TaskRecord>> {
+        let path = normalize_rel_path(note_path)?;
+        let needle = text.trim();
+        if needle.is_empty() {
+            return Ok(None);
+        }
+        let rows = self.require_outbox()?.list_tasks(&TaskListQuery {
+            status: None,
+            note_path: Some(&path),
+            limit: 10_000,
+        })?;
+        let hits = rows
+            .into_iter()
+            .filter(|row| row.text == needle)
+            .collect::<Vec<_>>();
+        choose_noted_task(hits)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +245,21 @@ fn parse_status_filter(raw: Option<&str>) -> LifeResult<StatusFilter> {
         Some(other) => Err(LifeError::BadRequest(format!(
             "invalid task status filter '{other}' (expected open, done, or all)"
         ))),
+    }
+}
+
+fn choose_noted_task(rows: Vec<TaskRecord>) -> LifeResult<Option<TaskRecord>> {
+    let mut open = rows.iter().filter(|row| row.status == STATUS_OPEN);
+    if let Some(row) = open.next() {
+        if open.next().is_some() {
+            return Err(LifeError::Conflict("task line is ambiguous".into()));
+        }
+        return Ok(Some(row.clone()));
+    }
+    match rows.len() {
+        0 => Ok(None),
+        1 => Ok(rows.into_iter().next()),
+        _ => Err(LifeError::Conflict("task line is ambiguous".into())),
     }
 }
 
