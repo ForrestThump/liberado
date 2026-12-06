@@ -222,7 +222,7 @@ async fn reminders_create_list_snooze_and_survive_reopen() {
 
 #[tokio::test]
 async fn habits_checkin_is_idempotent_and_computes_streaks() {
-    let (_dir, svc) = setup().await;
+    let (dir, svc) = setup().await;
     let prov = WriteProvenance::human();
 
     for (day, note) in [
@@ -261,10 +261,54 @@ async fn habits_checkin_is_idempotent_and_computes_streaks() {
 
     let list = svc.list_habits(Some("2026-11-29")).await.unwrap();
     assert_eq!(list.len(), 1);
+    assert_eq!(list[0].habit, "Morning Walk");
     assert_eq!(list[0].current_streak, 3);
     assert_eq!(list[0].longest_streak, 3);
     assert!(list[0].checked_in_today);
     assert_eq!(list[0].total_checkins, 4);
+
+    drop(svc);
+    let reopened_vault = Vault::open("life-test-habits", dir.path().join("vault"))
+        .await
+        .unwrap();
+    let reopened = Arc::new(Outbox::open(&dir.path().join("liberado.db")).unwrap());
+    let svc2 = LifeService::new(
+        reopened_vault,
+        Some(reopened),
+        LifeConfig::default(),
+        "America/Chicago",
+    );
+    let kept = svc2.list_habits(Some("2026-11-29")).await.unwrap();
+    assert_eq!(kept[0].current_streak, 3);
+    assert_eq!(kept[0].total_checkins, 4);
+}
+
+#[tokio::test]
+async fn streak_counts_yesterday_and_keeps_the_longer_run() {
+    let (_dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+    for day in ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-29"] {
+        svc.checkin_habit(
+            &CheckinHabitRequest {
+                habit: "Read".into(),
+                date: Some(day.into()),
+                note: None,
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    }
+
+    let on_gap = svc.list_habits(Some("2026-11-29")).await.unwrap();
+    assert_eq!(on_gap[0].current_streak, 1);
+    assert_eq!(on_gap[0].longest_streak, 3);
+    assert!(on_gap[0].checked_in_today);
+
+    let on_next = svc.list_habits(Some("2026-11-30")).await.unwrap();
+    assert_eq!(on_next[0].current_streak, 1);
+    assert!(!on_next[0].checked_in_today);
+    assert_eq!(on_next[0].total_checkins, 4);
 }
 
 #[tokio::test]
@@ -401,8 +445,9 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
         .unwrap();
     assert_eq!(tasks.len(), 12, "all 12 parallel creates must survive");
 
-    // Note CAS still protects habit, event, and daily-note writes. Task create no longer
-    // creates the inbox, so this check starts from an empty note directory.
+    // Note CAS still protects event and daily-note writes. Task create and a habit
+    // check-in write SQLite and do not create a note, so this check starts from an
+    // empty note directory.
     let inbox_fs = dir.path().join("vault/Tasks/Inbox.md");
     std::fs::create_dir_all(inbox_fs.parent().unwrap()).unwrap();
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -462,7 +507,7 @@ async fn mcp_dispatch_exposes_all_13_tools_and_executes_round_trip() {
 }
 
 #[tokio::test]
-async fn habit_checkin_preserves_custom_title_prose_and_planned_bullets() {
+async fn habit_checkin_leaves_the_markdown_note_untouched() {
     let (dir, svc) = setup().await;
     let prov = WriteProvenance::human();
 
@@ -481,9 +526,7 @@ async fn habit_checkin_preserves_custom_title_prose_and_planned_bullets() {
     std::fs::write(&habits_path, original).unwrap();
 
     let before = svc.list_habits(Some("2026-11-29")).await.unwrap();
-    assert_eq!(before.len(), 1);
-    assert_eq!(before[0].total_checkins, 1);
-    assert_eq!(before[0].current_streak, 1);
+    assert!(before.is_empty());
 
     let res = svc
         .checkin_habit(
@@ -497,18 +540,15 @@ async fn habit_checkin_preserves_custom_title_prose_and_planned_bullets() {
         .await
         .unwrap();
     assert!(!res.already_checked_in);
-    assert_eq!(res.status.total_checkins, 2);
+    assert_eq!(res.status.total_checkins, 1);
 
     let updated = std::fs::read_to_string(&habits_path).unwrap();
-    assert!(updated.contains("tags: [daily, habits]"));
-    assert!(updated.contains("# My Personal Habit Log"));
-    assert!(updated.contains("Keep moving every day."));
-    assert!(updated.contains("Walk at least 20 minutes."));
-    assert!(updated.contains("- 2026-11-28 ✅ brisk loop"));
-    assert!(updated.contains("- 2026-11-29 ✅ sunny"));
-    assert!(updated.contains("- 2026-11-30 planned trail"));
-    assert!(updated.contains("- [ ] 2026-12-01 scheduled walk"));
-    assert!(!updated.contains("- 2026-11-30 ✅"));
+    assert_eq!(updated, original);
+
+    let list = svc.list_habits(Some("2026-11-29")).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].total_checkins, 1);
+    assert_eq!(list[0].recent_dates, vec!["2026-11-29".to_string()]);
 }
 
 #[tokio::test]

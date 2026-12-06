@@ -113,7 +113,7 @@ pub fn tool_schemas() -> Vec<Value> {
         ),
         tool_def(
             "life_list_habits",
-            "List tracked habits and their current/longest streaks from Obsidian.",
+            "List tracked habits and their current and longest streaks from liberado.db.",
             json!({
                 "type": "object",
                 "properties": {
@@ -123,7 +123,7 @@ pub fn tool_schemas() -> Vec<Value> {
         ),
         tool_def(
             "life_checkin_habit",
-            "Record a daily habit check-in in Obsidian (idempotent per habit and date).",
+            "Record a daily habit check-in in liberado.db. The same habit and date is idempotent. The habits note is left unchanged.",
             json!({
                 "type": "object",
                 "required": ["habit"],

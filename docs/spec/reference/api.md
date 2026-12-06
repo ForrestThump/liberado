@@ -350,8 +350,8 @@ clients that don't want to stream. It uses the same session-opening rules as the
 ## Life domains (`/api/life/*`)
 
 Tasks, reminders, habits, events, and the daily note sit behind one typed REST surface.
-Task rows are in `liberado.db`. Reminders are outbox rows in that same file. Habits, events, and
-the daily note stay in the vault. The daemon is the single writer. Every route sits in the authenticated band, so a
+Task rows and habit rows are in `liberado.db`. Reminders are outbox rows in that same file. Events and
+the daily note stay in the vault. The habits note is left in place and is not the record. The daemon is the single writer. Every route sits in the authenticated band, so a
 browser session or a `[[api.clients]]` bearer token opens it. A write from a client token is
 recorded as agent provenance, not as a human write.
 
@@ -367,8 +367,8 @@ reminder), `409` (a conflicting state), `503` (the life service is not available
 | GET | `/api/life/reminders` | Query `status` (`pending` default, `all`), `limit` (default 50, 1–200). Returns `{counts: {pending, failed, dead, oldest_pending_secs?}, reminders: [{id, channel, target_host, title, state, attempts, created_at, last_error?}]}`. The rows come from the durable outbox. |
 | POST | `/api/life/reminders` | Body `{title, body?, due_at (RFC 3339 UTC), channel?, target?, idempotency_key?}`. `channel` is `webpush` (default), `telegram`, or `matrix`. Returns `{created, id, channel, due_at}`. |
 | POST | `/api/life/reminders/{id}/snooze` | Body `{minutes}`, at most 7 days. Returns `{id, follow_up_id, minutes}`. |
-| GET | `/api/life/habits` | Query `date?` (`YYYY-MM-DD`; the operator's local day by default). Returns a list of `{habit, current_streak, longest_streak, checked_in_today, total_checkins, recent_dates}`. |
-| POST | `/api/life/habits/checkin` | Body `{habit, date?, note?}`. Returns `{already_checked_in, date, status}`. |
+| GET | `/api/life/habits` | Query `date?` (`YYYY-MM-DD`; the operator's local day by default). Returns a list of `{habit, current_streak, longest_streak, checked_in_today, total_checkins, recent_dates}` from `liberado.db`. A current streak is consecutive days ending on that date, or on the day before when that day is checked in and the date is not. |
+| POST | `/api/life/habits/checkin` | Body `{habit, date?, note?}`. Returns `{already_checked_in, date, status}`. The call writes `liberado.db` and does not edit the habits note. The same habit and date with the same note writes nothing. |
 | GET | `/api/life/events` | Query `from_date?`, `days?` (default 7, at most 90). Returns a list of `{title, date, end_date, start_time?, end_time?, all_day, recurring, note_path}`. |
 | POST | `/api/life/events` | Body `{title, date, end_date?, start_time?, end_time?, all_day?, notes?, idempotency_key?}`. Returns `{created, event}`. |
 | GET | `/api/life/daily` | Query `date?`. Returns `{date, path, exists, content}`. The path comes from the `daily_note_pattern` in `[life]`. |
@@ -571,7 +571,10 @@ digest `items`. Outbox rows store nullable `kind`, `source_json`, `resolution`, 
 Schema v4 adds `push_subscriptions.last_sent_week`. Schema v5 adds `task_completions`,
 `task_snapshot`, and `task_file_state` (a content hash so an unchanged note is skipped)
 in the same `liberado.db`. A database already stamped v4 keeps `last_sent_week` and gains
-the completion tables. Completion
+the completion tables. Schema v6 adds `tasks` and `task_events`. Schema v7 adds `habits` and
+`habit_checkins` in that same file. A habit check-in writes those rows. List and streak read
+them. The habits note is left in place and is not imported. A database already stamped v6 keeps
+its task rows and gains the habit tables. Completion
 rows are not pruned. `precision` is `tap` (Done time, to the second), `tick` (the minute the
 file change was seen, plus sync delay), or `date` (local noon of a ✅ date that is earlier
 than the detection date). `GET /api/completions` is the read API. Done on a one-off line

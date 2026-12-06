@@ -1,8 +1,8 @@
 //! Liberado life MCP stdio bridge.
 //!
 //! Thin `stdio` server that exposes the life domains by calling the running
-//! `liberado` daemon's `/api/life/*` HTTP API. Tasks are rows in Liberado.
-//! Habits, events, and daily notes stay in the vault.
+//! `liberado` daemon's `/api/life/*` HTTP API. Tasks and habits are rows in Liberado.
+//! Events and daily notes stay in the vault. The habits note is left in place.
 //! Because all mutations pass through the daemon, local and remote clients share per-note locks,
 //! optimistic CAS retries, SQLite WAL durability, and provenance attribution.
 
@@ -52,7 +52,7 @@ fn encode_segment(raw: &str) -> Result<String, McpError> {
 #[turbomcp::server(
     name = "liberado-life",
     version = "0.1.0",
-    description = "Life tools via the Liberado daemon HTTP API. Tasks are stored in Liberado. Habits, events, and daily notes stay in the vault."
+    description = "Life tools via the Liberado daemon HTTP API. Tasks and habits are stored in Liberado. Events and daily notes stay in the vault."
 )]
 impl LifeMcpServer {
     #[tool(description = "List tasks stored in Liberado. A stable id starts with lib-.")]
@@ -209,7 +209,9 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
-    #[tool(description = "List tracked habits and their current/longest streaks from Obsidian.")]
+    #[tool(
+        description = "List tracked habits and their current and longest streaks from liberado.db."
+    )]
     async fn life_list_habits(&self, date: Option<String>) -> McpResult<String> {
         let mut query = Vec::new();
         if let Some(d) = date {
@@ -224,7 +226,7 @@ impl LifeMcpServer {
     }
 
     #[tool(
-        description = "Record a daily habit check-in in Obsidian (idempotent per habit and date)."
+        description = "Record a daily habit check-in in liberado.db. The same habit and date is idempotent. The habits note is left unchanged."
     )]
     async fn life_checkin_habit(
         &self,
