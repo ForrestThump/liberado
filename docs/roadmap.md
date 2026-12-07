@@ -56,16 +56,16 @@ Would this still be valuable if the owner's preferred hosted assistant were alre
 **Scope smell:** designing multi-user accounts or account-owned devices for a one-person daemon means the chunk grew past "small polish."
 
 ## Re-ranked roadmap
-**Now:** the **SQLite task record** — `liberado.db` is the only record for tasks, and for habits
-once those task rows have landed. Liberado is the business logic. An agent adds a task through the
+**Now:** the **SQLite task and habit records** — `liberado.db` is the only record for tasks and
+for habits. Liberado is the business logic. An agent adds a task or checks in a habit through the
 Liberado life MCP, and that tool writes SQLite. Obsidian is the presentation layer on mobile and
 desktop, and it keeps the journal and the notes. Ingest the existing task lines once, then drop
-`#task` so those lines are not a second record. Habits, events, and daily notes stay Markdown
-until the task rows land. Journal, memory, sessions, Qdrant, CalDAV, and Actual Budget stay as
-they are. Rows R1–R4 and L1–L3 of the November active track landed in
-[#354](https://github.com/ForrestThump/liberado/pull/354). **T1 and T3 have landed.** The
-note-preserving import has landed with them. **T2** still has to drop `#task`. The 14-day gripe
-loop (**L4**) waits until **T5** has landed. The row order stays in
+`#task` so those lines are not a second record. The habits note stays in the vault and is not the
+record. Events and daily notes stay Markdown. Journal, memory, sessions, Qdrant, CalDAV, and
+Actual Budget stay as they are. Rows R1–R4 and L1–L3 of the November active track landed in
+[#354](https://github.com/ForrestThump/liberado/pull/354). **T1, T3, and T5 have landed.** The
+note-preserving task import has landed with T1 and T3. **T2** still has to drop `#task`. The
+14-day gripe loop (**L4**) is not next. The row order stays in
 [the work queue below](#backlog--implement-in-this-order).
 
 **Paused until L4 is daily-driver:** the October 2026 substrate queue (mailbox, outside-agent
@@ -119,13 +119,14 @@ foundational rows, and rows R1–L3 of the November active track have already la
 **Operator note (2026-12-02).** This note overrides the 2026-12-01 selection of **L4**. The next
 implementation row is **T2** in
 [SQLite task record (2026-12-02)](#active-track--sqlite-task-record-2026-12-02). One PR per row.
-**T1**, the note-preserving import, and **T3** landed together. Do not build the plugin in that
-work. **T2** is the remaining `#task` removal. **L4** stays in the queue and is not next. The open
-phone and WebUI half of Step 8 is **T4**: the view calls Liberado, and Liberado stores the task.
+**T1**, the note-preserving import, and **T3** landed together. **T5** has landed: habit rows are
+schema version 7 on the same file. Do not build the plugin in that work. **T2** is the remaining
+`#task` removal. **L4** stays in the queue and is not next. The open phone and WebUI half of Step 8
+is **T4**: the view calls Liberado, and Liberado stores the task.
 
 **Active track:** [SQLite task record (2026-12-02)](#active-track--sqlite-task-record-2026-12-02)
-below. **T2** is next. **T1** and **T3** are **Landed**. Rows R1–L3 of the November track are **Landed**.
-**L4** waits until **T5** has landed.
+below. **T2** is next. **T1**, **T3**, and **T5** are **Landed**. Rows R1–L3 of the November track
+are **Landed**. **L4** is not next.
 The remaining October 2026 table stays deferred until L4 is complete and daily-driver.
 
 The deferred order below preserves the October 2026 merged roadmap (first-review steps 1–12 plus
@@ -174,7 +175,7 @@ integration R1–R4 and L1–L3
 
 ## Active track — SQLite task record (2026-12-02)
 
-**Status: T1 and T3 landed. The note-preserving import landed with them. T2 (`#task` removal) is next. L4 waits until T5 has landed.**
+**Status: T1, T3, and T5 landed. The note-preserving task import landed with T1 and T3. T2 (`#task` removal) is next. L4 is not next.**
 
 Goal: `liberado.db` is the only record for tasks, and then for habits. Liberado is the business
 logic. An agent adds a task through the life MCP, and that tool writes SQLite. Obsidian, on
@@ -187,7 +188,7 @@ row. Do not add a second database. Do not start L4.
 | **T2** | Task record | **Drop `#task` after the import** — the one-time import has landed. It walks the notes `list_tasks` used to walk, keeps `^lib-` ids, assigns an id and stores the old text key when a line has none, and reports imported, skipped, updated, and failed. It leaves the note in place. This row removes `#task` from each imported line so the vault tick and the digest do not treat that line as a second record. Leave the rest of the note. A second import still imports nothing. | T1 | **Next — not started** |
 | **T3** | Task record | **Life task tools write SQLite** — `life_list_tasks`, `life_create_task`, `life_complete_task`, and `life_snooze_task` commit one transaction on `liberado.db`. HTTP stays `/api/life/tasks`. Create writes SQLite and does not edit the vault. Tool text stops calling the vault the store. The vault tick in `crates/daemon/src/vault_pings/completions.rs` does not treat a checkbox diff as the task record. Until a later import rule exists, an Obsidian edit of an old line does not change the row. The derived completion log is unchanged and is not the task row. Habit, event, reminder, and daily-note tools stay on their current stores. | T1 | **Landed** |
 | **T4** | Task record | **Obsidian view calls Liberado** — a plugin on mobile and desktop lists open tasks and can filter, sort, and complete. Checking a box calls Liberado over the existing loopback HTTP API and the existing auth. Liberado stores the completion and the time. The plugin does not open `liberado.db`. Liberado is the only writer. As of 2026-12-02 the repo has no Obsidian plugin; this row adds one. | T3 | After T2 — not started |
-| **T5** | Habits | **Habits move to the same SQLite file** — only after the task rows are the record. Check-in and streak read and write `liberado.db`. Events stay Markdown. Daily notes stay Markdown. | T4 | Blocked on T4 |
+| **T5** | Habits | **Habit rows on the existing `liberado.db`** — schema version 7 beside the task tables in `crates/outbox/src/migrate.rs`. List, check-in, and streak read and write that file. The habits note is left in place and is not imported. Events stay Markdown. Daily notes stay Markdown. This row does not edit the Obsidian plugin, notification Done, or vault task completion. | T3 | **Landed** |
 
 ### Done when (SQLite task record)
 
@@ -195,7 +196,7 @@ row. Do not add a second database. Do not start L4.
 - **T2 — not started:** The import is idempotent and reports imported, skipped, updated, and failed. `^lib-` ids are kept. A line with no id gets one, and the old text key is stored. That part has landed, and it leaves the note in place. This row is done when each imported line no longer contains `#task` and the rest of the note stays. A second run imports nothing.
 - **T3 — Landed:** The four task tools and `/api/life/tasks` read and write one SQLite transaction. Create does not append to the tasks inbox. A daemon restart keeps the row. The vault completion tick does not change a task row. The derived completion log still records checkbox diffs and is not the task record.
 - **T4 — not started:** An Obsidian plugin on mobile and on desktop lists open tasks. Checking a box calls Liberado. Liberado stores the completion and the time. The plugin does not open `liberado.db`.
-- **T5 — not started:** A habit check-in writes `liberado.db`. The habits note is not the record. Events and daily notes are still Markdown.
+- **T5 — Landed:** Schema version is 7 on the existing `liberado.db`. A habit row and its check-in dates sit beside the task tables. List, check-in, and streak read and write that file. A test checks in, reads the streak, and reopens the same file. The habits note is left in place and is not imported. Events and daily notes are still Markdown. No new database file. The Obsidian plugin, notification Done, and vault task completion are unchanged.
 
 ### Files the next agent opens first
 
@@ -209,7 +210,7 @@ Check these against the tree before editing. This list is a pointer for **T2**. 
 
 ## Active track — refactor and daily life integration (2026-11-28)
 
-**Status: rows R1–R4 and L1–L3 landed on 2026-11-30 ([#354](https://github.com/ForrestThump/liberado/pull/354)); L1 was repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356). Row L4 waits on T5 and has not started.**
+**Status: rows R1–R4 and L1–L3 landed on 2026-11-30 ([#354](https://github.com/ForrestThump/liberado/pull/354)); L1 was repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356). T5 has landed. Row L4 has not started and is not next.**
 
 Goal: cut build/CI drag, fix the small coupling defects that actually hurt daily work, wire real
 Obsidian life tools behind one MCP adapter, make live daemon testing one command, and move into a
@@ -224,7 +225,7 @@ Obsidian life tools behind one MCP adapter, make live daemon testing one command
 | **L1** | 3 — Life loop | **One-command hermetic live test harness (`just e2e`)** — boot a real `liberado` daemon against a temp vault, temp `liberado.db`, and `MockProvider`, and exercise real HTTP auth, outbox/reminder routes, real MCP tool calls, and headless WebUI flows (closing the stub-only gap in `scripts/webui-smoke.js`). | R1 | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)); repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356) |
 | **L2** | 3 — Life loop | **Ship `liberado-life` MCP over Liberado's typed capability API** — one local `stdio` MCP server (and Tailscale bridge to homelab) exposing five real Obsidian-backed life domains: **tasks** (list, create, complete, snooze with stable IDs), **reminders** (list, snooze, outbox status), **habits** (check in, view streak), **events** (read/write calendar notes), and **daily note** (read, append). All writes reuse `vault_pings`/`outbox` and run through Liberado's runtime boundary, usable by both Liberado's own agent and subscription assistants (Claude, ChatGPT, Grok, Cursor). *(Future idea, not in L2: a `metrics` domain — see below.)* | R4, L1 | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)) |
 | **L3** | 3 — Life loop | **Daily-driver trust: `doctor`, `backup`/`restore`/`export`, and full schedule catch-up** — real `/api/health/ready` dependency checks, `liberado doctor`, `liberado backup` / `restore` / `export` with a CI restore-and-boot test, dead-man alert, and catch-up + DST tests for remaining non-reminder schedules. | R4, L1 | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)) |
-| **L4** | 4 — Daily use | **14-day gripe-driven integration loop** — connect `liberado-life` MCP to both WebUI and one daily subscription assistant; live in one daily morning loop for 14 days; log every real friction point (including noisy approval cards) in a local `gripes.md`; freeze speculative architecture work and merge only PRs driven by real daily gripes. The loop uses the SQLite task and habit records from T3 and T5. Events and the daily note stay Markdown. | T5 | **After T5 — not started** |
+| **L4** | 4 — Daily use | **14-day gripe-driven integration loop** — connect `liberado-life` MCP to both WebUI and one daily subscription assistant; live in one daily morning loop for 14 days; log every real friction point (including noisy approval cards) in a local `gripes.md`; freeze speculative architecture work and merge only PRs driven by real daily gripes. The loop uses the SQLite task and habit records from T3 and T5. Events and the daily note stay Markdown. | T5 | **Not started** |
 
 ### Done when (Active track)
 
@@ -233,9 +234,9 @@ Obsidian life tools behind one MCP adapter, make live daemon testing one command
 - **R3 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)): Only `liberado-notify` posts to `api.telegram.org`; `crates/daemon/src/reminders/delivery.rs` calls the shared helper; existing delivery fault tests stay green.
 - **R4 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)): Adding or changing a delivery channel touches one typed channel enum instead of parallel string `match` blocks, while `Notifier` stays simple.
 - **L1 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)), and repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356): `just e2e` runs cleanly from a fresh checkout against a real `liberado-server` process (no stubbed `/api/*` handlers for core paths) and fails when an HTTP auth, outbox, MCP, or WebUI path breaks.
-- **L2 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)), except the subscription-client half: You can use tasks, reminders, habits, events, and daily note from both Liberado chat and a subscription AI client; every write lands cleanly in Obsidian/outbox and survives a daemon restart. The API, the `liberado-life` MCP server, and the `/mcp/life` endpoint shipped. Use from a subscription AI client is what L4 exercises. Task writes move to SQLite in T3. Habit writes move in T5. Event and daily-note writes stay on Markdown.
+- **L2 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)), except the subscription-client half: You can use tasks, reminders, habits, events, and daily note from both Liberado chat and a subscription AI client; every write lands cleanly in Obsidian/outbox and survives a daemon restart. The API, the `liberado-life` MCP server, and the `/mcp/life` endpoint shipped. Use from a subscription AI client is what L4 exercises. Task writes moved to SQLite in T3. Habit writes moved to SQLite in T5. Event and daily-note writes stay on Markdown.
 - **L3 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)), except the timed drill: Revoking a channel credential turns `liberado doctor` red and `/api/health/ready` 503; a CI test backs up `<data_dir>` + vault ref, restores into a fresh dir, and boots; one real restore drill is timed and verified. The doctor, the backup/restore/export commands, the readiness probe, the dead-man alert, and the CI restore-and-boot test shipped. The timed real restore drill is not recorded anywhere and stays open.
-- **L4 — not started, after T5:** 14 days of daily morning use complete; every PR merged during the sprint maps to a real entry in `gripes.md`. Tasks and habits in that loop are SQLite rows.
+- **L4 — not started:** 14 days of daily morning use complete; every PR merged during the sprint maps to a real entry in `gripes.md`. Tasks and habits in that loop are SQLite rows. T5 has landed. L4 is not next.
 
 ### Future ideas (documented, do not ship yet)
 
