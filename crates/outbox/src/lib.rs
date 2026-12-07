@@ -2,7 +2,8 @@
 //!
 //! The file is `<data_dir>/liberado.db`. A `schema_meta` row leaves room for a later
 //! mailbox in the same file. Schema version 6 adds the task row and its event
-//! history beside the outbox tables. The worker is the only sender. Claim, accept,
+//! history beside the outbox tables. Schema version 7 adds habit rows and
+//! check-ins in that same file. The worker is the only sender. Claim, accept,
 //! and fail are single transactions.
 
 mod ack;
@@ -14,6 +15,7 @@ mod completions;
 pub mod copy;
 mod cursor;
 mod error;
+mod habit_record;
 mod keys;
 mod kind;
 mod migrate;
@@ -46,6 +48,7 @@ pub use completions::{
 };
 pub use copy::DigestItem;
 pub use error::Error;
+pub use habit_record::{HabitCheckin, HabitCheckinOutcome, HabitRecord};
 pub use keys::{content_id, fanout_key, key_hash_suffix, task_key};
 pub use kind::{
     DIGEST, EVENT_LIST, EVENT_START, HABIT, JOB_ERROR, REMINDER, TASK_DUE, TASK_LIST, TEST,
