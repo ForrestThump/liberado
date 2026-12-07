@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use liberado_common::WriteProvenance;
 use liberado_config_loader::LifeConfig;
 use liberado_life::{
-    AppendDailyNoteRequest, CheckinHabitRequest, CompleteTaskRequest, CreateEventRequest,
-    CreateReminderRequest, CreateTaskRequest, LifeError, LifeService, ListEventsQuery,
-    ListRemindersQuery, ListTasksQuery, ReopenTaskRequest, SnoozeReminderRequest,
+    AppendDailyNoteRequest, ArchiveTaskRequest, CheckinHabitRequest, CompleteTaskRequest,
+    CreateEventRequest, CreateReminderRequest, CreateTaskRequest, LifeError, LifeService,
+    ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest, SnoozeReminderRequest,
     SnoozeTaskRequest, dispatch_tool, store::CasDecision, tool_schemas,
 };
 use liberado_outbox::Outbox;
@@ -247,6 +247,143 @@ async fn reopen_clears_a_done_task_and_a_second_call_is_already_open() {
     let voided = events.last().unwrap();
     assert!(voided.provenance.contains("life-mcp"));
     assert!(voided.provenance.contains("test-run"));
+}
+
+#[tokio::test]
+async fn archive_hides_the_task_and_a_second_call_is_already_archived() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("life-mcp", "test-run");
+    let created = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "File the receipt".into(),
+                due_date: Some("2026-12-04".into()),
+                scheduled_date: None,
+                priority: None,
+                note_path: None,
+                idempotency_key: Some("file-receipt".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    let id = created.task.id.clone();
+    let kept = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Keep this open".into(),
+                due_date: None,
+                scheduled_date: None,
+                priority: None,
+                note_path: None,
+                idempotency_key: Some("keep-open".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    let inbox = dir.path().join("vault/Tasks/Inbox.md");
+
+    let first = svc
+        .archive_task(&id, &ArchiveTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(!first.already_archived);
+    assert_eq!(first.id, id);
+    assert_eq!(first.note_path, "Tasks/Inbox.md");
+    let second = svc
+        .archive_task(&id, &ArchiveTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(second.already_archived);
+
+    let missing = svc
+        .archive_task("lib-missing99", &ArchiveTaskRequest::default(), &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, LifeError::NotFound(_)));
+    let wrong_note = svc
+        .archive_task(
+            &id,
+            &ArchiveTaskRequest {
+                note_path: Some("Notes/Other.md".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong_note, LifeError::NotFound(_)));
+    let bad_id = svc
+        .archive_task("bad id", &ArchiveTaskRequest::default(), &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(bad_id, LifeError::BadRequest(_)));
+    let bad_filter = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("archived".into()),
+            note_path: None,
+            limit: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(bad_filter, LifeError::BadRequest(_)));
+
+    for status in ["open", "all"] {
+        let listed = svc
+            .list_tasks(&ListTasksQuery {
+                status: Some(status.into()),
+                note_path: None,
+                limit: None,
+            })
+            .await
+            .unwrap();
+        assert!(listed.iter().all(|task| task.id != id));
+        assert!(listed.iter().any(|task| task.id == kept.task.id));
+    }
+    let done = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("done".into()),
+            note_path: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert!(done.is_empty());
+    let complete = svc
+        .complete_task(&id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(complete, LifeError::NotFound(_)));
+    let snooze = svc
+        .snooze_task(
+            &id,
+            &SnoozeTaskRequest {
+                due_date: "2026-12-20".into(),
+                note_path: None,
+            },
+            &prov,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(snooze, LifeError::NotFound(_)));
+    let reopen = svc
+        .reopen_task(&id, &ReopenTaskRequest::default(), &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(reopen, LifeError::NotFound(_)));
+    assert!(!inbox.exists(), "archive does not write the inbox note");
+
+    drop(svc);
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let row = outbox.get_task(&id).unwrap().unwrap();
+    assert_eq!(row.status, "archived");
+    assert_eq!(row.due_date.as_deref(), Some("2026-12-04"));
+    let events = outbox.list_task_events(&id).unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["create", "archive"]);
+    let archived = events.last().unwrap();
+    assert!(archived.provenance.contains("life-mcp"));
+    assert!(archived.provenance.contains("test-run"));
 }
 
 #[tokio::test]
@@ -580,9 +717,9 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
 }
 
 #[tokio::test]
-async fn mcp_dispatch_exposes_all_14_tools_and_executes_round_trip() {
+async fn mcp_dispatch_exposes_all_15_tools_and_executes_round_trip() {
     let (_dir, svc) = setup().await;
-    assert_eq!(tool_schemas().len(), 14);
+    assert_eq!(tool_schemas().len(), 15);
 
     let prov = WriteProvenance::agent("life-mcp", "grok-bot");
     let out = dispatch_tool(

@@ -1,13 +1,14 @@
 //! Task domain. The row in `liberado.db` is the record.
 //!
-//! List, create, complete, reopen, and snooze commit one transaction on that file.
+//! List, create, complete, reopen, snooze, and archive commit one transaction on that file.
 //! They do not rewrite a note. A stable id is `lib-` plus eight hex characters.
 //! Import keeps a `^lib-` id and assigns `line-` plus eight hex characters when
 //! a checkbox has none.
 
 use liberado_common::{UtcStamp, WriteProvenance};
 use liberado_outbox::{
-    TaskComplete, TaskListQuery, TaskRecord, TaskWrite, line_is_recurring, strip_task_metadata,
+    STATUS_ARCHIVED, TaskComplete, TaskListQuery, TaskRecord, TaskWrite, line_is_recurring,
+    strip_task_metadata,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,7 +38,7 @@ pub struct LifeTask {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ListTasksQuery {
-    /// `"open"` (default), `"done"`, or `"all"`.
+    /// `"open"` (default), `"done"`, or `"all"`. Archived rows are left out.
     pub status: Option<String>,
     /// Optional vault-relative note path to restrict the scan.
     pub note_path: Option<String>,
@@ -85,6 +86,19 @@ pub struct ReopenTaskResponse {
     pub note_path: String,
     /// True when the task was already open and this call changed nothing.
     pub already_open: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ArchiveTaskRequest {
+    pub note_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ArchiveTaskResponse {
+    pub id: String,
+    pub note_path: String,
+    /// True when the task was already archived and this call changed nothing.
+    pub already_archived: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,7 +153,7 @@ impl LifeService {
         req: &CompleteTaskRequest,
         provenance: &WriteProvenance,
     ) -> LifeResult<CompleteTaskResponse> {
-        let row = self.resolve_task(raw_id, req.note_path.as_deref())?;
+        let row = self.active_task(raw_id, req.note_path.as_deref())?;
         let done_date = self.today_local().to_string();
         let outcome = self.require_outbox()?.complete_task(
             &row.id,
@@ -160,7 +174,7 @@ impl LifeService {
         req: &ReopenTaskRequest,
         provenance: &WriteProvenance,
     ) -> LifeResult<ReopenTaskResponse> {
-        let row = self.resolve_task(raw_id, req.note_path.as_deref())?;
+        let row = self.active_task(raw_id, req.note_path.as_deref())?;
         let reopened = self.require_outbox()?.void_task(
             &row.id,
             UtcStamp::now(),
@@ -173,6 +187,29 @@ impl LifeService {
         })
     }
 
+    /// Mark a task archived and append an archive event.
+    ///
+    /// A second call leaves the row as it is. `already_archived` is true in that case.
+    /// The call writes the SQLite row and does not edit the vault.
+    pub async fn archive_task(
+        &self,
+        raw_id: &str,
+        req: &ArchiveTaskRequest,
+        provenance: &WriteProvenance,
+    ) -> LifeResult<ArchiveTaskResponse> {
+        let row = self.resolve_task(raw_id, req.note_path.as_deref())?;
+        let archived = self.require_outbox()?.archive_task(
+            &row.id,
+            UtcStamp::now(),
+            &provenance_json(provenance)?,
+        )?;
+        Ok(ArchiveTaskResponse {
+            id: row.id,
+            note_path: row.source_note_path,
+            already_archived: !archived,
+        })
+    }
+
     pub async fn snooze_task(
         &self,
         raw_id: &str,
@@ -180,7 +217,7 @@ impl LifeService {
         provenance: &WriteProvenance,
     ) -> LifeResult<SnoozeTaskResponse> {
         let due_date = parse_ymd(&req.due_date)?.to_string();
-        let row = self.resolve_task(raw_id, req.note_path.as_deref())?;
+        let row = self.active_task(raw_id, req.note_path.as_deref())?;
         self.require_outbox()?.snooze_task(
             &row.id,
             &due_date,
@@ -215,6 +252,15 @@ impl LifeService {
             return Ok(row);
         }
         Err(LifeError::NotFound(format!("task '{raw_id}' not found")))
+    }
+
+    /// The working set. An archived row is not found, so complete, snooze, and reopen skip it.
+    fn active_task(&self, raw_id: &str, hint_path: Option<&str>) -> LifeResult<TaskRecord> {
+        let row = self.resolve_task(raw_id, hint_path)?;
+        if row.status == STATUS_ARCHIVED {
+            return Err(LifeError::NotFound(format!("task '{raw_id}' not found")));
+        }
+        Ok(row)
     }
 }
 

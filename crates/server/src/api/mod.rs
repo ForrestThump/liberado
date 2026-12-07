@@ -64,8 +64,8 @@ pub use goals::{
 pub use grants::{conversation_grants, get_header_grant};
 pub use library::list_library;
 pub use life::{
-    life_append_daily_note, life_checkin_habit, life_complete_task, life_create_event,
-    life_create_reminder, life_create_task, life_list_events, life_list_habits,
+    life_append_daily_note, life_archive_task, life_checkin_habit, life_complete_task,
+    life_create_event, life_create_reminder, life_create_task, life_list_events, life_list_habits,
     life_list_reminders, life_list_tasks, life_read_daily_note, life_reopen_task,
     life_snooze_reminder, life_snooze_task,
 };

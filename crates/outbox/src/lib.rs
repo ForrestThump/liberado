@@ -70,8 +70,9 @@ pub use task_line::{
     collapse_whitespace, line_is_recurring, strip_task_metadata, task_identity_key,
 };
 pub use task_record::{
-    EVENT_COMPLETE, EVENT_CREATE, EVENT_SNOOZE, EVENT_VOID, STATUS_DONE, STATUS_OPEN, TaskComplete,
-    TaskEvent, TaskImportOutcome, TaskListQuery, TaskRecord, TaskWrite,
+    EVENT_ARCHIVE, EVENT_COMPLETE, EVENT_CREATE, EVENT_SNOOZE, EVENT_VOID, STATUS_ARCHIVED,
+    STATUS_DONE, STATUS_OPEN, TaskComplete, TaskEvent, TaskImportOutcome, TaskListQuery,
+    TaskRecord, TaskWrite,
 };
 
 #[cfg(test)]

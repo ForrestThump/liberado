@@ -360,11 +360,12 @@ reminder), `409` (a conflicting state), `503` (the life service is not available
 
 | Method | Path | Body / notes |
 |---|---|---|
-| GET | `/api/life/tasks` | Query `status` (`open` default, `done`, `all`), `note_path`, `limit` (default 100, 1–500). Returns a list of `{id, has_stable_id, text, status, note_path, due_date?, scheduled_date?, done_date?, priority?, recurring}` from `liberado.db`. A created task id is `lib-` plus eight hex characters. An imported line with no block id uses `line-` plus eight hex characters. |
+| GET | `/api/life/tasks` | Query `status` (`open` default, `done`, `all`), `note_path`, `limit` (default 100, 1–500). Returns a list of `{id, has_stable_id, text, status, note_path, due_date?, scheduled_date?, done_date?, priority?, recurring}` from `liberado.db`. Archived rows are left out of every status, including `all`. `status=archived` is a bad request. A created task id is `lib-` plus eight hex characters. An imported line with no block id uses `line-` plus eight hex characters. |
 | POST | `/api/life/tasks` | Body `{text, due_date?, scheduled_date?, priority?, note_path?, idempotency_key?}`. `201` when the task is new, `200` when `idempotency_key` matched an existing task. Returns `{created, task}`. The call writes SQLite and does not edit the vault. `note_path` is stored as the source path and defaults to `tasks_inbox`. |
-| POST | `/api/life/tasks/{id}/complete` | Body optional `{note_path}`. Returns `{id, note_path, already_completed, recurring, done_date}`. |
-| POST | `/api/life/tasks/{id}/reopen` | Body optional `{note_path}`. Clears `done_date` on a done row, sets `status` back to `open`, and appends a `void` task event. Returns `{id, note_path, already_open}`. `already_open` is true when the task was already open and this call changed nothing. The call writes SQLite and does not edit the vault. |
-| POST | `/api/life/tasks/{id}/snooze` | Body `{due_date, note_path?}`. Returns `{id, note_path, due_date}`. |
+| POST | `/api/life/tasks/{id}/complete` | Body optional `{note_path}`. Returns `{id, note_path, already_completed, recurring, done_date}`. An archived task is not found. |
+| POST | `/api/life/tasks/{id}/reopen` | Body optional `{note_path}`. Clears `done_date` on a done row, sets `status` back to `open`, and appends a `void` task event. Returns `{id, note_path, already_open}`. `already_open` is true when the task was already open and this call changed nothing. An archived task is not found. The call writes SQLite and does not edit the vault. |
+| POST | `/api/life/tasks/{id}/archive` | Body optional `{note_path}`. Sets `status` to `archived` and appends an `archive` task event. Returns `{id, note_path, already_archived}`. `already_archived` is true when the task was already archived and this call changed nothing. The call writes SQLite and does not edit the vault. There is no list of archived tasks. |
+| POST | `/api/life/tasks/{id}/snooze` | Body `{due_date, note_path?}`. Returns `{id, note_path, due_date}`. An archived task is not found. |
 | GET | `/api/life/reminders` | Query `status` (`pending` default, `all`), `limit` (default 50, 1–200). Returns `{counts: {pending, failed, dead, oldest_pending_secs?}, reminders: [{id, channel, target_host, title, state, attempts, created_at, last_error?}]}`. The rows come from the durable outbox. |
 | POST | `/api/life/reminders` | Body `{title, body?, due_at (RFC 3339 UTC), channel?, target?, idempotency_key?}`. `channel` is `webpush` (default), `telegram`, or `matrix`. Returns `{created, id, channel, due_at}`. |
 | POST | `/api/life/reminders/{id}/snooze` | Body `{minutes}`, at most 7 days. Returns `{id, follow_up_id, minutes}`. |
@@ -391,7 +392,7 @@ the REST API. The stdio server `liberado-life-mcp` offers the same tools to a lo
 | DELETE | `/mcp/life` | `204`. The session is stateless, so teardown only closes it. |
 
 `tools/list` returns one tool per operation: `life_list_tasks`, `life_create_task`,
-`life_complete_task`, `life_reopen_task`, `life_snooze_task`, `life_list_reminders`, `life_create_reminder`,
+`life_complete_task`, `life_reopen_task`, `life_archive_task`, `life_snooze_task`, `life_list_reminders`, `life_create_reminder`,
 `life_snooze_reminder`, `life_list_habits`, `life_checkin_habit`, `life_list_events`,
 `life_create_event`, `life_read_daily_note`, and `life_append_daily_note`.
 

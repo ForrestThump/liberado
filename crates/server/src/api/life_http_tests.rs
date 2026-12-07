@@ -113,7 +113,7 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     )
     .await;
     assert_eq!(list_status, StatusCode::OK);
-    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 14);
+    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 15);
 
     // Create task via Streamable HTTP MCP, then read + complete via REST API.
     let (call_status, call_body) = send_json(
@@ -501,6 +501,131 @@ async fn life_reopen_clears_completion_and_a_second_call_is_already_open() {
 }
 
 #[tokio::test]
+async fn life_archive_hides_the_task_and_a_second_call_is_already_archived() {
+    let (dir, app) = life_router().await;
+    let (st, created) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks",
+        Some(HUMAN),
+        Some(json!({ "text": "File the receipt", "due_date": "2026-12-04" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let task_id = created["task"]["id"].as_str().unwrap().to_string();
+    let (st, kept) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks",
+        Some(HUMAN),
+        Some(json!({ "text": "Keep this open" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let kept_id = kept["task"]["id"].as_str().unwrap().to_string();
+
+    let (st, archived) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/archive"),
+        Some(GROK_CLIENT),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(archived["id"], task_id);
+    assert_eq!(archived["note_path"], "Tasks/Inbox.md");
+    assert_eq!(archived["already_archived"], false);
+
+    let (st, second) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/archive"),
+        Some(HUMAN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(second["already_archived"], true);
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks/lib-missing99/archive",
+        Some(HUMAN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, _) = send_json(
+        &app,
+        "GET",
+        "/api/life/tasks?status=archived",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    for status in ["open", "all"] {
+        let (st, listed) = send_json(
+            &app,
+            "GET",
+            &format!("/api/life/tasks?status={status}"),
+            Some(HUMAN),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let ids: Vec<_> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec![kept_id.as_str()]);
+    }
+    let (st, done) = send_json(
+        &app,
+        "GET",
+        "/api/life/tasks?status=done",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(done.as_array().unwrap().is_empty());
+
+    for (path, body) in [
+        (format!("/api/life/tasks/{task_id}/complete"), json!({})),
+        (
+            format!("/api/life/tasks/{task_id}/snooze"),
+            json!({ "due_date": "2026-12-20" }),
+        ),
+        (format!("/api/life/tasks/{task_id}/reopen"), json!({})),
+    ] {
+        let (st, _) = send_json(&app, "POST", &path, Some(HUMAN), Some(body)).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert!(!dir.path().join("vault/Tasks/Inbox.md").exists());
+
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let row = outbox.get_task(&task_id).unwrap().unwrap();
+    assert_eq!(row.status, "archived");
+    assert_eq!(row.due_date.as_deref(), Some("2026-12-04"));
+    let kinds: Vec<_> = outbox
+        .list_task_events(&task_id)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.kind)
+        .collect();
+    assert_eq!(kinds, vec!["create", "archive"]);
+    let kept_row = outbox.get_task(&kept_id).unwrap().unwrap();
+    assert_eq!(kept_row.status, "open");
+}
+
+#[tokio::test]
 async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
     let no_life_dir = tempfile::tempdir().unwrap();
     let sessions = Arc::new(SessionStore::open(no_life_dir.path().join("sessions")).await);
@@ -512,6 +637,7 @@ async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
         ("POST", "/api/life/tasks", Some(json!({ "text": "x" }))),
         ("POST", "/api/life/tasks/lib-1/complete", Some(json!({}))),
         ("POST", "/api/life/tasks/lib-1/reopen", Some(json!({}))),
+        ("POST", "/api/life/tasks/lib-1/archive", Some(json!({}))),
         (
             "POST",
             "/api/life/tasks/lib-1/snooze",
