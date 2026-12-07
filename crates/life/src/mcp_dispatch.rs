@@ -11,12 +11,14 @@ use crate::events::{CreateEventRequest, ListEventsQuery};
 use crate::habits::CheckinHabitRequest;
 use crate::reminders::{CreateReminderRequest, ListRemindersQuery, SnoozeReminderRequest};
 use crate::store::LifeService;
-use crate::tasks::{CompleteTaskRequest, CreateTaskRequest, ListTasksQuery, SnoozeTaskRequest};
+use crate::tasks::{
+    CompleteTaskRequest, CreateTaskRequest, ListTasksQuery, ReopenTaskRequest, SnoozeTaskRequest,
+};
 
 pub const LIFE_MCP_SERVER_NAME: &str = "liberado-life";
 pub const LIFE_MCP_SERVER_VERSION: &str = "0.1.0";
 
-/// JSON-RPC `tools/list` schema descriptors for all 12 life tools.
+/// JSON-RPC `tools/list` schema descriptors for all 14 life tools.
 pub fn tool_schemas() -> Vec<Value> {
     vec![
         tool_def(
@@ -50,6 +52,18 @@ pub fn tool_schemas() -> Vec<Value> {
         tool_def(
             "life_complete_task",
             "Mark a Liberado task done by id. A recurring task stays open and records the completion.",
+            json!({
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "note_path": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_reopen_task",
+            "Reopen a done Liberado task by id. An open task is unchanged. This does not edit the vault.",
             json!({
                 "type": "object",
                 "required": ["id"],
@@ -222,6 +236,18 @@ async fn dispatch_task_tool(
     args: &Value,
     provenance: &WriteProvenance,
 ) -> Option<LifeResult<Value>> {
+    if let Some(result) = dispatch_task_query(service, name, args, provenance).await {
+        return Some(result);
+    }
+    dispatch_task_change(service, name, args, provenance).await
+}
+
+async fn dispatch_task_query(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> Option<LifeResult<Value>> {
     Some(match name {
         "life_list_tasks" => {
             let query: ListTasksQuery = match parse_args(args) {
@@ -240,36 +266,63 @@ async fn dispatch_task_tool(
                 .await
                 .and_then(to_value)
         }
-        "life_complete_task" => {
-            let id = match required_string(args, "id") {
-                Ok(id) => id,
-                Err(err) => return Some(Err(err)),
-            };
-            let req: CompleteTaskRequest = match parse_args(args) {
-                Ok(r) => r,
-                Err(err) => return Some(Err(err)),
-            };
-            service
-                .complete_task(&id, &req, provenance)
-                .await
-                .and_then(to_value)
-        }
-        "life_snooze_task" => {
-            let id = match required_string(args, "id") {
-                Ok(id) => id,
-                Err(err) => return Some(Err(err)),
-            };
-            let req: SnoozeTaskRequest = match parse_args(args) {
-                Ok(r) => r,
-                Err(err) => return Some(Err(err)),
-            };
-            service
-                .snooze_task(&id, &req, provenance)
-                .await
-                .and_then(to_value)
-        }
         _ => return None,
     })
+}
+
+async fn dispatch_task_change(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> Option<LifeResult<Value>> {
+    let value = match name {
+        "life_complete_task" => complete_from_args(service, args, provenance).await,
+        "life_reopen_task" => reopen_from_args(service, args, provenance).await,
+        "life_snooze_task" => snooze_from_args(service, args, provenance).await,
+        _ => return None,
+    };
+    Some(value)
+}
+
+async fn complete_from_args(
+    service: &LifeService,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> LifeResult<Value> {
+    let (id, req) = id_and_request::<CompleteTaskRequest>(args)?;
+    service
+        .complete_task(&id, &req, provenance)
+        .await
+        .and_then(to_value)
+}
+
+async fn reopen_from_args(
+    service: &LifeService,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> LifeResult<Value> {
+    let (id, req) = id_and_request::<ReopenTaskRequest>(args)?;
+    service
+        .reopen_task(&id, &req, provenance)
+        .await
+        .and_then(to_value)
+}
+
+async fn snooze_from_args(
+    service: &LifeService,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> LifeResult<Value> {
+    let (id, req) = id_and_request::<SnoozeTaskRequest>(args)?;
+    service
+        .snooze_task(&id, &req, provenance)
+        .await
+        .and_then(to_value)
+}
+
+fn id_and_request<T: DeserializeOwned>(args: &Value) -> LifeResult<(String, T)> {
+    Ok((required_string(args, "id")?, parse_args(args)?))
 }
 
 fn dispatch_reminder_tool(
@@ -416,11 +469,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dispatch_tool_covers_all_thirteen_tools_and_error_paths() {
+    async fn dispatch_tool_covers_all_fourteen_tools_and_error_paths() {
         let (_dir, service) = test_service().await;
         let prov = WriteProvenance::human();
 
-        assert_eq!(tool_schemas().len(), 13);
+        assert_eq!(tool_schemas().len(), 14);
 
         // Tasks: create, list, snooze, complete + invalid args
         let created = dispatch_tool(
@@ -462,6 +515,40 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(done["already_completed"], false);
+
+        let reopened = dispatch_tool(
+            &service,
+            "life_reopen_task",
+            json!({ "id": task_id }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened["already_open"], false);
+        let reopened_again = dispatch_tool(
+            &service,
+            "life_reopen_task",
+            json!({ "id": task_id }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened_again["already_open"], true);
+        assert!(
+            dispatch_tool(&service, "life_reopen_task", json!({}), &prov)
+                .await
+                .is_err()
+        );
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_reopen_task",
+                json!({ "id": task_id, "note_path": 123 }),
+                &prov
+            )
+            .await
+            .is_err()
+        );
 
         assert!(
             dispatch_tool(

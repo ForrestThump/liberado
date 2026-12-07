@@ -271,6 +271,10 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::post(api::life_complete_task),
         )
         .route(
+            "/api/life/tasks/{id}/reopen",
+            axum::routing::post(api::life_reopen_task),
+        )
+        .route(
             "/api/life/tasks/{id}/snooze",
             axum::routing::post(api::life_snooze_task),
         )

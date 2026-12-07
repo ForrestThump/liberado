@@ -113,7 +113,7 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     )
     .await;
     assert_eq!(list_status, StatusCode::OK);
-    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 13);
+    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 14);
 
     // Create task via Streamable HTTP MCP, then read + complete via REST API.
     let (call_status, call_body) = send_json(
@@ -402,6 +402,105 @@ async fn life_rest_endpoints_cover_all_five_domains_and_error_responses() {
 }
 
 #[tokio::test]
+async fn life_reopen_clears_completion_and_a_second_call_is_already_open() {
+    let (dir, app) = life_router().await;
+    let (st, created) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks",
+        Some(HUMAN),
+        Some(json!({ "text": "Return the book", "due_date": "2026-12-04" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let task_id = created["task"]["id"].as_str().unwrap().to_string();
+
+    let (st, open_again) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/reopen"),
+        Some(HUMAN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(open_again["already_open"], true);
+    assert_eq!(open_again["id"], task_id);
+    assert_eq!(open_again["note_path"], "Tasks/Inbox.md");
+
+    let (st, done) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/complete"),
+        Some(HUMAN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(done["already_completed"], false);
+
+    let (st, reopened) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/reopen"),
+        Some(GROK_CLIENT),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(reopened["id"], task_id);
+    assert_eq!(reopened["note_path"], "Tasks/Inbox.md");
+    assert_eq!(reopened["already_open"], false);
+
+    let (st, second) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/reopen"),
+        Some(HUMAN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(second["already_open"], true);
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks/lib-missing99/reopen",
+        Some(HUMAN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, open_tasks) = send_json(
+        &app,
+        "GET",
+        "/api/life/tasks?status=open",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(open_tasks.as_array().unwrap().len(), 1);
+    assert_eq!(open_tasks[0]["status"], "open");
+    assert!(open_tasks[0].get("done_date").is_none());
+    assert!(!dir.path().join("vault/Tasks/Inbox.md").exists());
+
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let row = outbox.get_task(&task_id).unwrap().unwrap();
+    assert_eq!(row.status, "open");
+    assert!(row.done_date.is_none());
+    let kinds: Vec<_> = outbox
+        .list_task_events(&task_id)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.kind)
+        .collect();
+    assert_eq!(kinds, vec!["create", "complete", "void"]);
+}
+
+#[tokio::test]
 async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
     let no_life_dir = tempfile::tempdir().unwrap();
     let sessions = Arc::new(SessionStore::open(no_life_dir.path().join("sessions")).await);
@@ -412,6 +511,7 @@ async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
         ("GET", "/api/life/tasks", None),
         ("POST", "/api/life/tasks", Some(json!({ "text": "x" }))),
         ("POST", "/api/life/tasks/lib-1/complete", Some(json!({}))),
+        ("POST", "/api/life/tasks/lib-1/reopen", Some(json!({}))),
         (
             "POST",
             "/api/life/tasks/lib-1/snooze",

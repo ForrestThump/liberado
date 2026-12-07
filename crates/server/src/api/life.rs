@@ -14,7 +14,8 @@ use liberado_common::WriteProvenance;
 use liberado_life::{
     AppendDailyNoteRequest, CheckinHabitRequest, CompleteTaskRequest, CreateEventRequest,
     CreateReminderRequest, CreateTaskRequest, LifeError, LifeService, ListEventsQuery,
-    ListRemindersQuery, ListTasksQuery, SnoozeReminderRequest, SnoozeTaskRequest,
+    ListRemindersQuery, ListTasksQuery, ReopenTaskRequest, SnoozeReminderRequest,
+    SnoozeTaskRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -110,6 +111,26 @@ pub async fn life_complete_task(
     let body = req.map(|Json(r)| r).unwrap_or_default();
     tracing::info!(caller = principal_label(who), task_id = %id, "life_complete_task");
     match life.complete_task(&id, &body, &prov).await {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(err) => life_err_response(err),
+    }
+}
+
+pub async fn life_reopen_task(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    principal: Option<Extension<Principal>>,
+    req: Option<Json<ReopenTaskRequest>>,
+) -> Response {
+    let life = match require_life(&state) {
+        Ok(l) => l,
+        Err(err) => return life_err_response(err),
+    };
+    let who = principal.as_ref().map(|e| &e.0);
+    let prov = provenance_for_principal(who);
+    let body = req.map(|Json(r)| r).unwrap_or_default();
+    tracing::info!(caller = principal_label(who), task_id = %id, "life_reopen_task");
+    match life.reopen_task(&id, &body, &prov).await {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => life_err_response(err),
     }
