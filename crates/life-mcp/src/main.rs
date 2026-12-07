@@ -126,6 +126,22 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
+    #[tool(
+        description = "Reopen a done Liberado task by id. An open task is unchanged. This does not edit the vault."
+    )]
+    async fn life_reopen_task(&self, id: String, note_path: Option<String>) -> McpResult<String> {
+        let seg = encode_segment(&id)?;
+        let val = self
+            .client
+            .post_json(
+                &format!("/api/life/tasks/{seg}/reopen"),
+                &json!({ "note_path": note_path }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
     #[tool(description = "Change a Liberado task's due date by id. This does not edit the vault.")]
     async fn life_snooze_task(
         &self,
@@ -372,7 +388,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_server_advertises_all_13_tools_and_sends_bearer_token() {
+    async fn mcp_server_advertises_all_14_tools_and_sends_bearer_token() {
         let mock = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/life/tasks"))
@@ -397,6 +413,7 @@ mod tests {
             "life_list_tasks",
             "life_create_task",
             "life_complete_task",
+            "life_reopen_task",
             "life_snooze_task",
             "life_list_reminders",
             "life_create_reminder",

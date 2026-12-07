@@ -8,8 +8,8 @@ use liberado_config_loader::LifeConfig;
 use liberado_life::{
     AppendDailyNoteRequest, CheckinHabitRequest, CompleteTaskRequest, CreateEventRequest,
     CreateReminderRequest, CreateTaskRequest, LifeError, LifeService, ListEventsQuery,
-    ListRemindersQuery, ListTasksQuery, SnoozeReminderRequest, SnoozeTaskRequest, dispatch_tool,
-    store::CasDecision, tool_schemas,
+    ListRemindersQuery, ListTasksQuery, ReopenTaskRequest, SnoozeReminderRequest,
+    SnoozeTaskRequest, dispatch_tool, store::CasDecision, tool_schemas,
 };
 use liberado_outbox::Outbox;
 use liberado_vault::Vault;
@@ -151,6 +151,102 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
     let stored = reopened.get_task(&task_id).unwrap().unwrap();
     assert_eq!(stored.status, "done");
     assert_eq!(stored.text, "Pay water bill");
+}
+
+#[tokio::test]
+async fn reopen_clears_a_done_task_and_a_second_call_is_already_open() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("life-mcp", "test-run");
+    let created = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Return the book".into(),
+                due_date: Some("2026-12-04".into()),
+                scheduled_date: None,
+                priority: None,
+                note_path: None,
+                idempotency_key: Some("return-book".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    let id = created.task.id.clone();
+    let inbox = dir.path().join("vault/Tasks/Inbox.md");
+
+    let open_again = svc
+        .reopen_task(&id, &ReopenTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(open_again.already_open);
+    assert_eq!(open_again.id, id);
+    assert_eq!(open_again.note_path, "Tasks/Inbox.md");
+
+    let done = svc
+        .complete_task(&id, &CompleteTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(!done.already_completed);
+
+    let reopened = svc
+        .reopen_task(&id, &ReopenTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(!reopened.already_open);
+    assert_eq!(reopened.note_path, "Tasks/Inbox.md");
+
+    let second = svc
+        .reopen_task(&id, &ReopenTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    assert!(second.already_open);
+
+    let missing = svc
+        .reopen_task("lib-missing99", &ReopenTaskRequest::default(), &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, LifeError::NotFound(_)));
+    let wrong_note = svc
+        .reopen_task(
+            &id,
+            &ReopenTaskRequest {
+                note_path: Some("Notes/Other.md".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong_note, LifeError::NotFound(_)));
+    let bad_id = svc
+        .reopen_task("bad id", &ReopenTaskRequest::default(), &prov)
+        .await
+        .unwrap_err();
+    assert!(matches!(bad_id, LifeError::BadRequest(_)));
+
+    assert!(!inbox.exists(), "reopen does not write the inbox note");
+    let listed = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("open".into()),
+            note_path: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, id);
+    assert!(listed[0].done_date.is_none());
+
+    drop(svc);
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let row = outbox.get_task(&id).unwrap().unwrap();
+    assert_eq!(row.status, "open");
+    assert!(row.done_date.is_none());
+    let events = outbox.list_task_events(&id).unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["create", "complete", "void"]);
+    let voided = events.last().unwrap();
+    assert!(voided.provenance.contains("life-mcp"));
+    assert!(voided.provenance.contains("test-run"));
 }
 
 #[tokio::test]
@@ -439,9 +535,9 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
 }
 
 #[tokio::test]
-async fn mcp_dispatch_exposes_all_13_tools_and_executes_round_trip() {
+async fn mcp_dispatch_exposes_all_14_tools_and_executes_round_trip() {
     let (_dir, svc) = setup().await;
-    assert_eq!(tool_schemas().len(), 13);
+    assert_eq!(tool_schemas().len(), 14);
 
     let prov = WriteProvenance::agent("life-mcp", "grok-bot");
     let out = dispatch_tool(

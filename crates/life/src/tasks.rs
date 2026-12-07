@@ -1,6 +1,6 @@
 //! Task domain. The row in `liberado.db` is the record.
 //!
-//! List, create, complete, and snooze commit one transaction on that file.
+//! List, create, complete, reopen, and snooze commit one transaction on that file.
 //! They do not rewrite a note. A stable id is `lib-` plus eight hex characters.
 //! Import keeps a `^lib-` id and assigns `line-` plus eight hex characters when
 //! a checkbox has none.
@@ -74,6 +74,19 @@ pub struct CompleteTaskResponse {
     pub done_date: String,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct ReopenTaskRequest {
+    pub note_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReopenTaskResponse {
+    pub id: String,
+    pub note_path: String,
+    /// True when the task was already open and this call changed nothing.
+    pub already_open: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SnoozeTaskRequest {
     pub due_date: String,
@@ -135,6 +148,29 @@ impl LifeService {
             &provenance_json(provenance)?,
         )?;
         Ok(complete_response(row, outcome, done_date))
+    }
+
+    /// Clear the completion on a done task and append a void event.
+    ///
+    /// An open task is left as it is. `already_open` is true in that case.
+    /// The call writes the SQLite row and does not edit the vault.
+    pub async fn reopen_task(
+        &self,
+        raw_id: &str,
+        req: &ReopenTaskRequest,
+        provenance: &WriteProvenance,
+    ) -> LifeResult<ReopenTaskResponse> {
+        let row = self.resolve_task(raw_id, req.note_path.as_deref())?;
+        let reopened = self.require_outbox()?.void_task(
+            &row.id,
+            UtcStamp::now(),
+            &provenance_json(provenance)?,
+        )?;
+        Ok(ReopenTaskResponse {
+            id: row.id,
+            note_path: row.source_note_path,
+            already_open: !reopened,
+        })
     }
 
     pub async fn snooze_task(
