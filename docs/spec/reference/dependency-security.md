@@ -67,6 +67,16 @@ changed, and no `deny.toml` ignore was added. Neither crate has a build
 script, so `deny.toml` needs no new `[bans.build].allow-build-scripts` entry.
 Both exemptions are still debt, not audits.
 
+`serde_json` 1.0.157 clears RUSTSEC-2026-0649 (`RawValue` taken from a
+`Map` skips JSON validation) and RUSTSEC-2026-0650 (parsing `Value` from
+untrusted input can overflow the stack). 1.0.156, which 1.0.157 includes,
+clears the bool-map-key error message that can be non-UTF-8. The workspace
+requirement stays `serde_json = "1"`. The lockfile, the `deny.toml`
+build-script allow entry, and the cargo-vet exemption moved from 1.0.150
+to 1.0.157. 1.0.157 adds a build script that writes a private module and
+chooses a float-parser limb width. The exemption is still debt, not an
+audit.
+
 RUSTSEC-2026-0459 (CVE-2026-119375) is a vulnerability in SQLite before
 3.54.0. `libsqlite3-sys` 0.37.0 bundles 3.51.3. `libsqlite3-sys` 0.39.1
 bundles 3.54.1, which is inside the patched range `>= 0.39.0`. `rusqlite`
