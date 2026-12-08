@@ -1,7 +1,8 @@
 //! Current task rows and their history in `liberado.db`.
 //!
-//! The row is the task. `task_events` records create, complete, snooze, and void.
+//! The row is the task. `task_events` records create, complete, snooze, void, and archive.
 //! A recurring complete leaves the row open and appends a completion event.
+//! An archived row stays in the file. List, complete, snooze, and reopen leave it out.
 //! Import can insert a row from a note line. It does not change a row that is
 //! already stored, so a later edit of that note is not a second record.
 
@@ -14,10 +15,12 @@ use crate::time::stamp;
 
 pub const STATUS_OPEN: &str = "open";
 pub const STATUS_DONE: &str = "done";
+pub const STATUS_ARCHIVED: &str = "archived";
 pub const EVENT_CREATE: &str = "create";
 pub const EVENT_COMPLETE: &str = "complete";
 pub const EVENT_SNOOZE: &str = "snooze";
 pub const EVENT_VOID: &str = "void";
+pub const EVENT_ARCHIVE: &str = "archive";
 
 const TASK_COLUMNS: &str = "id, text, status, due_date, scheduled_date, done_date, priority, \
      recurrence, source_note_path, provenance, legacy_text_key, has_stable_id";
@@ -84,7 +87,7 @@ pub enum TaskImportOutcome {
     Failed,
 }
 
-/// List filter. `status` `None` returns every status.
+/// List filter. `status` `None` returns every status except archived.
 pub struct TaskListQuery<'a> {
     pub status: Option<&'a str>,
     pub note_path: Option<&'a str>,
@@ -131,17 +134,20 @@ impl Outbox {
     }
 
     /// Tasks in due-date order, then note path, then text.
+    ///
+    /// Archived rows are left out of every filter.
     pub fn list_tasks(&self, query: &TaskListQuery<'_>) -> Result<Vec<TaskRecord>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM tasks
-             WHERE (?1 IS NULL OR status = ?1)
+             WHERE status != ?4
+               AND (?1 IS NULL OR status = ?1)
                AND (?2 IS NULL OR source_note_path = ?2)
              ORDER BY COALESCE(due_date, '9999-99-99'), source_note_path, text
              LIMIT ?3"
         ))?;
         let rows = stmt.query_map(
-            params![query.status, query.note_path, query.limit],
+            params![query.status, query.note_path, query.limit, STATUS_ARCHIVED],
             read_task,
         )?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -164,6 +170,7 @@ impl Outbox {
     ///
     /// A recurring row stays open. Each call appends a completion event.
     /// A done non-recurring row is unchanged.
+    /// An archived row is left as it is and reported missing.
     pub fn complete_task(
         &self,
         id: &str,
@@ -174,6 +181,7 @@ impl Outbox {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let row = required_task(&tx, id)?;
+        ensure_active(&row)?;
         let outcome = if row.recurrence.is_some() {
             insert_event(
                 &tx,
@@ -214,6 +222,7 @@ impl Outbox {
     }
 
     /// Set the due date and append a snooze event.
+    /// An archived row is left as it is and reported missing.
     pub fn snooze_task(
         &self,
         id: &str,
@@ -223,7 +232,8 @@ impl Outbox {
     ) -> Result<()> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        required_task(&tx, id)?;
+        let row = required_task(&tx, id)?;
+        ensure_active(&row)?;
         tx.execute(
             "UPDATE tasks SET due_date = ?1, updated_at = ?2 WHERE id = ?3",
             params![due_date, stamp(at), id],
@@ -234,10 +244,12 @@ impl Outbox {
     }
 
     /// Reopen a done task and append a void event. An open task is unchanged.
+    /// An archived row is left as it is and reported missing.
     pub fn void_task(&self, id: &str, at: UtcStamp, provenance: &str) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let row = required_task(&tx, id)?;
+        ensure_active(&row)?;
         if row.status != STATUS_DONE {
             return Ok(false);
         }
@@ -246,6 +258,25 @@ impl Outbox {
             params![STATUS_OPEN, stamp(at), id],
         )?;
         insert_event(&tx, id, EVENT_VOID, at, None, None, provenance)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Mark a task archived and append an archive event.
+    ///
+    /// A second call on an archived row changes nothing and returns false.
+    pub fn archive_task(&self, id: &str, at: UtcStamp, provenance: &str) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let row = required_task(&tx, id)?;
+        if row.status == STATUS_ARCHIVED {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE tasks SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            params![STATUS_ARCHIVED, stamp(at), id],
+        )?;
+        insert_event(&tx, id, EVENT_ARCHIVE, at, None, None, provenance)?;
         tx.commit()?;
         Ok(true)
     }
@@ -279,6 +310,14 @@ fn acceptable(task: &TaskWrite) -> bool {
 
 fn required_task(conn: &Connection, id: &str) -> Result<TaskRecord> {
     get_on(conn, id)?.ok_or_else(|| Error::NotFound(format!("task '{id}' not found")))
+}
+
+fn ensure_active(row: &TaskRecord) -> Result<()> {
+    if row.status == STATUS_ARCHIVED {
+        let id = &row.id;
+        return Err(Error::NotFound(format!("task '{id}' not found")));
+    }
+    Ok(())
 }
 
 fn mark_done(conn: &Connection, id: &str, done_date: &str, at: UtcStamp) -> Result<()> {
@@ -667,5 +706,86 @@ mod tests {
             TaskImportOutcome::Failed
         );
         assert!(outbox.get_task("lib-blank0001").unwrap().is_none());
+    }
+
+    fn listed(outbox: &Outbox, status: Option<&str>) -> Vec<TaskRecord> {
+        outbox
+            .list_tasks(&TaskListQuery {
+                status,
+                note_path: None,
+                limit: 10,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn archive_marks_the_row_and_a_second_call_appends_no_event() {
+        let (_dir, outbox) = open_db();
+        let open = sample("lib-stillopen", "Tasks/Other.md");
+        assert!(outbox.insert_task(&open, at()).unwrap());
+        let task = sample("lib-archive1", "Tasks/Inbox.md");
+        assert!(outbox.insert_task(&task, at()).unwrap());
+
+        assert!(outbox.archive_task("lib-archive1", at(), "test").unwrap());
+        assert!(!outbox.archive_task("lib-archive1", at(), "test").unwrap());
+        let row = outbox.get_task("lib-archive1").unwrap().unwrap();
+        assert_eq!(row.status, STATUS_ARCHIVED);
+        assert_eq!(row.due_date.as_deref(), Some("2026-12-01"));
+        let kinds: Vec<_> = outbox
+            .list_task_events("lib-archive1")
+            .unwrap()
+            .into_iter()
+            .map(|event| event.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![EVENT_CREATE.to_string(), EVENT_ARCHIVE.to_string()]
+        );
+        assert_eq!(listed(&outbox, None).len(), 1);
+        assert_eq!(listed(&outbox, Some(STATUS_OPEN))[0].id, "lib-stillopen");
+        assert!(listed(&outbox, Some(STATUS_DONE)).is_empty());
+        assert!(listed(&outbox, Some(STATUS_ARCHIVED)).is_empty());
+        assert!(matches!(
+            outbox.archive_task("lib-missing", at(), "test"),
+            Err(Error::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn complete_snooze_and_reopen_leave_an_archived_row_unchanged() {
+        let (_dir, outbox) = open_db();
+        let mut recurring = sample("lib-archrec1", "Tasks/Inbox.md");
+        recurring.recurrence = Some("every week".into());
+        assert!(outbox.insert_task(&recurring, at()).unwrap());
+        let done = sample("lib-archdone", "Tasks/Done.md");
+        assert!(outbox.insert_task(&done, at()).unwrap());
+        outbox
+            .complete_task("lib-archdone", "2026-12-02", at(), "test")
+            .unwrap();
+        assert!(outbox.archive_task("lib-archrec1", at(), "test").unwrap());
+        assert!(outbox.archive_task("lib-archdone", at(), "test").unwrap());
+
+        assert!(matches!(
+            outbox.complete_task("lib-archrec1", "2026-12-03", at(), "test"),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            outbox.snooze_task("lib-archrec1", "2026-12-09", at(), "test"),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            outbox.void_task("lib-archdone", at(), "test"),
+            Err(Error::NotFound(_))
+        ));
+        let recurring_row = outbox.get_task("lib-archrec1").unwrap().unwrap();
+        assert_eq!(recurring_row.status, STATUS_ARCHIVED);
+        assert!(recurring_row.done_date.is_none());
+        assert_eq!(recurring_row.due_date.as_deref(), Some("2026-12-01"));
+        let done_row = outbox.get_task("lib-archdone").unwrap().unwrap();
+        assert_eq!(done_row.status, STATUS_ARCHIVED);
+        assert_eq!(done_row.done_date.as_deref(), Some("2026-12-02"));
+        assert_eq!(outbox.list_task_events("lib-archrec1").unwrap().len(), 2);
+        assert_eq!(outbox.list_task_events("lib-archdone").unwrap().len(), 3);
+        assert!(listed(&outbox, Some(STATUS_DONE)).is_empty());
     }
 }

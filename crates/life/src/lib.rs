@@ -3,9 +3,11 @@
 //! Life domain service shared by `/api/life/*`, the Streamable HTTP `/mcp/life`
 //! endpoint, and the `liberado-life-mcp` stdio bridge.
 //!
-//! Tasks are rows in `liberado.db`. List, create, complete, and snooze write
-//! that file and do not rewrite a note. Habits, events, and daily notes stay
-//! in the vault. Those note writes go through [`LifeService::update_note_cas`]:
+//! Tasks and habits are rows in `liberado.db`. Task list, create, complete,
+//! reopen, snooze, and archive write that file and do not rewrite a note. Habit
+//! list, check-in, and streak read and write that same file. The habits note is
+//! left in place and is not the record. Events and daily notes stay in the vault.
+//! Those note writes go through [`LifeService::update_note_cas`]:
 //! 1. Per-note in-process async mutex prevents local write contention while letting distinct notes
 //!    run in parallel.
 //! 2. Optimistic compare-and-swap (`Precondition::ExpectBlob` / `Precondition::ExpectAbsent`)
@@ -38,6 +40,7 @@ pub use reminders::{
 pub use store::LifeService;
 pub use task_import::TaskImportReport;
 pub use tasks::{
-    CompleteTaskRequest, CompleteTaskResponse, CreateTaskRequest, CreateTaskResponse, LifeTask,
-    ListTasksQuery, SnoozeTaskRequest, SnoozeTaskResponse,
+    ArchiveTaskRequest, ArchiveTaskResponse, CompleteTaskRequest, CompleteTaskResponse,
+    CreateTaskRequest, CreateTaskResponse, LifeTask, ListTasksQuery, ReopenTaskRequest,
+    ReopenTaskResponse, SnoozeTaskRequest, SnoozeTaskResponse,
 };

@@ -19,7 +19,8 @@ pub struct LifeConfig {
     /// Default source path stored on a new task when the caller omits `note_path`.
     /// The task row is in `liberado.db`. This file is not the task database.
     pub tasks_inbox: String,
-    /// Vault-relative Markdown file storing habit sections and check-in dates.
+    /// Vault path of the habits note. Check-ins are rows in `liberado.db`.
+    /// The note is left in place and is not the record.
     pub habits_file: String,
     /// Vault-relative directory holding Full Calendar event notes.
     pub calendar_dir: String,

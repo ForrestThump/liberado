@@ -1,8 +1,8 @@
 //! Liberado life MCP stdio bridge.
 //!
 //! Thin `stdio` server that exposes the life domains by calling the running
-//! `liberado` daemon's `/api/life/*` HTTP API. Tasks are rows in Liberado.
-//! Habits, events, and daily notes stay in the vault.
+//! `liberado` daemon's `/api/life/*` HTTP API. Tasks and habits are rows in Liberado.
+//! Events and daily notes stay in the vault. The habits note is left in place.
 //! Because all mutations pass through the daemon, local and remote clients share per-note locks,
 //! optimistic CAS retries, SQLite WAL durability, and provenance attribution.
 
@@ -52,10 +52,12 @@ fn encode_segment(raw: &str) -> Result<String, McpError> {
 #[turbomcp::server(
     name = "liberado-life",
     version = "0.1.0",
-    description = "Life tools via the Liberado daemon HTTP API. Tasks are stored in Liberado. Habits, events, and daily notes stay in the vault."
+    description = "Life tools via the Liberado daemon HTTP API. Tasks and habits are stored in Liberado. Events and daily notes stay in the vault."
 )]
 impl LifeMcpServer {
-    #[tool(description = "List tasks stored in Liberado. A stable id starts with lib-.")]
+    #[tool(
+        description = "List tasks stored in Liberado. A stable id starts with lib-. Archived tasks are left out."
+    )]
     async fn life_list_tasks(
         &self,
         status: Option<String>,
@@ -111,7 +113,7 @@ impl LifeMcpServer {
     }
 
     #[tool(
-        description = "Mark a Liberado task done by id. A recurring task stays open and records the completion."
+        description = "Mark a Liberado task done by id. A recurring task stays open and records the completion. An archived task is not found."
     )]
     async fn life_complete_task(&self, id: String, note_path: Option<String>) -> McpResult<String> {
         let seg = encode_segment(&id)?;
@@ -126,7 +128,41 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
-    #[tool(description = "Change a Liberado task's due date by id. This does not edit the vault.")]
+    #[tool(
+        description = "Reopen a done Liberado task by id. An open task is unchanged. An archived task is not found. This does not edit the vault."
+    )]
+    async fn life_reopen_task(&self, id: String, note_path: Option<String>) -> McpResult<String> {
+        let seg = encode_segment(&id)?;
+        let val = self
+            .client
+            .post_json(
+                &format!("/api/life/tasks/{seg}/reopen"),
+                &json!({ "note_path": note_path }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Archive a Liberado task by id. A second archive changes nothing. This does not edit the vault."
+    )]
+    async fn life_archive_task(&self, id: String, note_path: Option<String>) -> McpResult<String> {
+        let seg = encode_segment(&id)?;
+        let val = self
+            .client
+            .post_json(
+                &format!("/api/life/tasks/{seg}/archive"),
+                &json!({ "note_path": note_path }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Change a Liberado task's due date by id. An archived task is not found. This does not edit the vault."
+    )]
     async fn life_snooze_task(
         &self,
         id: String,
@@ -209,7 +245,9 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
-    #[tool(description = "List tracked habits and their current/longest streaks from Obsidian.")]
+    #[tool(
+        description = "List tracked habits and their current and longest streaks from liberado.db."
+    )]
     async fn life_list_habits(&self, date: Option<String>) -> McpResult<String> {
         let mut query = Vec::new();
         if let Some(d) = date {
@@ -224,7 +262,7 @@ impl LifeMcpServer {
     }
 
     #[tool(
-        description = "Record a daily habit check-in in Obsidian (idempotent per habit and date)."
+        description = "Record a daily habit check-in in liberado.db. The same habit and date is idempotent. The habits note is left unchanged."
     )]
     async fn life_checkin_habit(
         &self,
@@ -372,7 +410,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_server_advertises_all_13_tools_and_sends_bearer_token() {
+    async fn mcp_server_advertises_all_15_tools_and_sends_bearer_token() {
         let mock = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/life/tasks"))
@@ -397,6 +435,8 @@ mod tests {
             "life_list_tasks",
             "life_create_task",
             "life_complete_task",
+            "life_reopen_task",
+            "life_archive_task",
             "life_snooze_task",
             "life_list_reminders",
             "life_create_reminder",

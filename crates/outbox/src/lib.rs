@@ -2,7 +2,8 @@
 //!
 //! The file is `<data_dir>/liberado.db`. A `schema_meta` row leaves room for a later
 //! mailbox in the same file. Schema version 6 adds the task row and its event
-//! history beside the outbox tables. The worker is the only sender. Claim, accept,
+//! history beside the outbox tables. Schema version 7 adds habit rows and
+//! check-ins in that same file. The worker is the only sender. Claim, accept,
 //! and fail are single transactions.
 
 mod ack;
@@ -14,6 +15,7 @@ mod completions;
 pub mod copy;
 mod cursor;
 mod error;
+mod habit_record;
 mod keys;
 mod kind;
 mod migrate;
@@ -46,6 +48,7 @@ pub use completions::{
 };
 pub use copy::DigestItem;
 pub use error::Error;
+pub use habit_record::{HabitCheckin, HabitCheckinOutcome, HabitRecord};
 pub use keys::{content_id, fanout_key, key_hash_suffix, task_key};
 pub use kind::{
     DIGEST, EVENT_LIST, EVENT_START, HABIT, JOB_ERROR, REMINDER, TASK_DUE, TASK_LIST, TEST,
@@ -67,8 +70,9 @@ pub use task_line::{
     collapse_whitespace, line_is_recurring, strip_task_metadata, task_identity_key,
 };
 pub use task_record::{
-    EVENT_COMPLETE, EVENT_CREATE, EVENT_SNOOZE, EVENT_VOID, STATUS_DONE, STATUS_OPEN, TaskComplete,
-    TaskEvent, TaskImportOutcome, TaskListQuery, TaskRecord, TaskWrite,
+    EVENT_ARCHIVE, EVENT_COMPLETE, EVENT_CREATE, EVENT_SNOOZE, EVENT_VOID, STATUS_ARCHIVED,
+    STATUS_DONE, STATUS_OPEN, TaskComplete, TaskEvent, TaskImportOutcome, TaskListQuery,
+    TaskRecord, TaskWrite,
 };
 
 #[cfg(test)]

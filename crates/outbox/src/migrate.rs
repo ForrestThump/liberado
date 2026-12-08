@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 use crate::time::stamp;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 const V5_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS task_completions (
@@ -71,6 +71,23 @@ CREATE TABLE IF NOT EXISTS task_events (
     provenance TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS task_events_task ON task_events(task_id, id);
+";
+
+const V7_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS habits (
+    name_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS habit_checkins (
+    habit_key TEXT NOT NULL,
+    local_date TEXT NOT NULL,
+    note TEXT,
+    provenance TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (habit_key, local_date)
+);
 ";
 
 const V2_TABLES: &str = "
@@ -198,6 +215,13 @@ fn migrate_v4_to_v5(conn: &Connection) -> Result<()> {
 
 fn migrate_v5_to_v6(conn: &Connection) -> Result<()> {
     conn.execute_batch(V6_TABLES)?;
+    // Version 6 is the task row. Do not write SCHEMA_VERSION here.
+    set_version(conn, 6)?;
+    Ok(())
+}
+
+fn migrate_v6_to_v7(conn: &Connection) -> Result<()> {
+    conn.execute_batch(V7_TABLES)?;
     set_version(conn, SCHEMA_VERSION)?;
     Ok(())
 }
@@ -225,7 +249,11 @@ fn upgrade(conn: &Connection, version: i64) -> Result<()> {
         return upgrade(conn, 5);
     }
     if version == 5 {
-        return migrate_v5_to_v6(conn);
+        migrate_v5_to_v6(conn)?;
+        return upgrade(conn, 6);
+    }
+    if version == 6 {
+        return migrate_v6_to_v7(conn);
     }
     Err(Error::Invalid(format!(
         "unsupported liberado.db schema version {version}"
@@ -409,6 +437,7 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
         assert_eq!(sub_rows, 1);
         assert!(column_exists(&conn, "push_subscriptions", "last_sent_week").unwrap());
         assert_completion_tables(&conn);
+        assert_habit_tables(&conn);
         let handle: String = conn
             .query_row("SELECT handle FROM accounts WHERE id = 1", [], |r| r.get(0))
             .unwrap();
@@ -440,6 +469,7 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
             )
             .unwrap();
         assert_eq!(tables, 1);
+        assert_habit_tables(&conn);
     }
 
     #[test]
@@ -509,7 +539,7 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
     }
 
     #[test]
-    fn fresh_database_reaches_v6_with_task_rows_and_completion_tables() {
+    fn fresh_database_reaches_v7_with_task_and_habit_rows() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("liberado.db");
         drop(Outbox::open(&path).unwrap());
@@ -518,6 +548,7 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
         assert!(column_exists(&conn, "push_subscriptions", "last_sent_week").unwrap());
         assert_completion_tables(&conn);
         assert_task_tables(&conn);
+        assert_habit_tables(&conn);
     }
 
     #[test]
@@ -547,6 +578,47 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
             .unwrap();
         assert_eq!(text, "Call dentist");
         assert_task_tables(&conn);
+        assert_habit_tables(&conn);
+        migrate(&conn).unwrap();
+        assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn v6_database_gains_habit_rows_and_keeps_the_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("liberado.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO schema_meta(key, value) VALUES ('version', '6');",
+        )
+        .unwrap();
+        conn.execute_batch(V6_TABLES).unwrap();
+        conn.execute(
+            "INSERT INTO tasks(
+                id, text, status, source_note_path, provenance, has_stable_id,
+                created_at, updated_at
+             ) VALUES (
+                'lib-aabbccdd', 'Pay water', 'open', 'Tasks/Inbox.md', 'test', 1,
+                '2026-12-02T18:00:00Z', '2026-12-02T18:00:00Z'
+             )",
+            [],
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
+        let text: String = conn
+            .query_row(
+                "SELECT text FROM tasks WHERE id = 'lib-aabbccdd'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(text, "Pay water");
+        assert_habit_tables(&conn);
+        let habits: i64 = conn
+            .query_row("SELECT COUNT(*) FROM habits", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(habits, 0);
         migrate(&conn).unwrap();
         assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
     }
@@ -597,6 +669,7 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
             .unwrap();
         assert_eq!(week_again, "2026-11-02");
         assert_task_tables(&conn);
+        assert_habit_tables(&conn);
     }
 
     fn assert_completion_tables(conn: &Connection) {
@@ -614,5 +687,14 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
         assert!(column_exists(conn, "tasks", "recurrence").unwrap());
         assert!(table_exists(conn, "task_events").unwrap());
         assert!(column_exists(conn, "task_events", "kind").unwrap());
+    }
+
+    fn assert_habit_tables(conn: &Connection) {
+        assert!(table_exists(conn, "habits").unwrap());
+        assert!(column_exists(conn, "habits", "name_key").unwrap());
+        assert!(column_exists(conn, "habits", "name").unwrap());
+        assert!(table_exists(conn, "habit_checkins").unwrap());
+        assert!(column_exists(conn, "habit_checkins", "local_date").unwrap());
+        assert!(column_exists(conn, "habit_checkins", "note").unwrap());
     }
 }
