@@ -418,6 +418,72 @@ impl OrchestratorInfra {
     }
 }
 
+/// What every dispatched action shares: the goal being acted on, the correlation its writes are
+/// tagged with, the capabilities this run may use, and the caller's turn-budget override.
+///
+/// The four `DispatchAction` arms used to receive these as loose arguments threaded through a
+/// 235-line `match`. They are the same for all of them, so they travel together.
+struct RunScope<'a> {
+    goal: &'a str,
+    trigger_correlation: &'a str,
+    /// Pool ceiling ∩ per-run grant ∩ session grants — already narrowed (see
+    /// [`Orchestrator::effective_capabilities`]).
+    effective: &'a CapabilitySet,
+    max_turns: Option<u32>,
+}
+
+/// The `ExecuteDirect` payload, minus the fields that belong to the run rather than the action.
+struct DirectRequest {
+    seed_calls: Vec<ToolCall>,
+    relevant_mcps: Vec<String>,
+    delivery: Delivery,
+}
+
+/// The `DispatchSubagent` payload, minus the fields that belong to the run rather than the action.
+struct SubagentRequest {
+    goal: String,
+    capabilities: CapabilitySet,
+    allowed_mcps: Vec<String>,
+    success_criteria: Vec<String>,
+    correlation_id: String,
+    delivery: Delivery,
+    depth: Depth,
+}
+
+/// The `Clarify` disposition: nothing ran, and the main agent resolves it.
+fn clarify(questions: Vec<String>, what_blocked: BlockReason) -> Disposition {
+    tracing::Span::current().record("disposition", "clarify");
+    tracing::info!(?what_blocked, "dispatch resulted in clarify");
+    Disposition::Clarify {
+        questions,
+        what_blocked,
+    }
+}
+
+/// The MCPs a direct run may reach: exactly what `effective` grants, further narrowed to the ones
+/// the classifier named as relevant.
+fn scoped_mcps(effective: &CapabilitySet, relevant_mcps: &[String]) -> Vec<String> {
+    // Scope to exactly the MCPs `effective` grants — an empty allow-list means "every registered
+    // MCP" to `RuntimeFactory`/`ScopedRuntime` (the wrong sense here, same reason `ChatSessions`
+    // special-cases it for its own scoping), which would let an adaptive (non-seed) tool call
+    // reach any registered MCP regardless of what the guard pre-flight actually checked the goal
+    // against.
+    let granted: Vec<String> = effective.granted_mcps();
+    // Further narrow within that ceiling when the classifier named which MCPs are actually
+    // relevant (token-efficiency — see `DispatchTuning::narrow_direct_tools`). Never widens: only
+    // MCPs already in `granted` survive the intersection, so a hallucinated `relevant_mcps` entry
+    // (already guard-checked, but belt and suspenders here too) can't grant more than the ceiling
+    // allows.
+    if relevant_mcps.is_empty() {
+        granted
+    } else {
+        granted
+            .into_iter()
+            .filter(|name| relevant_mcps.contains(name))
+            .collect()
+    }
+}
+
 impl Orchestrator {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -860,6 +926,24 @@ impl Orchestrator {
             .await
     }
 
+    /// The capabilities this run may actually use: pool ceiling ∩ per-run grant, then any
+    /// process-lifetime session grant for this pool.
+    fn effective_capabilities(&self, capabilities: &CapabilitySet) -> CapabilitySet {
+        // Order is deliberate: `narrow` filters *self* by *other*, so nothing outside the pool
+        // can appear even if the caller passes a wider set.
+        let mut effective = self.capabilities.narrow(capabilities);
+        // Fold in any process-lifetime "Approve session" grant for this pool (see
+        // `liberado_common::session_grants`). This is applied POST-narrow on purpose: a Session tap is
+        // a *human-authorized widening* — the very capability the pool ceiling refused — so it must
+        // survive the narrowing, exactly as "Approve everywhere" survives by widening the ceiling at
+        // boot. Empty in the overwhelmingly common case (no session grants tapped). Downstream
+        // write-class guards still apply, so this can't turn into a silent write to a restricted zone.
+        for cap in liberado_common::session_grants::session_grant(&self.pool_name).capabilities {
+            effective.grant(cap);
+        }
+        effective
+    }
+
     /// [`run`](Self::run), with a caller-supplied turn cap replacing the one this run would
     /// otherwise inherit from its depth.
     ///
@@ -883,18 +967,7 @@ impl Orchestrator {
         capabilities: &CapabilitySet,
         max_turns: Option<u32>,
     ) -> Result<Disposition, OrchestratorError> {
-        // Pool ceiling ∩ per-run grant. Order is deliberate: `narrow` filters *self* by *other*, so
-        // nothing outside the pool can appear even if the caller passes a wider set.
-        let mut effective = self.capabilities.narrow(capabilities);
-        // Fold in any process-lifetime "Approve session" grant for this pool (see
-        // `liberado_common::session_grants`). This is applied POST-narrow on purpose: a Session tap is
-        // a *human-authorized widening* — the very capability the pool ceiling refused — so it must
-        // survive the narrowing, exactly as "Approve everywhere" survives by widening the ceiling at
-        // boot. Empty in the overwhelmingly common case (no session grants tapped). Downstream
-        // write-class guards still apply, so this can't turn into a silent write to a restricted zone.
-        for cap in liberado_common::session_grants::session_grant(&self.pool_name).capabilities {
-            effective.grant(cap);
-        }
+        let effective = self.effective_capabilities(capabilities);
         let action_label = decision.action.label();
         let span = tracing::info_span!(
             "orchestrate",
@@ -904,106 +977,38 @@ impl Orchestrator {
             confidence = decision.confidence,
             disposition = tracing::field::Empty,
         );
+        let scope = RunScope {
+            goal,
+            trigger_correlation,
+            effective: &effective,
+            max_turns,
+        };
         async {
             match decision.action {
                 DispatchAction::Clarify {
                     questions,
                     what_blocked,
-                } => {
-                    tracing::Span::current().record("disposition", "clarify");
-                    tracing::info!(?what_blocked, "dispatch resulted in clarify");
-                    Ok(Disposition::Clarify {
-                        questions,
-                        what_blocked,
-                    })
-                }
+                } => Ok(clarify(questions, what_blocked)),
 
                 DispatchAction::Propose {
                     proposed_action,
                     rationale,
-                } => {
-                    // One proposal per trigger (v1): id == correlation == the triggering event, so
-                    // the artifact is idempotent in the trigger and reuses the trigger's
-                    // correlation when later executed. No vault write here — the daemon persists it.
-                    let mut proposal = Proposal::pending(
-                        trigger_correlation,
-                        trigger_correlation,
-                        self.source.clone(),
-                        proposed_action,
-                        rationale,
-                    );
-                    proposal.pool = Some(self.pool_name.clone());
-                    let proposal = self.signer.sign(proposal);
-                    tracing::Span::current().record("disposition", "proposed");
-                    tracing::info!(proposal_id = %proposal.id, "dispatch resulted in a proposal");
-                    Ok(Disposition::Propose(proposal))
-                }
+                } => Ok(self.propose(&scope, proposed_action, rationale)),
 
                 DispatchAction::ExecuteDirect {
                     seed_calls,
                     relevant_mcps,
                     delivery,
                 } => {
-                    // The direct path has no `Depth` to select a budget from — it is always the
-                    // shallow one — so the override is applied here rather than in `budget_for`.
-                    let direct_budget = self.effective_budget(&self.direct_budget, max_turns);
-                    // Scope to exactly the MCPs `effective` grants — an empty allow-list means
-                    // "every registered MCP" to `RuntimeFactory`/`ScopedRuntime` (the wrong sense
-                    // here, same reason `ChatSessions` special-cases it for its own scoping), which
-                    // would let an adaptive (non-seed) tool call reach any registered MCP regardless
-                    // of what the guard pre-flight actually checked the goal against.
-                    let granted: Vec<String> = effective.granted_mcps();
-                    // Further narrow within that ceiling when the classifier named which MCPs are
-                    // actually relevant (token-efficiency — see `DispatchTuning::narrow_direct_tools`).
-                    // Never widens: only MCPs already in `granted` survive the intersection, so a
-                    // hallucinated `relevant_mcps` entry (already guard-checked, but belt and
-                    // suspenders here too) can't grant more than the ceiling allows.
-                    let allowed_mcps: Vec<String> = if relevant_mcps.is_empty() {
-                        granted
-                    } else {
-                        granted
-                            .into_iter()
-                            .filter(|name| relevant_mcps.contains(name))
-                            .collect()
-                    };
-                    // Same `research` derivation as the DispatchSubagent arm: whether every MCP
-                    // this dispatch can reach is read-only. Used to decide whether the output
-                    // contract asks for a relayable summary (chat delegate) or nothing (action).
-                    let research = self.delivery_consequence_ok(&allowed_mcps);
-                    let mut instructions = DIRECT_INSTRUCTIONS.to_string();
-                    instructions.push_str(&self.output_contract(
-                        &delivery,
-                        &allowed_mcps,
-                        research,
-                    ));
-                    tracing::info!(
-                        seed_count = seed_calls.len(),
-                        allowed_mcps = allowed_mcps.len(),
-                        research,
-                        delivery = delivery.label(),
-                        "building execute-direct task"
-                    );
-                    let task = Task::new(instructions, goal).with_seed(seed_calls);
-                    let mut report = if allowed_mcps.is_empty() {
-                        self.execute(&direct_budget, &NoMcpRuntime, task).await?
-                    } else {
-                        let provenance =
-                            WriteProvenance::agent(self.source.clone(), trigger_correlation);
-                        let runtime = self.factory.runtime_for(&allowed_mcps, provenance).await?;
-                        let (runtime, deferral) =
-                            self.gate(runtime, effective.clone(), goal, trigger_correlation);
-                        Self::instrument_catalog(&allowed_mcps, &*runtime);
-                        let mut report = self.execute(&direct_budget, &*runtime, task).await?;
-                        // If the gate deferred a call to the human out-of-band mid-run, mark it so a
-                        // chat surface can drop the redundant reply (Gap 2).
-                        report.deferred_to_human = deferred_flag_of(&deferral);
-                        report
-                    };
-                    self.deliver(&mut report, &delivery, &allowed_mcps, trigger_correlation)
-                        .await?;
-                    tracing::Span::current().record("disposition", "reported");
-                    tracing::info!(outcome = ?report.outcome, "execute-direct completed");
-                    Ok(Disposition::Reported(report))
+                    self.execute_direct(
+                        &scope,
+                        DirectRequest {
+                            seed_calls,
+                            relevant_mcps,
+                            delivery,
+                        },
+                    )
+                    .await
                 }
 
                 DispatchAction::DispatchSubagent {
@@ -1016,99 +1021,213 @@ impl Orchestrator {
                     depth,
                     ..
                 } => {
-                    let provenance = WriteProvenance::agent(self.source.clone(), &correlation_id);
-                    let runtime = self.factory.runtime_for(&allowed_mcps, provenance).await?;
-                    // Decision 4: authority only shrinks. Classifier never emits `capabilities`
-                    // (empty default); derive the gate from effective ∩ allowed_mcps so the risk
-                    // gate matches the scoped tool catalog — not an empty set that blocks every MCP.
-                    let gate_capabilities =
-                        subagent_gate_capabilities(&effective, &decision_caps, &allowed_mcps);
-                    let (runtime, deferral) = self.gate(
-                        runtime,
-                        gate_capabilities,
-                        subgoal.as_str(),
-                        correlation_id.as_str(),
-                    );
-                    Self::instrument_catalog(&allowed_mcps, &*runtime);
-                    // Research = a subagent that can only read. Derived rather than declared:
-                    // the classifier has no task-type field, but "every MCP it may touch is
-                    // read_only" is exactly the property that matters here — such a run cannot
-                    // leave anything half-written, so returning what it gathered is always safe,
-                    // and gathering is the work that benefits from a long budget.
-                    // Depth decides the budget; consequence decides salvage. These used to be one
-                    // predicate (`is_read_only_dispatch`) and the conflation is what made a
-                    // deep-research goal that merely *mentioned* the vault run on 8 turns and fail.
-                    let budget = self.effective_budget(self.budget_for(depth), max_turns);
-                    let budget = &budget;
-                    // Salvageable = nothing irreversible could have happened, so returning partial
-                    // findings is safe and honest. That is a consequence question, not a depth one —
-                    // and deliberately still inferred: it is a safety property, not a preference,
-                    // and so not a model's to declare.
-                    let research = self.delivery_consequence_ok(&allowed_mcps);
-                    tracing::debug!(
-                        subagents = allowed_mcps.len(),
-                        criteria = success_criteria.len(),
-                        research,
-                        max_turns = budget.max_turns,
-                        "building subagent task"
-                    );
-                    // Search is the one place where varied arguments are the *work*: two
-                    // different queries read as near-duplicates by a bag-of-words comparison, and
-                    // a live research run was stopped three times for exactly that. Research
-                    // therefore judges repeats byte-exactly — re-running the same query is still
-                    // thrash and still trips the guard.
-                    // Decided before the run, deliberately: a subagent whose report will be filed
-                    // verbatim has to be told so up front, or it writes a status line and waits to
-                    // author the document with a tool it was never given (see `delivery_directive`).
-                    let mut instructions = SUBAGENT_PREAMBLE.to_string();
-                    instructions.push_str(&self.output_contract(
-                        &delivery,
-                        &allowed_mcps,
-                        research,
-                    ));
-                    if !success_criteria.is_empty() {
-                        instructions.push_str(&format!(
-                            "\n\nYou are done when:\n{}",
-                            format_success_criteria(&success_criteria)
-                        ));
-                    }
-                    let task = Task::new(instructions, subgoal)
-                        .salvageable(research)
-                        // Exact matching for deep work: varied search queries read as
-                        // near-duplicates to a bag-of-words comparison, and a live research run was
-                        // stopped three times for exactly that.
-                        .loop_profile(if depth == Depth::Deep {
-                            LoopProfile::exact()
-                        } else {
-                            LoopProfile::semantic()
-                        });
-                    // At info, not debug: with the budget as the only other signal, a research
-                    // misclassification was previously invisible without raising the log level.
-                    tracing::info!(
-                        depth = depth.label(),
-                        salvageable = research,
-                        max_turns = budget.max_turns,
-                        mcps = allowed_mcps.len(),
-                        delivery = delivery.label(),
-                        "dispatching subagent"
-                    );
-                    let mut report =
-                        Self::execute_with(self.subagent_provider.clone(), budget, &*runtime, task)
-                            .await?;
-                    // Out-of-band deferral mid-run → mark it so a chat surface drops the redundant
-                    // reply (Gap 2). This is the primary path for a delegated subagent's permission
-                    // request bubbling up through `delegate`.
-                    report.deferred_to_human = deferred_flag_of(&deferral);
-                    self.deliver(&mut report, &delivery, &allowed_mcps, &correlation_id)
-                        .await?;
-                    tracing::Span::current().record("disposition", "reported");
-                    tracing::info!(outcome = ?report.outcome, "subagent dispatch completed");
-                    Ok(Disposition::Reported(report))
+                    self.dispatch_subagent(
+                        &scope,
+                        SubagentRequest {
+                            goal: subgoal,
+                            capabilities: decision_caps,
+                            allowed_mcps,
+                            success_criteria,
+                            correlation_id,
+                            delivery,
+                            depth,
+                        },
+                    )
+                    .await
                 }
             }
         }
         .instrument(span)
         .await
+    }
+
+    /// Build and sign the proposal a high-consequence action was downgraded to. The orchestrator
+    /// only builds the artifact; the daemon persists it.
+    fn propose(
+        &self,
+        scope: &RunScope<'_>,
+        proposed_action: ProposedAction,
+        rationale: String,
+    ) -> Disposition {
+        // One proposal per trigger (v1): id == correlation == the triggering event, so the
+        // artifact is idempotent in the trigger and reuses the trigger's correlation when later
+        // executed. No vault write here — the daemon persists it.
+        let mut proposal = Proposal::pending(
+            scope.trigger_correlation,
+            scope.trigger_correlation,
+            self.source.clone(),
+            proposed_action,
+            rationale,
+        );
+        proposal.pool = Some(self.pool_name.clone());
+        let proposal = self.signer.sign(proposal);
+        tracing::Span::current().record("disposition", "proposed");
+        tracing::info!(proposal_id = %proposal.id, "dispatch resulted in a proposal");
+        Disposition::Propose(proposal)
+    }
+
+    /// Run an `ExecuteDirect` decision: the executor's adaptive loop on the shallow budget, over
+    /// exactly the MCPs this run grants.
+    async fn execute_direct(
+        &self,
+        scope: &RunScope<'_>,
+        request: DirectRequest,
+    ) -> Result<Disposition, OrchestratorError> {
+        // The direct path has no `Depth` to select a budget from — it is always the shallow one —
+        // so the override is applied here rather than in `budget_for`.
+        let direct_budget = self.effective_budget(&self.direct_budget, scope.max_turns);
+        let allowed_mcps = scoped_mcps(scope.effective, &request.relevant_mcps);
+        // Same `research` derivation as the DispatchSubagent arm: whether every MCP this dispatch
+        // can reach is read-only. Used to decide whether the output contract asks for a relayable
+        // summary (chat delegate) or nothing (action).
+        let research = self.delivery_consequence_ok(&allowed_mcps);
+        let mut instructions = DIRECT_INSTRUCTIONS.to_string();
+        instructions.push_str(&self.output_contract(&request.delivery, &allowed_mcps, research));
+        tracing::info!(
+            seed_count = request.seed_calls.len(),
+            allowed_mcps = allowed_mcps.len(),
+            research,
+            delivery = request.delivery.label(),
+            "building execute-direct task"
+        );
+        let task = Task::new(instructions, scope.goal).with_seed(request.seed_calls);
+        let mut report = if allowed_mcps.is_empty() {
+            self.execute(&direct_budget, &NoMcpRuntime, task).await?
+        } else {
+            let provenance = WriteProvenance::agent(self.source.clone(), scope.trigger_correlation);
+            let runtime = self.factory.runtime_for(&allowed_mcps, provenance).await?;
+            let (runtime, deferral) = self.gate(
+                runtime,
+                scope.effective.clone(),
+                scope.goal,
+                scope.trigger_correlation,
+            );
+            Self::instrument_catalog(&allowed_mcps, &*runtime);
+            let mut report = self.execute(&direct_budget, &*runtime, task).await?;
+            // If the gate deferred a call to the human out-of-band mid-run, mark it so a chat
+            // surface can drop the redundant reply (Gap 2).
+            report.deferred_to_human = deferred_flag_of(&deferral);
+            report
+        };
+        self.deliver(
+            &mut report,
+            &request.delivery,
+            &allowed_mcps,
+            scope.trigger_correlation,
+        )
+        .await?;
+        tracing::Span::current().record("disposition", "reported");
+        tracing::info!(outcome = ?report.outcome, "execute-direct completed");
+        Ok(Disposition::Reported(report))
+    }
+
+    /// Run a `DispatchSubagent` decision: a narrowly-scoped subagent over a runtime gated to what
+    /// this run actually grants.
+    async fn dispatch_subagent(
+        &self,
+        scope: &RunScope<'_>,
+        request: SubagentRequest,
+    ) -> Result<Disposition, OrchestratorError> {
+        let provenance = WriteProvenance::agent(self.source.clone(), &request.correlation_id);
+        let runtime = self
+            .factory
+            .runtime_for(&request.allowed_mcps, provenance)
+            .await?;
+        // Decision 4: authority only shrinks. Classifier never emits `capabilities`
+        // (empty default); derive the gate from effective ∩ allowed_mcps so the risk
+        // gate matches the scoped tool catalog — not an empty set that blocks every MCP.
+        let gate_capabilities = subagent_gate_capabilities(
+            scope.effective,
+            &request.capabilities,
+            &request.allowed_mcps,
+        );
+        let (runtime, deferral) = self.gate(
+            runtime,
+            gate_capabilities,
+            request.goal.as_str(),
+            request.correlation_id.as_str(),
+        );
+        Self::instrument_catalog(&request.allowed_mcps, &*runtime);
+        // Research = a subagent that can only read. Derived rather than declared:
+        // the classifier has no task-type field, but "every MCP it may touch is
+        // read_only" is exactly the property that matters here — such a run cannot
+        // leave anything half-written, so returning what it gathered is always safe,
+        // and gathering is the work that benefits from a long budget.
+        // Depth decides the budget; consequence decides salvage. These used to be one
+        // predicate (`is_read_only_dispatch`) and the conflation is what made a
+        // deep-research goal that merely *mentioned* the vault run on 8 turns and fail.
+        let budget = self.effective_budget(self.budget_for(request.depth), scope.max_turns);
+        let budget = &budget;
+        // Salvageable = nothing irreversible could have happened, so returning partial
+        // findings is safe and honest. That is a consequence question, not a depth one —
+        // and deliberately still inferred: it is a safety property, not a preference,
+        // and so not a model's to declare.
+        let research = self.delivery_consequence_ok(&request.allowed_mcps);
+        let task = self.subagent_task(&request, research, budget.max_turns);
+        // At info, not debug: with the budget as the only other signal, a research
+        // misclassification was previously invisible without raising the log level.
+        tracing::info!(
+            depth = request.depth.label(),
+            salvageable = research,
+            max_turns = budget.max_turns,
+            mcps = request.allowed_mcps.len(),
+            delivery = request.delivery.label(),
+            "dispatching subagent"
+        );
+        let mut report =
+            Self::execute_with(self.subagent_provider.clone(), budget, &*runtime, task).await?;
+        // Out-of-band deferral mid-run → mark it so a chat surface drops the redundant
+        // reply (Gap 2). This is the primary path for a delegated subagent's permission
+        // request bubbling up through `delegate`.
+        report.deferred_to_human = deferred_flag_of(&deferral);
+        self.deliver(
+            &mut report,
+            &request.delivery,
+            &request.allowed_mcps,
+            &request.correlation_id,
+        )
+        .await?;
+        tracing::Span::current().record("disposition", "reported");
+        tracing::info!(outcome = ?report.outcome, "subagent dispatch completed");
+        Ok(Disposition::Reported(report))
+    }
+
+    /// The task a subagent runs: preamble, output contract, success criteria, and the loop
+    /// profile its depth selects.
+    ///
+    /// Built before the run on purpose. A subagent whose report will be filed verbatim has to be
+    /// told so up front, or it writes a status line and waits to author the document with a tool
+    /// it was never given (see `delivery_directive`). Deep work has to be told, before the first
+    /// call, to judge repeats byte-exactly: two different search queries read as near-duplicates
+    /// to a bag-of-words comparison, and a live research run was stopped three times for that.
+    /// Re-running the same query is still thrash and still trips the guard.
+    fn subagent_task(&self, request: &SubagentRequest, research: bool, max_turns: u32) -> Task {
+        tracing::debug!(
+            subagents = request.allowed_mcps.len(),
+            criteria = request.success_criteria.len(),
+            research,
+            max_turns,
+            "building subagent task"
+        );
+        let mut instructions = SUBAGENT_PREAMBLE.to_string();
+        instructions.push_str(&self.output_contract(
+            &request.delivery,
+            &request.allowed_mcps,
+            research,
+        ));
+        if !request.success_criteria.is_empty() {
+            instructions.push_str(&format!(
+                "\n\nYou are done when:\n{}",
+                format_success_criteria(&request.success_criteria)
+            ));
+        }
+        Task::new(instructions, request.goal.clone())
+            .salvageable(research)
+            .loop_profile(if request.depth == Depth::Deep {
+                LoopProfile::exact()
+            } else {
+                LoopProfile::semantic()
+            })
     }
 
     /// Execute an APPROVED proposal's action — approval is the authorization, so this bypasses the

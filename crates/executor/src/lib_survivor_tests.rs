@@ -105,25 +105,17 @@ fn cycle_remove_strips_every_cycling_tool_and_grants_one_bonus() {
     };
     let mut tools = vec![tool("a"), tool("b"), tool("c")];
     let mut messages: Vec<Message> = Vec::new();
-    let mut bonus_granted = false;
-    let mut max_turns = 30;
+    let mut state = LoopState::new(30, empty_usage_policy());
 
-    cycle_remove(
-        4,
-        &mut tools,
-        &mut messages,
-        &mut bonus_granted,
-        &mut max_turns,
-        &["b".to_string()],
-    );
+    cycle_remove(4, &mut state, &mut tools, &mut messages, &["b".to_string()]);
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         vec!["a", "c"],
         "every cycling tool goes"
     );
     assert!(!messages.is_empty());
-    assert!(bonus_granted);
-    assert_eq!(max_turns, 32, "the one-time recovery top-up is +2");
+    assert!(state.bonus_granted);
+    assert_eq!(state.max_turns, 32, "the one-time recovery top-up is +2");
 }
 
 #[test]
@@ -151,15 +143,47 @@ fn cycle_give_up_refuses_the_cycling_set() {
 
 #[test]
 fn the_recovery_bonus_is_granted_once() {
-    let mut granted = false;
-    let mut max_turns = 10;
-    grant_recovery_bonus(&mut granted, &mut max_turns);
-    assert!(granted);
-    assert_eq!(max_turns, 10 + DOOM_LOOP_RECOVERY_BONUS_TURNS);
+    let mut state = LoopState::new(10, empty_usage_policy());
+    grant_recovery_bonus(&mut state);
+    assert!(state.bonus_granted);
+    assert_eq!(state.max_turns, 10 + DOOM_LOOP_RECOVERY_BONUS_TURNS);
 
     // A second escalation must not stack the bonus.
-    grant_recovery_bonus(&mut granted, &mut max_turns);
-    assert_eq!(max_turns, 10 + DOOM_LOOP_RECOVERY_BONUS_TURNS);
+    grant_recovery_bonus(&mut state);
+    assert_eq!(state.max_turns, 10 + DOOM_LOOP_RECOVERY_BONUS_TURNS);
+}
+
+/// A turn that trips both guards escalates the doom ladder only.
+///
+/// The loop this replaced escalated the doom hit and continued, so the cycle ladder never struck
+/// on that turn. Merging or reordering the two checks would spend one rung of each ladder at once
+/// — which is the same failure `LoopGuard`'s doc comment describes for a shared counter: the
+/// mechanism that detected *second* silently skips its own nudge step.
+#[test]
+fn a_turn_that_trips_both_guards_escalates_only_the_doom_ladder() {
+    let tool = |name: &str| ToolDef {
+        name: name.into(),
+        description: String::new(),
+        parameters: json!({}),
+    };
+    let mut tools = vec![tool("a"), tool("b")];
+    let mut messages: Vec<Message> = Vec::new();
+    let mut state = LoopState::new(8, empty_usage_policy());
+    let hits = GuardHits {
+        doom: Some("a".to_string()),
+        cycle: Some(vec!["a".to_string(), "b".to_string()]),
+    };
+
+    escalate_hits(3, &hits, &mut state, &mut tools, &mut messages);
+
+    assert_eq!(
+        state.doom_guard.strikes, 1,
+        "the doom ladder takes its first rung"
+    );
+    assert_eq!(
+        state.cycle_guard.strikes, 0,
+        "the cycle ladder must not strike on a turn the doom ladder already claimed"
+    );
 }
 
 // ── request observation ─────────────────────────────────────────────────────
@@ -328,9 +352,7 @@ async fn the_wrap_up_reserve_sets_max_turns_to_turn_plus_two() {
         salvageable: true,
         loop_profile: LoopProfile::semantic(),
     };
-    let mut wrapping_up = false;
     // Already past the cap: the reserve fires on the step that notices it.
-    let mut max_turns = 5_u32;
     let mut tools = vec![
         ToolDef {
             name: "read_file".into(),
@@ -344,26 +366,19 @@ async fn the_wrap_up_reserve_sets_max_turns_to_turn_plus_two() {
         },
     ];
     let mut messages: Vec<Message> = Vec::new();
-    let usage = ResourceUsage {
+    let mut state = LoopState::new(5, policy);
+    state.turn = 6;
+    state.usage = ResourceUsage {
         turns: 6,
         elapsed: std::time::Duration::ZERO,
         tokens: 0,
     };
 
-    let exhausted = executor.exhaustion_step(
-        6,
-        &usage,
-        Mode::Report,
-        &policy,
-        &mut wrapping_up,
-        &mut max_turns,
-        &mut tools,
-        &mut messages,
-    );
+    let exhausted = executor.exhaustion_step(&mut state, Mode::Report, &mut tools, &mut messages);
     assert_eq!(exhausted, None, "a salvageable run gets its reserve");
-    assert!(wrapping_up);
+    assert!(state.wrapping_up);
     // turn + WRAP_UP_TURNS - 1 == 6 + 3 - 1
-    assert_eq!(max_turns, 8, "{max_turns}");
+    assert_eq!(state.max_turns, 8, "{}", state.max_turns);
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         vec![SUBMIT_REPORT_TOOL],
@@ -438,52 +453,32 @@ async fn repeat_call_counting_sees_identity_not_mere_presence() {
     let runtime = ScriptedRuntime::new(&["read_file"], vec!["one".into(), "two".into()]);
     let a = read_call("c1", json!({"path": "same.md"}));
     let mut messages: Vec<Message> = Vec::new();
-    let mut history: Vec<(String, serde_json::Value, String)> = Vec::new();
-    let mut repeat_calls = 0usize;
-    let mut doom_hit: Option<String> = None;
-    let mut cycle_hit: Option<Vec<String>> = None;
+    let mut state = LoopState::new(4, policy);
+    let mut hits = GuardHits::default();
     let reads = [&a, &a];
     executor
-        .run_reads(
-            1,
-            &reads,
-            &runtime,
-            &mut messages,
-            &mut history,
-            &mut repeat_calls,
-            &mut doom_hit,
-            &mut cycle_hit,
-            &policy,
-        )
+        .run_reads(1, &reads, &runtime, &mut messages, &mut state, &mut hits)
         .await;
     assert_eq!(
-        repeat_calls, 1,
-        "the second identical call repeats: {history:?}"
+        state.repeat_calls, 1,
+        "the second identical call repeats: {:?}",
+        state.call_history
     );
 
     // Distinct arguments never count.
     let b1 = read_call("c2", json!({"path": "x.md"}));
     let b2 = read_call("c3", json!({"path": "y.md"}));
     let runtime = ScriptedRuntime::new(&["read_file"], vec!["x body".into(), "y body".into()]);
-    let mut repeat_calls = 0usize;
-    let mut history = Vec::new();
+    let mut state = LoopState::new(4, policy);
+    let mut hits = GuardHits::default();
     let reads = [&b1, &b2];
     executor
-        .run_reads(
-            2,
-            &reads,
-            &runtime,
-            &mut messages,
-            &mut history,
-            &mut repeat_calls,
-            &mut doom_hit,
-            &mut cycle_hit,
-            &policy,
-        )
+        .run_reads(2, &reads, &runtime, &mut messages, &mut state, &mut hits)
         .await;
     assert_eq!(
-        repeat_calls, 0,
-        "distinct calls are not repeats even though names match: {history:?}"
+        state.repeat_calls, 0,
+        "distinct calls are not repeats even though names match: {:?}",
+        state.call_history
     );
 }
 
@@ -501,23 +496,11 @@ async fn read_results_record_ok_true_for_success() {
 
     let c = read_call("c1", json!({"path": "a.md"}));
     let mut messages: Vec<Message> = Vec::new();
-    let mut history = Vec::new();
-    let mut repeat_calls = 0usize;
-    let mut doom_hit = None;
-    let mut cycle_hit = None;
+    let mut state = LoopState::new(4, policy);
+    let mut hits = GuardHits::default();
     let reads = [&c];
     executor
-        .run_reads(
-            0,
-            &reads,
-            &runtime,
-            &mut messages,
-            &mut history,
-            &mut repeat_calls,
-            &mut doom_hit,
-            &mut cycle_hit,
-            &policy,
-        )
+        .run_reads(0, &reads, &runtime, &mut messages, &mut state, &mut hits)
         .await;
 
     let result = read_events(&mvl_path)
@@ -543,26 +526,14 @@ async fn write_results_record_ok_true_and_repeats_are_counted() {
         arguments: json!({"path": "same.md", "content": "x"}),
     };
     let mut messages: Vec<Message> = Vec::new();
-    let mut history = Vec::new();
-    let mut repeat_calls = 0usize;
-    let mut doom_hit = None;
-    let mut cycle_hit = None;
+    let mut state = LoopState::new(4, policy);
+    let mut hits = GuardHits::default();
     let writes = [&w, &w];
     executor
-        .run_writes(
-            1,
-            &writes,
-            &runtime,
-            &mut messages,
-            &mut history,
-            &mut repeat_calls,
-            &mut doom_hit,
-            &mut cycle_hit,
-            &policy,
-        )
+        .run_writes(1, &writes, &runtime, &mut messages, &mut state, &mut hits)
         .await;
 
-    assert_eq!(repeat_calls, 1, "{history:?}");
+    assert_eq!(state.repeat_calls, 1, "{:?}", state.call_history);
     let result = read_events(&mvl_path)
         .into_iter()
         .find(|e| e["type"] == "tool_result")
