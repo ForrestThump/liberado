@@ -281,6 +281,30 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
+    #[tool(
+        description = "List completion dates for one habit from liberado.db. The date window is inclusive. An unknown habit is not found."
+    )]
+    async fn life_habit_history(
+        &self,
+        habit: String,
+        from: Option<String>,
+        to: Option<String>,
+    ) -> McpResult<String> {
+        let mut query = vec![("habit", habit)];
+        if let Some(start) = from {
+            query.push(("from", start));
+        }
+        if let Some(end) = to {
+            query.push(("to", end));
+        }
+        let val = self
+            .client
+            .get_json("/api/life/habits/history", &query)
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
     #[tool(description = "List upcoming Full Calendar events from the Obsidian vault.")]
     async fn life_list_events(
         &self,
@@ -395,7 +419,7 @@ mod tests {
     use super::*;
     use client::resolve_api_base;
     use turbomcp::prelude::McpTestClient;
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
@@ -410,7 +434,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_server_advertises_all_15_tools_and_sends_bearer_token() {
+    async fn mcp_server_advertises_all_16_tools_and_sends_bearer_token() {
         let mock = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/life/tasks"))
@@ -443,6 +467,7 @@ mod tests {
             "life_snooze_reminder",
             "life_list_habits",
             "life_checkin_habit",
+            "life_habit_history",
             "life_list_events",
             "life_create_event",
             "life_read_daily_note",
@@ -454,6 +479,40 @@ mod tests {
         let res = mcp.call_tool("life_list_tasks", json!({})).await.unwrap();
         let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
         assert_eq!(body[0]["id"], "lib-12345678");
+    }
+
+    #[tokio::test]
+    async fn habit_history_tool_calls_the_history_route() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/life/habits/history"))
+            .and(query_param("habit", "Morning Walk"))
+            .and(query_param("from", "2026-12-01"))
+            .and(query_param("to", "2026-12-02"))
+            .and(header("authorization", "Bearer test-life-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "habit": "Morning Walk",
+                "completions": [{
+                    "date": "2026-12-01",
+                    "recorded_at": "2026-12-02T18:00:00Z"
+                }]
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+
+        let client = LifeClient::new(mock.uri(), Some("test-life-token".into())).unwrap();
+        let mcp = McpTestClient::new(LifeMcpServer::from_client(client));
+        let res = mcp
+            .call_tool(
+                "life_habit_history",
+                json!({ "habit": "Morning Walk", "from": "2026-12-01", "to": "2026-12-02" }),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
+        assert_eq!(body["habit"], "Morning Walk");
+        assert_eq!(body["completions"][0]["date"], "2026-12-01");
     }
 
     #[test]

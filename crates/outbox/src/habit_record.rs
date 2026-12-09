@@ -33,6 +33,24 @@ pub struct HabitCheckinOutcome {
     pub record: HabitRecord,
 }
 
+/// One stored completion day, including the time the row was first written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitCompletionRow {
+    pub date: String,
+    pub note: Option<String>,
+    pub recorded_at: String,
+}
+
+/// One habit and the completion days in an inclusive local-date window.
+///
+/// `completions` is oldest date first. An empty window is an empty list.
+/// The habit name is the stored spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitHistoryRow {
+    pub name: String,
+    pub completions: Vec<HabitCompletionRow>,
+}
+
 impl Outbox {
     /// Insert a check-in for `name` on `date`.
     ///
@@ -68,6 +86,37 @@ impl Outbox {
         let conn = self.lock();
         list_on(&conn)
     }
+
+    /// Completion days for one habit.
+    ///
+    /// The name match is ASCII case-insensitive. `Ok(None)` means no such habit.
+    /// `from` and `to` are inclusive `YYYY-MM-DD` bounds. Either bound may be
+    /// omitted. A window with no days returns the habit and an empty list.
+    pub fn habit_history(
+        &self,
+        name: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Option<HabitHistoryRow>> {
+        let name = validate_name(name)?;
+        let from = optional_date(from)?;
+        let to = optional_date(to)?;
+        if let (Some(start), Some(end)) = (&from, &to)
+            && start > end
+        {
+            return Err(Error::Invalid("from must be on or before to".into()));
+        }
+        let key = habit_key(&name);
+        let conn = self.lock();
+        let Some(stored) = stored_name(&conn, &key)? else {
+            return Ok(None);
+        };
+        let completions = completions_between(&conn, &key, from.as_deref(), to.as_deref())?;
+        Ok(Some(HabitHistoryRow {
+            name: stored,
+            completions,
+        }))
+    }
 }
 
 fn validate_name(raw: &str) -> Result<String> {
@@ -78,6 +127,10 @@ fn validate_name(raw: &str) -> Result<String> {
         ));
     }
     Ok(name.to_string())
+}
+
+fn optional_date(raw: Option<&str>) -> Result<Option<String>> {
+    raw.map(validate_date).transpose()
 }
 
 fn validate_date(raw: &str) -> Result<String> {
@@ -225,6 +278,42 @@ fn read_checkin(row: &rusqlite::Row<'_>) -> rusqlite::Result<HabitCheckin> {
     })
 }
 
+fn stored_name(conn: &Connection, key: &str) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT name FROM habits WHERE name_key = ?1",
+        [key],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+fn completions_between(
+    conn: &Connection,
+    key: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<Vec<HabitCompletionRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT local_date, note, created_at FROM habit_checkins
+         WHERE habit_key = ?1
+           AND (?2 IS NULL OR local_date >= ?2)
+           AND (?3 IS NULL OR local_date <= ?3)
+         ORDER BY local_date",
+    )?;
+    let rows = stmt.query_map(params![key, from, to], read_completion)?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+fn read_completion(row: &rusqlite::Row<'_>) -> rusqlite::Result<HabitCompletionRow> {
+    Ok(HabitCompletionRow {
+        date: row.get(0)?,
+        note: row.get(1)?,
+        recorded_at: row.get(2)?,
+    })
+}
+
 fn list_on(conn: &Connection) -> Result<Vec<HabitRecord>> {
     let mut stmt = conn.prepare(
         "SELECT h.name, c.local_date, c.note
@@ -329,5 +418,65 @@ mod tests {
         assert_eq!(rows[0].checkins[0].date, "2026-11-28");
         assert_eq!(rows[0].checkins[1].date, "2026-11-29");
         assert!(rows[0].checkins[1].note.is_none());
+    }
+
+    #[test]
+    fn habit_history_is_one_habit_and_keeps_the_inclusive_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+        let when = stamp(at());
+        outbox
+            .check_in_habit("Morning Walk", "2026-11-29", None, at(), "test")
+            .unwrap();
+        outbox
+            .check_in_habit("Morning Walk", "2026-11-28", Some("brisk"), at(), "test")
+            .unwrap();
+        outbox
+            .check_in_habit("Read", "2026-11-28", Some("chapter"), at(), "test")
+            .unwrap();
+
+        assert!(outbox.habit_history("Swim", None, None).unwrap().is_none());
+        assert!(
+            outbox
+                .habit_history("Morning Walk", Some("2026-11-29"), Some("2026-11-28"))
+                .is_err()
+        );
+        assert!(
+            outbox
+                .habit_history("Morning Walk", Some("yesterday"), None)
+                .is_err()
+        );
+
+        let all = outbox
+            .habit_history("morning walk", None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(all.name, "Morning Walk");
+        assert_eq!(all.completions.len(), 2);
+        assert_eq!(all.completions[0].date, "2026-11-28");
+        assert_eq!(all.completions[0].note.as_deref(), Some("brisk"));
+        assert_eq!(all.completions[0].recorded_at, when);
+        assert_eq!(all.completions[1].date, "2026-11-29");
+        assert!(all.completions[1].note.is_none());
+
+        let one_day = outbox
+            .habit_history("Morning Walk", Some("2026-11-28"), Some("2026-11-28"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(one_day.completions.len(), 1);
+        assert_eq!(one_day.completions[0].date, "2026-11-28");
+
+        let both = outbox
+            .habit_history("Morning Walk", Some("2026-11-28"), Some("2026-11-29"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(both.completions.len(), 2);
+
+        let none = outbox
+            .habit_history("Morning Walk", Some("2026-11-30"), Some("2026-11-30"))
+            .unwrap()
+            .unwrap();
+        assert!(none.completions.is_empty());
+        assert_eq!(none.name, "Morning Walk");
     }
 }
