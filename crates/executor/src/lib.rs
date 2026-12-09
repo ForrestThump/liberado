@@ -414,6 +414,147 @@ enum Mode {
     Conversational,
 }
 
+/// Everything one run mutates from turn to turn.
+///
+/// These were twelve locals inside `run_loop`, each carrying a paragraph explaining why it
+/// existed — the tell that a set of flags was doing the work a type should do. Grouped, a step
+/// takes the run instead of a slice of it, and the field name says what the flag meant.
+struct LoopState {
+    /// Turns started so far; `usage.turns` mirrors it for the budget checks.
+    turn: u32,
+    usage: ResourceUsage,
+    /// Start of the run, on the same clock the elapsed check reads — see `begin_turn`.
+    run_started: std::time::Instant,
+    /// The loop's own mechanical bound, which drives the iteration itself. Mutable because the
+    /// guard escalation can grant its one-time top-up ([`DOOM_LOOP_RECOVERY_BONUS_TURNS`]) and
+    /// the wrap-up reserve can extend it. Distinct from `usage`/extra limits: those are
+    /// additional, independently-checked bounds layered on top.
+    max_turns: u32,
+    /// Caps the recovery top-up to once per run.
+    bonus_granted: bool,
+    /// Set once the wrap-up reserve is granted. Also latches it: the second exhaustion ends the
+    /// run for real.
+    wrapping_up: bool,
+    /// Report mode nudges once toward `submit_report` before wrapping prose as a report.
+    nudged: bool,
+    /// (tool name, arguments, result) of every real invocation, in call order, across the whole
+    /// run — not just within one turn, since the doom loop this guards against spans turns. The
+    /// result rides along so a budget-exhaustion report can show what actually happened instead
+    /// of a bare "ran out of turns".
+    call_history: Vec<(String, serde_json::Value, String)>,
+    /// How many tool calls were byte-exact repeats of an earlier one in this run. Tallied at the
+    /// tool boundary rather than at call time so the count survives every exit path (including
+    /// the guard escalations) without extra plumbing.
+    repeat_calls: usize,
+    /// How much of `repeat_calls` has already been journaled, so each latency event carries only
+    /// its own share.
+    reported_repeats: usize,
+    /// Malformed `submit_report` arguments handed back to the model for correction. Run-scoped,
+    /// so the bound is total rather than per turn.
+    malformed_reports: u32,
+    /// One escalation ladder per mechanism — see [`LoopGuard`] for why these must NOT share a
+    /// counter.
+    doom_guard: LoopGuard,
+    cycle_guard: LoopGuard,
+    /// How repeats are judged and whether partial work is worth filing.
+    policy: RunPolicy,
+}
+
+impl LoopState {
+    fn new(max_turns: u32, policy: RunPolicy) -> Self {
+        Self {
+            turn: 0,
+            usage: ResourceUsage::default(),
+            run_started: liberado_common::clock::now(),
+            max_turns,
+            bonus_granted: false,
+            wrapping_up: false,
+            nudged: false,
+            call_history: Vec::new(),
+            repeat_calls: 0,
+            reported_repeats: 0,
+            malformed_reports: 0,
+            doom_guard: LoopGuard::default(),
+            cycle_guard: LoopGuard::default(),
+            policy,
+        }
+    }
+
+    /// Start the next turn and return its number.
+    fn begin_turn(&mut self) -> u32 {
+        self.turn += 1;
+        self.usage.turns = self.turn;
+        // Both ends on the same clock. `run_started.elapsed()` measures against the real
+        // `Instant::now()` regardless of `clock::now()`, so the start was injectable and the end
+        // was not — freezing the clock moved neither, and no test could reach a non-zero
+        // wall-clock exhaustion. A half-injected timer is worse than none: it looks controllable
+        // and silently is not.
+        self.usage.elapsed = liberado_common::clock::now().duration_since(self.run_started);
+        self.turn
+    }
+
+    /// Append one completed call to the run history, tallying it as a repeat when an identical
+    /// call (same tool, same arguments) already happened earlier in this run.
+    fn record_call(&mut self, call: &ToolInvocation, result: &str) {
+        self.call_history.push((
+            call.name.clone(),
+            call.arguments.clone(),
+            result.to_string(),
+        ));
+        let repeated = self.call_history[..self.call_history.len() - 1]
+            .iter()
+            .any(|(name, args, _)| name == &call.name && args == &call.arguments);
+        if repeated {
+            self.repeat_calls += 1;
+        }
+    }
+
+    /// Note whichever guards the history trips after a concurrent read batch. A batch has no
+    /// single offending call to name, and the escalation text only needs to say *what* was
+    /// withdrawn, so it is labelled as the batch itself.
+    fn detect_hits(&self, hits: &mut GuardHits) {
+        self.detect_hits_for(hits, "(read batch)");
+    }
+
+    /// Note whichever guards the history trips now, naming `doom_tool` as the offending call.
+    fn detect_hits_for(&self, hits: &mut GuardHits, doom_tool: &str) {
+        if hits.doom.is_none() && is_doom_loop(&self.call_history, self.policy.loop_profile) {
+            hits.doom = Some(doom_tool.to_string());
+        }
+        if hits.cycle.is_none()
+            && let Some(cycling) = detect_short_cycle(&self.call_history)
+        {
+            hits.cycle = Some(cycling);
+        }
+    }
+}
+
+/// What one turn was offered, and the bookkeeping every step of that turn needs.
+///
+/// Seven of `handle_prose`'s eleven arguments were this clump, and the other two helpers took
+/// most of it again. A turn is the unit they all describe.
+struct TurnContext {
+    turn: u32,
+    /// Names of the tools **offered** this turn, in catalog order. Guards withdraw tools mid-run,
+    /// so this differs turn to turn and is the only record of what the model could reach.
+    offered: Vec<String>,
+    /// How many messages the model was sent — conversation depth, without the payload.
+    sent_messages: usize,
+    /// (prompt, completion) tokens for this turn alone, not the running total.
+    usage_delta: (u32, u32),
+    span: tracing::Span,
+}
+
+/// Which loop guards fired during one turn's tool batch.
+///
+/// Checked only after every `tool_call_id` has a result message, so a batch that trips a guard
+/// still answers the model in full before the escalation is applied.
+#[derive(Default)]
+struct GuardHits {
+    doom: Option<String>,
+    cycle: Option<Vec<String>>,
+}
+
 /// What the model was sent on one turn, and what it sent back.
 ///
 /// Exists because none of it was recorded anywhere. Diagnosing a coding run meant re-deriving the
@@ -556,10 +697,9 @@ fn doom_nudge(turn: u32, messages: &mut Vec<Message>) {
 /// changes what's *possible*, not just what's *said*, and grant the one-time recovery top-up.
 fn doom_remove(
     turn: u32,
+    state: &mut LoopState,
     tools: &mut Vec<ToolDef>,
     messages: &mut Vec<Message>,
-    bonus_granted: &mut bool,
-    max_turns: &mut u32,
     tool_name: &str,
 ) {
     tools.retain(|t| t.name != tool_name);
@@ -569,7 +709,7 @@ fn doom_remove(
         "doom loop persisted after nudge; removing the tool"
     );
     messages.push(Message::user(tool_removed_nudge(tool_name)));
-    grant_recovery_bonus(bonus_granted, max_turns);
+    grant_recovery_bonus(state);
 }
 
 /// The 3rd+ rung of a doom-loop escalation: refuse the call, keep the run. See
@@ -594,10 +734,9 @@ fn cycle_nudge(turn: u32, messages: &mut Vec<Message>, cycling: &[String]) {
 /// recovery top-up.
 fn cycle_remove(
     turn: u32,
+    state: &mut LoopState,
     tools: &mut Vec<ToolDef>,
     messages: &mut Vec<Message>,
-    bonus_granted: &mut bool,
-    max_turns: &mut u32,
     cycling: &[String],
 ) {
     tools.retain(|t| !cycling.contains(&t.name));
@@ -607,7 +746,7 @@ fn cycle_remove(
         "tool cycle persisted after nudge; removing the cycling tools"
     );
     messages.push(Message::user(tools_removed_nudge(cycling)));
-    grant_recovery_bonus(bonus_granted, max_turns);
+    grant_recovery_bonus(state);
 }
 
 /// The 3rd+ rung of a tool-cycle escalation: refuse the calls, keep the run. See
@@ -667,44 +806,15 @@ fn budget_exhausted_outcome(
 }
 
 /// The one-time recovery top-up granted when a guard escalates to tool removal (see
-/// `DOOM_LOOP_RECOVERY_BONUS_TURNS`). Capped to once per run by `bonus_granted`; distinct from
-/// `usage`/`extra_limits`: the turn cap is the loop's own mechanical bound, the extra limits are
-/// additional independently-checked bounds layered on top.
-fn grant_recovery_bonus(bonus_granted: &mut bool, max_turns: &mut u32) {
-    if !*bonus_granted {
-        *bonus_granted = true;
-        *max_turns += DOOM_LOOP_RECOVERY_BONUS_TURNS;
+/// [`DOOM_LOOP_RECOVERY_BONUS_TURNS`]). Capped to once per run by `bonus_granted`.
+fn grant_recovery_bonus(state: &mut LoopState) {
+    if !state.bonus_granted {
+        state.bonus_granted = true;
+        state.max_turns += DOOM_LOOP_RECOVERY_BONUS_TURNS;
         tracing::info!(
-            max_turns = *max_turns,
+            max_turns = state.max_turns,
             "granted a one-time recovery top-up after tool removal"
         );
-    }
-}
-
-/// Core escalation logic shared by doom-loop and tool-cycle escalations.
-/// `nudge_fn` receives (turn, messages).
-/// `remove_fn` receives (turn, tools, messages, bonus_granted, max_turns).
-/// `give_up_fn` receives (turn, tools, messages).
-#[allow(clippy::too_many_arguments)]
-fn escalate<F1, F2, F3>(
-    turn: u32,
-    guard: &mut LoopGuard,
-    tools: &mut Vec<ToolDef>,
-    messages: &mut Vec<Message>,
-    bonus_granted: &mut bool,
-    max_turns: &mut u32,
-    nudge_fn: F1,
-    remove_fn: F2,
-    give_up_fn: F3,
-) where
-    F1: FnOnce(u32, &mut Vec<Message>),
-    F2: FnOnce(u32, &mut Vec<ToolDef>, &mut Vec<Message>, &mut bool, &mut u32),
-    F3: FnOnce(u32, &mut Vec<ToolDef>, &mut Vec<Message>),
-{
-    match guard.strike() {
-        Escalation::Nudge => nudge_fn(turn, messages),
-        Escalation::Remove => remove_fn(turn, tools, messages, bonus_granted, max_turns),
-        Escalation::GiveUp => give_up_fn(turn, tools, messages),
     }
 }
 
@@ -716,47 +826,49 @@ fn escalate<F1, F2, F3>(
 /// what's *said*. The caller continues the loop after every rung.
 fn escalate_doom(
     turn: u32,
-    guard: &mut LoopGuard,
+    state: &mut LoopState,
     tools: &mut Vec<ToolDef>,
     messages: &mut Vec<Message>,
-    bonus_granted: &mut bool,
-    max_turns: &mut u32,
     tool_name: &str,
 ) {
-    escalate(
-        turn,
-        guard,
-        tools,
-        messages,
-        bonus_granted,
-        max_turns,
-        doom_nudge,
-        |t, tools, m, b, mx| doom_remove(t, tools, m, b, mx, tool_name),
-        |t, tools, m| doom_give_up(t, tools, m, tool_name),
-    )
+    match state.doom_guard.strike() {
+        Escalation::Nudge => doom_nudge(turn, messages),
+        Escalation::Remove => doom_remove(turn, state, tools, messages, tool_name),
+        Escalation::GiveUp => doom_give_up(turn, tools, messages, tool_name),
+    }
 }
 
 /// Escalate a short-cycle detection one rung of the ladder (see [`LoopGuard`]'s doc comment).
 fn escalate_cycle(
     turn: u32,
-    guard: &mut LoopGuard,
+    state: &mut LoopState,
     tools: &mut Vec<ToolDef>,
     messages: &mut Vec<Message>,
-    bonus_granted: &mut bool,
-    max_turns: &mut u32,
     cycling: &[String],
 ) {
-    escalate(
-        turn,
-        guard,
-        tools,
-        messages,
-        bonus_granted,
-        max_turns,
-        |t, m| cycle_nudge(t, m, cycling),
-        |t, tools, m, b, mx| cycle_remove(t, tools, m, b, mx, cycling),
-        |t, tools, m| cycle_give_up(t, tools, m, cycling),
-    )
+    match state.cycle_guard.strike() {
+        Escalation::Nudge => cycle_nudge(turn, messages, cycling),
+        Escalation::Remove => cycle_remove(turn, state, tools, messages, cycling),
+        Escalation::GiveUp => cycle_give_up(turn, tools, messages, cycling),
+    }
+}
+
+/// Apply whatever one turn's tool batch tripped.
+///
+/// A doom hit wins outright: it was checked first and the original loop escalated it and moved
+/// on, so a turn that trips both must not spend two rungs of two ladders at once.
+fn escalate_hits(
+    turn: u32,
+    hits: &GuardHits,
+    state: &mut LoopState,
+    tools: &mut Vec<ToolDef>,
+    messages: &mut Vec<Message>,
+) {
+    if let Some(tool_name) = &hits.doom {
+        escalate_doom(turn, state, tools, messages, tool_name);
+    } else if let Some(cycling) = &hits.cycle {
+        escalate_cycle(turn, state, tools, messages, cycling);
+    }
 }
 
 impl Executor {
@@ -830,29 +942,25 @@ impl Executor {
     }
 
     /// Hand one completed turn to the observer, if any. No-op when unobserved.
-    #[allow(clippy::too_many_arguments)]
     fn observe_turn(
         &self,
-        turn: u32,
-        tools_offered: &[String],
-        message_count: usize,
+        turn_ctx: &TurnContext,
         content: Option<&str>,
         finish_reason: &'static str,
         tool_calls: &[String],
-        usage: &(u32, u32),
     ) {
         let Some(observer) = self.observer.as_ref() else {
             return;
         };
         observer.on_turn(TurnRecord {
-            turn,
-            tools_offered: tools_offered.to_vec(),
-            message_count,
+            turn: turn_ctx.turn,
+            tools_offered: turn_ctx.offered.clone(),
+            message_count: turn_ctx.sent_messages,
             content: content.filter(|t| !t.is_empty()).map(str::to_string),
             finish_reason,
             tool_calls: tool_calls.to_vec(),
-            prompt_tokens: usage.0,
-            completion_tokens: usage.1,
+            prompt_tokens: turn_ctx.usage_delta.0,
+            completion_tokens: turn_ctx.usage_delta.1,
         });
     }
 
@@ -1255,6 +1363,9 @@ impl Executor {
     /// The turn loop shared by [`drive`](Self::drive) and
     /// [`converse_messages`](Self::converse_messages): provider call → record the turn → on prose,
     /// terminate per `mode`; on tool calls, run them and continue — until the turn budget.
+    ///
+    /// Every phase is one named step below. This function only decides which step runs next, and
+    /// why a run ends.
     async fn run_loop(
         &self,
         runtime: &dyn ToolRuntime,
@@ -1264,279 +1375,188 @@ impl Executor {
         scratchpad: &mut Option<Scratchpad>,
         policy: RunPolicy,
     ) -> Result<Terminal, ExecError> {
-        let mut nudged = false;
-        // (tool name, arguments, result) of every real invocation, in call order, across the whole
-        // run — not just within one turn, since the doom loop this guards against spans turns (see
-        // `DOOM_LOOP_THRESHOLD`'s doc comment). The result rides along too so a budget-exhaustion
-        // failure report can show what actually happened instead of a bare "ran out of turns" —
-        // see `budget_failed_report_with_progress`.
-        let mut call_history: Vec<(String, serde_json::Value, String)> = Vec::new();
-        // How many tool calls were byte-exact repeats of an earlier one in this run (same tool name,
-        // same serialised arguments). Tallying at the tool boundary rather than at call time so the
-        // count survives every exit path (including the guard escalations) without extra plumbing.
-        let mut repeat_calls: usize = 0;
-        // Malformed `submit_report` arguments are handed back to the model for correction rather
-        // than aborting the run; run-scoped so the bound is total, not per turn.
-        let mut malformed_reports: u32 = 0;
-        // How much of `repeat_calls` has already been journaled, so each event carries only its own
-        // share (see the delta comment at the completion call below).
-        let mut reported_repeats: usize = 0;
-        // One escalation ladder per mechanism (see `LoopGuard`'s doc comment for why these must NOT
-        // share a counter): 1st detection -> nudge, 2nd -> remove the offending tool(s) and explain
-        // why, 3rd+ -> give up honestly. Removal (not just another nudge) is the second step because
-        // a nudge alone did not change DeepSeek/Gemini's behavior in live testing — they repeated
-        // anyway — so the next escalation needs to change what's *possible*, not just what's *said*.
-        let mut doom_guard = LoopGuard::default();
-        let mut cycle_guard = LoopGuard::default();
-        // Mutable so the tool-removal escalation step can grant its one-time top-up (see
-        // `DOOM_LOOP_RECOVERY_BONUS_TURNS`); `bonus_granted` caps that to once per run. Distinct
-        // from `usage`/`extra_limits` below: the turn cap is the loop's own mechanical bound (it
-        // drives the `for`-equivalent iteration itself), the extra limits are additional,
-        // independently-checked bounds layered on top.
-        let mut max_turns = self.budget.max_turns;
-        let mut bonus_granted = false;
-        // Set once the wrap-up reserve is granted (see `WRAP_UP_TURNS`). Also latches the reserve
-        // to one grant: the second exhaustion ends the run for real.
-        let mut wrapping_up = false;
-        let mut turn: u32 = 0;
-        let mut usage = ResourceUsage::default();
-        let run_started = liberado_common::clock::now();
+        let mut state = LoopState::new(self.budget.max_turns, policy);
         // The loop yields the name of whatever ran out, so the exhaustion report below can say
         // which bound was hit rather than always blaming turns.
         let exhausted_name: &'static str = 'turn_loop: loop {
-            turn += 1;
-            usage.turns = turn;
-            // Both ends on the same clock. `run_started.elapsed()` measures against the real
-            // `Instant::now()` regardless of `clock::now()`, so the start was injectable and
-            // the end was not — freezing the clock moved neither, and no test could reach a
-            // non-zero wall-clock exhaustion. A half-injected timer is worse than none: it
-            // looks controllable and silently is not.
-            usage.elapsed = liberado_common::clock::now().duration_since(run_started);
-            // Once the reserve is running, only its own turn cap applies. The extra limits are
-            // spent by definition at that point, so re-checking them would end the reserve on its
-            // first turn and it could never be used — the same trap that made the doom-loop
-            // guard's tool removal structurally useless before it got a top-up.
-            if let Some(name) = self.exhaustion_step(
-                turn,
-                &usage,
-                mode,
-                &policy,
-                &mut wrapping_up,
-                &mut max_turns,
-                tools,
-                messages,
-            ) {
+            let turn = state.begin_turn();
+            if let Some(name) = self.exhaustion_step(&mut state, mode, tools, messages) {
                 break 'turn_loop name;
             }
-            let turn_span = tracing::debug_span!(
-                "turn",
-                turn,
-                tool_calls = tracing::field::Empty,
-                finish_reason = tracing::field::Empty,
-            );
-            // Snapshot what this turn was actually offered. Guards withdraw tools mid-run, so
-            // this differs turn to turn and is the only record of what the model could reach.
-            let offered: Vec<String> = self
-                .observer
-                .as_ref()
-                .map(|_| tools.iter().map(|t| t.name.clone()).collect())
-                .unwrap_or_default();
-            let sent_messages = messages.len();
-            self.observe_request(turn, &offered, sent_messages, &messages[..]);
-            let request = CompletionRequest::new(messages.clone())
-                .with_tools(tools.clone())
-                .with_model(self.model.clone());
-            self.mvl_request(turn, &request);
-            let response = async {
-                // The **delta** since the previous completion, not the running total. Every
-                // numeric field on a `LatencyEvent` is additive — the cost rollup sums them — so
-                // journaling a monotonically rising counter makes a run with N repeats roll up as
-                // 1+2+…+N. Deltas sum to N, compose across the multiple runs that share one
-                // correlation, and match how `prompt_tokens` and friends already behave.
-                let delta = repeat_calls - reported_repeats;
-                reported_repeats = repeat_calls;
-                liberado_provider::latency::with_repeat_calls(
-                    delta,
-                    self.provider.complete(request),
-                )
-                .await
-            }
-            .instrument(tracing::debug_span!("provider_complete", turn))
-            .await?;
-            self.mvl_completion(turn, &response);
-
-            let usage_delta = response
-                .usage
-                .as_ref()
-                .map(|u| (u.prompt_tokens, u.completion_tokens))
-                .unwrap_or((0, 0));
-            if let Some(response_usage) = &response.usage {
-                usage.tokens += u64::from(response_usage.total_tokens);
-            }
-
-            // Record the model's turn (content and/or tool calls) so it sees its own history.
-            messages.push(assistant_turn(&response));
-            reasoning_log::note(&self.reasoning, response.reasoning.clone());
+            let mut turn_ctx = self.open_turn(turn, tools, messages);
+            let response = self.call_model(&mut state, turn, messages, tools).await?;
+            self.record_completion(&mut state, &mut turn_ctx, &response, messages);
 
             if response.tool_calls.is_empty() {
-                if let Some(terminal) = self.handle_prose(
-                    turn,
-                    &offered,
-                    sent_messages,
-                    &response,
-                    mode,
-                    &mut nudged,
-                    messages,
-                    &usage_delta,
-                    repeat_calls,
-                    &turn_span,
-                ) {
+                if let Some(terminal) =
+                    self.handle_prose(&turn_ctx, &response, mode, &mut state, messages)
+                {
                     return Ok(terminal);
                 }
                 continue;
             }
 
-            self.log_tool_call_turn(
-                turn,
-                &offered,
-                sent_messages,
-                &response,
-                &usage_delta,
-                &turn_span,
-            );
+            self.log_tool_call_turn(&turn_ctx, &response);
 
-            // --- pre-pass: special-case tools (in-process, never reach ToolRuntime) ---
-            let mut doom_hit: Option<String> = None;
-            let mut cycle_hit: Option<Vec<String>> = None;
+            let mut hits = GuardHits::default();
             let submitted_report = self
-                .run_prepass(
-                    turn,
-                    &response,
-                    messages,
-                    wrapping_up,
-                    scratchpad,
-                    &mut malformed_reports,
-                )
+                .run_prepass(turn, &response, &mut state, messages, scratchpad)
                 .await?;
-
-            // --- partition remaining regular tools into read/write ---
-            let regular: Vec<_> = response
-                .tool_calls
-                .iter()
-                .filter(|c| {
-                    c.name != SUBMIT_REPORT_TOOL && c.name != SCRATCHPAD_TOOL && !wrapping_up
-                })
-                .collect();
-
-            let (reads, writes): (Vec<_>, Vec<_>) =
-                regular.iter().partition(|c| runtime.is_read_only(&c.name));
-
-            // Run read-only tools concurrently.
-            //
-            // `join_all` preserves input order, so results are zipped back onto `reads` by
-            // position. Matching on `call.id` instead would be wrong: nothing guarantees a model
-            // gives two calls in one batch distinct ids, and a repeated id made `find` return the
-            // same call for both — attributing one tool's output to another and answering that id
-            // twice. Position is the only correlation the batch actually has.
-            if !reads.is_empty() {
-                self.run_reads(
-                    turn,
-                    &reads,
-                    runtime,
-                    messages,
-                    &mut call_history,
-                    &mut repeat_calls,
-                    &mut doom_hit,
-                    &mut cycle_hit,
-                    &policy,
-                )
+            self.run_tool_batch(turn, &response, runtime, messages, &mut state, &mut hits)
                 .await;
-            }
-
-            // Run write tools serially.
-            self.run_writes(
-                turn,
-                &writes,
-                runtime,
-                messages,
-                &mut call_history,
-                &mut repeat_calls,
-                &mut doom_hit,
-                &mut cycle_hit,
-                &policy,
-            )
-            .await;
 
             if let Some(report) = submitted_report {
                 // Stamped here so the count covers the whole batch, including calls processed
-                // after `submit_report` was parsed (see the decode arm above).
-                return Ok(Terminal::Filed(report.with_repeat_calls(repeat_calls)));
+                // after `submit_report` was parsed.
+                return Ok(Terminal::Filed(
+                    report.with_repeat_calls(state.repeat_calls),
+                ));
             }
 
             // Escalations only after every tool_call_id has a result message.
-            if let Some(tool_name) = &doom_hit {
-                escalate_doom(
-                    turn,
-                    &mut doom_guard,
-                    tools,
-                    messages,
-                    &mut bonus_granted,
-                    &mut max_turns,
-                    tool_name,
-                );
-                continue 'turn_loop;
-            }
-            if let Some(cycling) = &cycle_hit {
-                escalate_cycle(
-                    turn,
-                    &mut cycle_guard,
-                    tools,
-                    messages,
-                    &mut bonus_granted,
-                    &mut max_turns,
-                    cycling,
-                );
-                continue 'turn_loop;
-            }
+            escalate_hits(turn, &hits, &mut state, tools, messages);
         };
 
-        budget_exhausted_outcome(exhausted_name, max_turns, mode, &call_history, repeat_calls)
+        budget_exhausted_outcome(
+            exhausted_name,
+            state.max_turns,
+            mode,
+            &state.call_history,
+            state.repeat_calls,
+        )
+    }
+
+    /// Open one turn: its span, the tools the model is offered, and what it is sent.
+    fn open_turn(&self, turn: u32, tools: &[ToolDef], messages: &[Message]) -> TurnContext {
+        let span = tracing::debug_span!(
+            "turn",
+            turn,
+            tool_calls = tracing::field::Empty,
+            finish_reason = tracing::field::Empty,
+        );
+        // Snapshot what this turn was actually offered. Guards withdraw tools mid-run, so this
+        // differs turn to turn and is the only record of what the model could reach.
+        let offered: Vec<String> = self
+            .observer
+            .as_ref()
+            .map(|_| tools.iter().map(|t| t.name.clone()).collect())
+            .unwrap_or_default();
+        let sent_messages = messages.len();
+        self.observe_request(turn, &offered, sent_messages, messages);
+        TurnContext {
+            turn,
+            offered,
+            sent_messages,
+            usage_delta: (0, 0),
+            span,
+        }
+    }
+
+    /// Ask the provider for one turn, journaling the repeat-call delta alongside the call.
+    async fn call_model(
+        &self,
+        state: &mut LoopState,
+        turn: u32,
+        messages: &[Message],
+        tools: &[ToolDef],
+    ) -> Result<CompletionResponse, ExecError> {
+        let request = CompletionRequest::new(messages.to_vec())
+            .with_tools(tools.to_vec())
+            .with_model(self.model.clone());
+        self.mvl_request(turn, &request);
+        // The **delta** since the previous completion, not the running total. Every numeric field
+        // on a `LatencyEvent` is additive — the cost rollup sums them — so journaling a
+        // monotonically rising counter makes a run with N repeats roll up as 1+2+…+N. Deltas sum
+        // to N, compose across the multiple runs that share one correlation, and match how
+        // `prompt_tokens` and friends already behave.
+        let delta = state.repeat_calls - state.reported_repeats;
+        state.reported_repeats = state.repeat_calls;
+        let response =
+            liberado_provider::latency::with_repeat_calls(delta, self.provider.complete(request))
+                .instrument(tracing::debug_span!("provider_complete", turn))
+                .await?;
+        self.mvl_completion(turn, &response);
+        Ok(response)
+    }
+
+    /// Fold a completion into the run: this turn's token delta, the running total, and the
+    /// assistant message the model sees as its own history next turn.
+    fn record_completion(
+        &self,
+        state: &mut LoopState,
+        turn_ctx: &mut TurnContext,
+        response: &CompletionResponse,
+        messages: &mut Vec<Message>,
+    ) {
+        turn_ctx.usage_delta = response
+            .usage
+            .as_ref()
+            .map(|u| (u.prompt_tokens, u.completion_tokens))
+            .unwrap_or((0, 0));
+        if let Some(response_usage) = &response.usage {
+            state.usage.tokens += u64::from(response_usage.total_tokens);
+        }
+        messages.push(assistant_turn(response));
+        reasoning_log::note(&self.reasoning, response.reasoning.clone());
+    }
+
+    /// Split this turn's regular tool calls into read-only and writing, and run each group the
+    /// way it has to be run: reads concurrently, writes serially.
+    async fn run_tool_batch(
+        &self,
+        turn: u32,
+        response: &CompletionResponse,
+        runtime: &dyn ToolRuntime,
+        messages: &mut Vec<Message>,
+        state: &mut LoopState,
+        hits: &mut GuardHits,
+    ) {
+        // --- partition remaining regular tools into read/write ---
+        let regular: Vec<_> = response
+            .tool_calls
+            .iter()
+            .filter(|c| {
+                c.name != SUBMIT_REPORT_TOOL && c.name != SCRATCHPAD_TOOL && !state.wrapping_up
+            })
+            .collect();
+
+        let (reads, writes): (Vec<_>, Vec<_>) =
+            regular.iter().partition(|c| runtime.is_read_only(&c.name));
+
+        // An empty read batch is skipped rather than run: the guard checks below read the whole
+        // run history, so a batch that ran no reads would re-detect a streak this turn did not
+        // produce.
+        if !reads.is_empty() {
+            self.run_reads(turn, &reads, runtime, messages, state, hits)
+                .await;
+        }
+
+        self.run_writes(turn, &writes, runtime, messages, state, hits)
+            .await;
     }
 
     /// Record a tool-calling turn in the trace and log it, returning the tool count. The two
     /// `tracing::info!` calls live here (each costs ~8 in clippy's cognitive-complexity model, so
     /// keeping them out of the hot loop body keeps the loop itself measurable).
-    #[allow(clippy::too_many_arguments)]
-    fn log_tool_call_turn(
-        &self,
-        turn: u32,
-        offered: &[String],
-        sent_messages: usize,
-        response: &CompletionResponse,
-        usage_delta: &(u32, u32),
-        turn_span: &tracing::Span,
-    ) -> usize {
+    fn log_tool_call_turn(&self, turn_ctx: &TurnContext, response: &CompletionResponse) -> usize {
         let tool_count = response.tool_calls.len();
-        turn_span.record("tool_calls", tool_count);
-        turn_span.record("finish_reason", "tool_calls");
+        turn_ctx.span.record("tool_calls", tool_count);
+        turn_ctx.span.record("finish_reason", "tool_calls");
         let called: Vec<String> = response.tool_calls.iter().map(|c| c.name.clone()).collect();
-        self.observe_turn(
-            turn,
-            offered,
-            sent_messages,
-            response.content.as_deref(),
-            "tool_calls",
-            &called,
-            usage_delta,
-        );
+        self.observe_turn(turn_ctx, response.content.as_deref(), "tool_calls", &called);
         if tool_count > 0 {
             let names: Vec<&str> = response
                 .tool_calls
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect();
-            tracing::info!(turn, tool_count, ?names, "turn called tools");
-            log_reasoning_if_any(turn, response);
+            tracing::info!(
+                turn = turn_ctx.turn,
+                tool_count,
+                ?names,
+                "turn called tools"
+            );
+            log_reasoning_if_any(turn_ctx.turn, response);
         }
         tool_count
     }
@@ -1546,72 +1566,57 @@ impl Executor {
     /// instead of losing everything. All-or-nothing work fails exactly as it always has: a
     /// half-applied change is not partial credit, and reporting it as such would misstate the
     /// world. Returns the exhausted resource name for the caller to break the loop with.
-    #[allow(clippy::too_many_arguments)]
     fn exhaustion_step(
         &self,
-        turn: u32,
-        usage: &ResourceUsage,
+        state: &mut LoopState,
         mode: Mode,
-        policy: &RunPolicy,
-        wrapping_up: &mut bool,
-        max_turns: &mut u32,
         tools: &mut Vec<ToolDef>,
         messages: &mut Vec<Message>,
     ) -> Option<&'static str> {
-        let exhausted = if turn > *max_turns {
+        // Once the reserve is running, only its own turn cap applies. The extra limits are spent
+        // by definition at that point, so re-checking them would end the reserve on its first
+        // turn and it could never be used — the same trap that made the doom-loop guard's tool
+        // removal structurally useless before it got a top-up.
+        let exhausted = if state.turn > state.max_turns {
             Some("turns")
-        } else if *wrapping_up {
+        } else if state.wrapping_up {
             None
         } else {
-            self.budget.exhausted_extra(usage)
+            self.budget.exhausted_extra(&state.usage)
         };
         let name = exhausted?;
         conversation_reserve::after_named_exhaustion(
-            wrapping_up,
-            max_turns,
+            &mut state.wrapping_up,
+            &mut state.max_turns,
             tools,
             messages,
-            turn,
+            state.turn,
             name,
             mode,
-            policy,
+            &state.policy,
         )
     }
 
     /// Handle a prose-only completion: conversational modes end with the spoken text; report mode
     /// nudges once toward `submit_report` and otherwise wraps the prose as the filed report.
     /// `Some(terminal)` ends the run; `None` means the loop continues (the nudge case).
-    #[allow(clippy::too_many_arguments)]
     fn handle_prose(
         &self,
-        turn: u32,
-        offered: &[String],
-        sent_messages: usize,
+        turn_ctx: &TurnContext,
         response: &CompletionResponse,
         mode: Mode,
-        nudged: &mut bool,
+        state: &mut LoopState,
         messages: &mut Vec<Message>,
-        usage_delta: &(u32, u32),
-        repeat_calls: usize,
-        turn_span: &tracing::Span,
     ) -> Option<Terminal> {
         let text = response.content.clone().unwrap_or_default();
-        turn_span.record("finish_reason", "prose");
-        self.observe_turn(
-            turn,
-            offered,
-            sent_messages,
-            Some(&text),
-            "prose",
-            &[],
-            usage_delta,
-        );
+        turn_ctx.span.record("finish_reason", "prose");
+        self.observe_turn(turn_ctx, Some(&text), "prose", &[]);
         match mode {
             Mode::Conversational => Some(Terminal::Spoke(text)),
-            Mode::Report if !*nudged => {
-                *nudged = true;
+            Mode::Report if !state.nudged => {
+                state.nudged = true;
                 tracing::debug!(
-                    turn,
+                    turn = turn_ctx.turn,
                     "model replied with prose; nudging to use submit_report"
                 );
                 messages.push(Message::user(REPORT_NUDGE));
@@ -1619,11 +1624,11 @@ impl Executor {
             }
             Mode::Report => {
                 tracing::warn!(
-                    turn,
+                    turn = turn_ctx.turn,
                     "executor finished without submit_report; wrapping prose as Report"
                 );
                 Some(Terminal::Filed(
-                    prose_report(text).with_repeat_calls(repeat_calls),
+                    prose_report(text).with_repeat_calls(state.repeat_calls),
                 ))
             }
         }
@@ -1636,26 +1641,24 @@ impl Executor {
     /// scratchpad update arriving while the wrap-up reserve is running — must be answered once,
     /// by the first arm that claims it. Precedence is the same order the single-pass loop used
     /// before the read/write split: finish, then the wrap-up refusal, then the scratchpad.
-    #[allow(clippy::too_many_arguments)]
     async fn run_prepass(
         &self,
         turn: u32,
         response: &CompletionResponse,
+        state: &mut LoopState,
         messages: &mut Vec<Message>,
-        wrapping_up: bool,
         scratchpad: &mut Option<Scratchpad>,
-        malformed_reports: &mut u32,
     ) -> Result<Option<Report>, ExecError> {
         let mut submitted_report: Option<Report> = None;
         for call in &response.tool_calls {
             if call.name == SUBMIT_REPORT_TOOL {
                 if let Some(report) = self
-                    .handle_submit_report(turn, call, wrapping_up, malformed_reports, messages)
+                    .handle_submit_report(turn, call, state, messages)
                     .await?
                 {
                     submitted_report = Some(report);
                 }
-            } else if wrapping_up {
+            } else if state.wrapping_up {
                 // Withdrawing a tool from the offered catalog only changes what the model is
                 // *shown*; nothing stops it calling a name it still remembers from earlier
                 // turns. During the reserve that distinction matters — the whole point is that
@@ -1690,18 +1693,14 @@ impl Executor {
     /// repeated id made `find` return the same call for both — attributing one tool's output to
     /// another and answering that id twice. Position is the only correlation the batch actually
     /// has.
-    #[allow(clippy::too_many_arguments)]
     async fn run_reads(
         &self,
         turn: u32,
         reads: &[&ToolInvocation],
         runtime: &dyn ToolRuntime,
         messages: &mut Vec<Message>,
-        call_history: &mut Vec<(String, serde_json::Value, String)>,
-        repeat_calls: &mut usize,
-        doom_hit: &mut Option<String>,
-        cycle_hit: &mut Option<Vec<String>>,
-        policy: &RunPolicy,
+        state: &mut LoopState,
+        hits: &mut GuardHits,
     ) {
         let futures: Vec<_> = reads
             .iter()
@@ -1721,38 +1720,21 @@ impl Executor {
             self.mvl_tool_started(turn, call);
             let ok = !result.starts_with("tool error:");
             self.mvl_tool_result(turn, call, ok, &result);
-            call_history.push((call.name.clone(), call.arguments.clone(), result.clone()));
-            if call_history[..call_history.len() - 1]
-                .iter()
-                .any(|(n, a, _)| n == &call.name && a == &call.arguments)
-            {
-                *repeat_calls += 1;
-            }
+            state.record_call(call, &result);
             messages.push(Message::tool_result(&call.id, result));
         }
-        if doom_hit.is_none() && is_doom_loop(call_history, policy.loop_profile) {
-            *doom_hit = Some("(read batch)".to_string());
-        }
-        if cycle_hit.is_none()
-            && let Some(cycling) = detect_short_cycle(call_history)
-        {
-            *cycle_hit = Some(cycling);
-        }
+        state.detect_hits(hits);
     }
 
     /// Run the write tools of one turn serially.
-    #[allow(clippy::too_many_arguments)]
     async fn run_writes(
         &self,
         turn: u32,
         writes: &[&ToolInvocation],
         runtime: &dyn ToolRuntime,
         messages: &mut Vec<Message>,
-        call_history: &mut Vec<(String, serde_json::Value, String)>,
-        repeat_calls: &mut usize,
-        doom_hit: &mut Option<String>,
-        cycle_hit: &mut Option<Vec<String>>,
-        policy: &RunPolicy,
+        state: &mut LoopState,
+        hits: &mut GuardHits,
     ) {
         for call in writes {
             let tool_span = tracing::debug_span!("tool_call", name = %call.name, id = %call.id);
@@ -1762,29 +1744,17 @@ impl Executor {
                 .await;
             let ok = !result.starts_with("tool error:");
             self.mvl_tool_result(turn, call, ok, &result);
-            call_history.push((call.name.clone(), call.arguments.clone(), result.clone()));
-            if call_history[..call_history.len() - 1]
-                .iter()
-                .any(|(n, a, _)| n == &call.name && a == &call.arguments)
-            {
-                *repeat_calls += 1;
-            }
+            state.record_call(call, &result);
             messages.push(Message::tool_result(&call.id, result));
-            if doom_hit.is_none() && is_doom_loop(call_history, policy.loop_profile) {
-                *doom_hit = Some(call.name.clone());
-            }
-            if cycle_hit.is_none()
-                && let Some(cycling) = detect_short_cycle(call_history)
-            {
-                *cycle_hit = Some(cycling);
-            }
+            // Per call, not per batch: a write that completes the pattern must be caught before
+            // the next one runs.
+            state.detect_hits_for(hits, &call.name);
         }
     }
 
     /// A gate refusal of a live `succeeded`: feed the check text back in-band and decide whether
     /// the host itself failed (infrastructure — do not ask the model) or the model must fix the
     /// work. Returns the report to end the run with, if any.
-    #[allow(clippy::too_many_arguments)]
     fn handle_refused_report(
         &self,
         turn: u32,
@@ -1837,13 +1807,11 @@ impl Executor {
     /// live `succeeded` (a refusal is a tool result, not a reset), and hand malformed argument
     /// objects back to the model for correction — bounded, since a model that cannot produce the
     /// shape will not discover it by repetition. Returns the report to end the run with, if any.
-    #[allow(clippy::too_many_arguments)]
     async fn handle_submit_report(
         &self,
         turn: u32,
         call: &ToolInvocation,
-        wrapping_up: bool,
-        malformed_reports: &mut u32,
+        state: &mut LoopState,
         messages: &mut Vec<Message>,
     ) -> Result<Option<Report>, ExecError> {
         match serde_json::from_value::<Report>(call.arguments.clone()) {
@@ -1852,7 +1820,7 @@ impl Executor {
                 // reverted: half-finished files stay for the next attempt or a human.
                 // Only a live `succeeded` may be a lie, and only then do we ask the
                 // gate — a refusal is a tool result, not a reset.
-                if let Some(shown) = self.accept_report(&report, wrapping_up).await {
+                if let Some(shown) = self.accept_report(&report, state.wrapping_up).await {
                     Ok(self.handle_refused_report(turn, call, report, shown, messages))
                 } else {
                     tracing::info!(turn, "subagent filed report");
@@ -1872,11 +1840,11 @@ impl Executor {
             // ended at turn 12 on `missing field \`outcome\``). Hand it the error and let
             // it retry — but bound the retries, since a model that cannot produce the
             // shape will not discover it by repetition.
-            Err(e) if *malformed_reports < MAX_MALFORMED_REPORTS => {
-                *malformed_reports += 1;
+            Err(e) if state.malformed_reports < MAX_MALFORMED_REPORTS => {
+                state.malformed_reports += 1;
                 tracing::warn!(
                     turn,
-                    attempt = *malformed_reports,
+                    attempt = state.malformed_reports,
                     error = %e,
                     "submit_report arguments did not match the Report schema; asking the model to correct them"
                 );
