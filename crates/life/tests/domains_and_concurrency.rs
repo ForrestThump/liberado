@@ -717,9 +717,9 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
 }
 
 #[tokio::test]
-async fn mcp_dispatch_exposes_all_15_tools_and_executes_round_trip() {
+async fn mcp_dispatch_exposes_all_17_tools_and_executes_round_trip() {
     let (_dir, svc) = setup().await;
-    assert_eq!(tool_schemas().len(), 15);
+    assert_eq!(tool_schemas().len(), 17);
 
     let prov = WriteProvenance::agent("life-mcp", "grok-bot");
     let out = dispatch_tool(

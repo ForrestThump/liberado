@@ -9,6 +9,7 @@
 mod completions;
 mod date;
 mod events;
+mod habits;
 mod local_time;
 mod remind;
 mod task_tree;
@@ -18,6 +19,7 @@ mod walk;
 
 pub(crate) use completions::record_task_completions;
 pub(crate) use events::event_ping_message;
+pub(crate) use habits::due_habit_reminders;
 pub(crate) use tasks::task_ping_message;
 pub(crate) use tick::{DueReminderRow, ReminderTick, due_reminder_rows, reminder_message};
 

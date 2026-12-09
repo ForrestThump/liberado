@@ -115,6 +115,12 @@ impl LifeClient {
         self.send(req).await
     }
 
+    pub async fn put_json(&self, path: &str, body: &Value) -> Result<Value, ClientError> {
+        let url = format!("{}{path}", self.base);
+        let req = self.http.put(&url).json(body);
+        self.send(req).await
+    }
+
     async fn send(&self, mut req: reqwest::RequestBuilder) -> Result<Value, ClientError> {
         if let Some(tok) = &self.token {
             req = req.header("Authorization", format!("Bearer {tok}"));

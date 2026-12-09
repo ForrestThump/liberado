@@ -94,6 +94,14 @@ pub fn habit_body(habit_text: &str, schedule_name: &str) -> String {
     )
 }
 
+pub fn habit_reminder_title(name: &str) -> String {
+    format!("Habit: {}", name.trim())
+}
+
+pub fn habit_reminder_body(clock: &str) -> String {
+    format!("Habit at {clock}")
+}
+
 pub fn task_list_title(open_count: usize, schedule_name: &str) -> String {
     if open_count > 0 {
         format!("Open tasks ({open_count})")

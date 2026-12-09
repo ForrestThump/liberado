@@ -113,7 +113,7 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     )
     .await;
     assert_eq!(list_status, StatusCode::OK);
-    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 15);
+    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 17);
 
     // Create task via Streamable HTTP MCP, then read + complete via REST API.
     let (call_status, call_body) = send_json(
@@ -697,4 +697,175 @@ async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
         life_err_response(LifeError::Internal("e".into())).status(),
         StatusCode::INTERNAL_SERVER_ERROR
     );
+}
+
+#[tokio::test]
+async fn habit_reminder_routes_replace_times_and_reject_bad_clocks() {
+    let (_dir, app) = life_router().await;
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "date": "2026-12-09" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(listed[0]["reminder_times"], json!([]));
+
+    let (st, set) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": ["07:00", "22:00"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(set["times"], json!(["07:00", "22:00"]));
+
+    let (st, replaced) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": ["08:15"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(replaced["times"], json!(["08:15"]));
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(listed[0]["reminder_times"], json!(["08:15"]));
+
+    let (st, bad) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": ["7:00"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(bad["error"].as_str().unwrap().contains("HH:MM"));
+
+    let (st, dup) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": ["07:00", "07:00"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(dup["error"].as_str().unwrap().contains("repeat"));
+
+    let (st, missing) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Missing", "times": ["07:00"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(missing["error"], "habit not found");
+
+    let (st, cleared) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": [] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cleared["times"], json!([]));
+}
+
+#[tokio::test]
+async fn habit_archive_route_hides_the_row_and_unknown_is_not_found() {
+    let (_dir, app) = life_router().await;
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "date": "2026-12-09" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, archived) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/archive",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(archived["status"], "archived");
+
+    let (st, again) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/archive",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(again["status"], "archived");
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(listed.as_array().unwrap().is_empty());
+
+    let (st, gone) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/archive",
+        Some(HUMAN),
+        Some(json!({ "habit": "Missing" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(gone["error"], "habit not found");
+
+    let (st, hidden) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": ["07:00"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(hidden["error"], "habit not found");
 }

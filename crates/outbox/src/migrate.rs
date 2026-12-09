@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 use crate::time::stamp;
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 const V5_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS task_completions (
@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS habits (
     name_key TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    archived_at TEXT
 );
 CREATE TABLE IF NOT EXISTS habit_checkins (
     habit_key TEXT NOT NULL,
@@ -88,6 +89,17 @@ CREATE TABLE IF NOT EXISTS habit_checkins (
     created_at TEXT NOT NULL,
     PRIMARY KEY (habit_key, local_date)
 );
+";
+
+const V8_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS habit_reminder_times (
+    habit_key TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    local_time TEXT NOT NULL,
+    PRIMARY KEY (habit_key, position)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS habit_reminder_time_unique
+    ON habit_reminder_times(habit_key, local_time);
 ";
 
 const V2_TABLES: &str = "
@@ -222,6 +234,16 @@ fn migrate_v5_to_v6(conn: &Connection) -> Result<()> {
 
 fn migrate_v6_to_v7(conn: &Connection) -> Result<()> {
     conn.execute_batch(V7_TABLES)?;
+    // Version 7 is the habit row. Do not write SCHEMA_VERSION here.
+    set_version(conn, 7)?;
+    Ok(())
+}
+
+fn migrate_v7_to_v8(conn: &Connection) -> Result<()> {
+    if table_exists(conn, "habits")? && !column_exists(conn, "habits", "archived_at")? {
+        conn.execute("ALTER TABLE habits ADD COLUMN archived_at TEXT", [])?;
+    }
+    conn.execute_batch(V8_TABLES)?;
     set_version(conn, SCHEMA_VERSION)?;
     Ok(())
 }
@@ -253,7 +275,11 @@ fn upgrade(conn: &Connection, version: i64) -> Result<()> {
         return upgrade(conn, 6);
     }
     if version == 6 {
-        return migrate_v6_to_v7(conn);
+        migrate_v6_to_v7(conn)?;
+        return upgrade(conn, 7);
+    }
+    if version == 7 {
+        return migrate_v7_to_v8(conn);
     }
     Err(Error::Invalid(format!(
         "unsupported liberado.db schema version {version}"
@@ -693,8 +719,65 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
         assert!(table_exists(conn, "habits").unwrap());
         assert!(column_exists(conn, "habits", "name_key").unwrap());
         assert!(column_exists(conn, "habits", "name").unwrap());
+        assert!(column_exists(conn, "habits", "archived_at").unwrap());
         assert!(table_exists(conn, "habit_checkins").unwrap());
         assert!(column_exists(conn, "habit_checkins", "local_date").unwrap());
         assert!(column_exists(conn, "habit_checkins", "note").unwrap());
+        assert!(table_exists(conn, "habit_reminder_times").unwrap());
+        assert!(column_exists(conn, "habit_reminder_times", "local_time").unwrap());
+        assert!(column_exists(conn, "habit_reminder_times", "position").unwrap());
+    }
+
+    #[test]
+    fn v7_habit_rows_survive_the_reminder_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("liberado.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO schema_meta(key, value) VALUES ('version', '7');",
+        )
+        .unwrap();
+        conn.execute_batch(V7_TABLES).unwrap();
+        conn.execute("ALTER TABLE habits DROP COLUMN archived_at", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO habits(name_key, name, created_at, updated_at)
+             VALUES ('sample', 'Sample', 't', 't')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO habit_checkins(habit_key, local_date, note, provenance, created_at)
+             VALUES ('sample', '2026-12-01', NULL, 'test', 't')",
+            [],
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
+        let name: String = conn
+            .query_row(
+                "SELECT name FROM habits WHERE name_key = 'sample'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(name, "Sample");
+        let days: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM habit_checkins WHERE habit_key = 'sample'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(days, 1);
+        let archived: Option<String> = conn
+            .query_row(
+                "SELECT archived_at FROM habits WHERE name_key = 'sample'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(archived.is_none());
+        assert_habit_tables(&conn);
     }
 }

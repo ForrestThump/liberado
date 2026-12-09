@@ -281,6 +281,37 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
+    #[tool(
+        description = "Archive a habit. The row stays in liberado.db and drops out of the list. Archiving it again changes nothing."
+    )]
+    async fn life_archive_habit(&self, habit: String) -> McpResult<String> {
+        let val = self
+            .client
+            .post_json("/api/life/habits/archive", &json!({ "habit": habit }))
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Replace a habit's local reminder times. Each time is HH:MM. An empty list clears reminders."
+    )]
+    async fn life_set_habit_reminders(
+        &self,
+        habit: String,
+        times: Vec<String>,
+    ) -> McpResult<String> {
+        let val = self
+            .client
+            .put_json(
+                "/api/life/habits/reminders",
+                &json!({ "habit": habit, "times": times }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
     #[tool(description = "List upcoming Full Calendar events from the Obsidian vault.")]
     async fn life_list_events(
         &self,
@@ -410,7 +441,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_server_advertises_all_15_tools_and_sends_bearer_token() {
+    async fn mcp_server_advertises_all_17_tools_and_sends_bearer_token() {
         let mock = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/life/tasks"))
@@ -443,6 +474,8 @@ mod tests {
             "life_snooze_reminder",
             "life_list_habits",
             "life_checkin_habit",
+            "life_archive_habit",
+            "life_set_habit_reminders",
             "life_list_events",
             "life_create_event",
             "life_read_daily_note",

@@ -12,10 +12,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use liberado_common::WriteProvenance;
 use liberado_life::{
-    AppendDailyNoteRequest, ArchiveTaskRequest, CheckinHabitRequest, CompleteTaskRequest,
-    CreateEventRequest, CreateReminderRequest, CreateTaskRequest, LifeError, LifeService,
-    ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest, SnoozeReminderRequest,
-    SnoozeTaskRequest,
+    AppendDailyNoteRequest, ArchiveHabitRequest, ArchiveTaskRequest, CheckinHabitRequest,
+    CompleteTaskRequest, CreateEventRequest, CreateReminderRequest, CreateTaskRequest, LifeError,
+    LifeService, ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest,
+    SetHabitRemindersRequest, SnoozeReminderRequest, SnoozeTaskRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -262,6 +262,40 @@ pub async fn life_checkin_habit(
     let prov = provenance_for_principal(who);
     tracing::info!(caller = principal_label(who), habit = %req.habit, "life_checkin_habit");
     match life.checkin_habit(&req, &prov).await {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(err) => life_err_response(err),
+    }
+}
+
+pub async fn life_archive_habit(
+    State(state): State<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    Json(req): Json<ArchiveHabitRequest>,
+) -> Response {
+    let life = match require_life(&state) {
+        Ok(l) => l,
+        Err(err) => return life_err_response(err),
+    };
+    let who = principal.as_ref().map(|e| &e.0);
+    tracing::info!(caller = principal_label(who), "life_archive_habit");
+    match life.archive_habit(&req.habit).await {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(err) => life_err_response(err),
+    }
+}
+
+pub async fn life_set_habit_reminders(
+    State(state): State<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    Json(req): Json<SetHabitRemindersRequest>,
+) -> Response {
+    let life = match require_life(&state) {
+        Ok(l) => l,
+        Err(err) => return life_err_response(err),
+    };
+    let who = principal.as_ref().map(|e| &e.0);
+    tracing::info!(caller = principal_label(who), "life_set_habit_reminders");
+    match life.set_habit_reminders(&req.habit, &req.times).await {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => life_err_response(err),
     }

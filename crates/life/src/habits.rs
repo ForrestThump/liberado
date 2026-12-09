@@ -24,6 +24,32 @@ pub struct HabitStatus {
     pub checked_in_today: bool,
     pub total_checkins: usize,
     pub recent_dates: Vec<String>,
+    /// Local `HH:MM` times, in the order last written. Empty means no reminders.
+    #[serde(default)]
+    pub reminder_times: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ArchiveHabitRequest {
+    pub habit: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArchiveHabitResponse {
+    pub habit: String,
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetHabitRemindersRequest {
+    pub habit: String,
+    pub times: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetHabitRemindersResponse {
+    pub habit: String,
+    pub times: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,6 +107,44 @@ impl LifeService {
             status: status_from_record(&outcome.record, today)?,
         })
     }
+
+    /// Soft-delete a habit. A second call leaves the row archived.
+    ///
+    /// An unknown name is not found. The list leaves the row out.
+    pub async fn archive_habit(&self, habit: &str) -> LifeResult<ArchiveHabitResponse> {
+        let habit_name = validate_single_line(habit, "habit name")?;
+        let stored = self
+            .require_outbox()?
+            .archive_habit(&habit_name, UtcStamp::now())?;
+        let Some(name) = stored else {
+            return Err(LifeError::NotFound("habit not found".into()));
+        };
+        Ok(ArchiveHabitResponse {
+            habit: name,
+            status: "archived".into(),
+        })
+    }
+
+    /// Replace reminder times. An empty list clears them.
+    ///
+    /// An unknown or archived habit is not found.
+    pub async fn set_habit_reminders(
+        &self,
+        habit: &str,
+        times: &[String],
+    ) -> LifeResult<SetHabitRemindersResponse> {
+        let habit_name = validate_single_line(habit, "habit name")?;
+        let stored =
+            self.require_outbox()?
+                .set_habit_reminders(&habit_name, times, UtcStamp::now())?;
+        let Some(set) = stored else {
+            return Err(LifeError::NotFound("habit not found".into()));
+        };
+        Ok(SetHabitRemindersResponse {
+            habit: set.name,
+            times: set.times,
+        })
+    }
 }
 
 fn validate_single_line(raw: &str, field: &str) -> LifeResult<String> {
@@ -101,7 +165,9 @@ fn status_from_record(record: &HabitRecord, today: Date) -> LifeResult<HabitStat
     for day in &record.checkins {
         dates.push(parse_stored_date(&day.date)?);
     }
-    Ok(summarize_habit(&record.name, &dates, today))
+    let mut status = summarize_habit(&record.name, &dates, today);
+    status.reminder_times.clone_from(&record.reminder_times);
+    Ok(status)
 }
 
 fn parse_stored_date(raw: &str) -> LifeResult<Date> {
@@ -126,6 +192,7 @@ fn summarize_habit(name: &str, dates: &[Date], today: Date) -> HabitStatus {
         checked_in_today,
         total_checkins: dates.len(),
         recent_dates,
+        reminder_times: Vec::new(),
     }
 }
 
