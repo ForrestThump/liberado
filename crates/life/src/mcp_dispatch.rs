@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use crate::daily::AppendDailyNoteRequest;
 use crate::error::{LifeError, LifeResult};
 use crate::events::{CreateEventRequest, ListEventsQuery};
-use crate::habits::{CheckinHabitRequest, HabitHistoryQuery};
+use crate::habits::{
+    ArchiveHabitRequest, CheckinHabitRequest, HabitHistoryQuery, SetHabitRemindersRequest,
+};
 use crate::reminders::{CreateReminderRequest, ListRemindersQuery, SnoozeReminderRequest};
 use crate::store::LifeService;
 use crate::tasks::{
@@ -19,7 +21,7 @@ use crate::tasks::{
 pub const LIFE_MCP_SERVER_NAME: &str = "liberado-life";
 pub const LIFE_MCP_SERVER_VERSION: &str = "0.1.0";
 
-/// JSON-RPC `tools/list` schema descriptors for all 16 life tools.
+/// JSON-RPC `tools/list` schema descriptors for all 18 life tools.
 pub fn tool_schemas() -> Vec<Value> {
     vec![
         tool_def(
@@ -163,7 +165,7 @@ pub fn tool_schemas() -> Vec<Value> {
         ),
         tool_def(
             "life_habit_history",
-            "List completion dates for one habit from liberado.db. The date window is inclusive. An unknown habit is not found.",
+            "List completion dates for one habit from liberado.db. The date window is inclusive. An unknown or archived habit is not found.",
             json!({
                 "type": "object",
                 "required": ["habit"],
@@ -171,6 +173,32 @@ pub fn tool_schemas() -> Vec<Value> {
                     "habit": { "type": "string" },
                     "from": { "type": "string", "description": "Optional inclusive YYYY-MM-DD" },
                     "to": { "type": "string", "description": "Optional inclusive YYYY-MM-DD" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_archive_habit",
+            "Archive a habit. The row stays in liberado.db and drops out of the list. Archiving it again changes nothing.",
+            json!({
+                "type": "object",
+                "required": ["habit"],
+                "properties": {
+                    "habit": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_set_habit_reminders",
+            "Replace a habit's local reminder times. Each time is HH:MM. An empty list clears reminders.",
+            json!({
+                "type": "object",
+                "required": ["habit", "times"],
+                "properties": {
+                    "habit": { "type": "string" },
+                    "times": {
+                        "type": "array",
+                        "items": { "type": "string", "description": "HH:MM, 24-hour" }
+                    }
                 }
             }),
         ),
@@ -408,6 +436,17 @@ async fn dispatch_habit_tool(
             Ok(query) => service.habit_history(&query).await.and_then(to_value),
             Err(err) => Err(err),
         },
+        "life_archive_habit" => match parse_args::<ArchiveHabitRequest>(args) {
+            Ok(req) => service.archive_habit(&req.habit).await.and_then(to_value),
+            Err(err) => Err(err),
+        },
+        "life_set_habit_reminders" => match parse_args::<SetHabitRemindersRequest>(args) {
+            Ok(req) => service
+                .set_habit_reminders(&req.habit, &req.times)
+                .await
+                .and_then(to_value),
+            Err(err) => Err(err),
+        },
         _ => return None,
     })
 }
@@ -512,11 +551,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dispatch_tool_covers_all_fifteen_tools_and_error_paths() {
+    async fn dispatch_tool_covers_all_eighteen_tools_and_error_paths() {
         let (_dir, service) = test_service().await;
         let prov = WriteProvenance::human();
 
-        assert_eq!(tool_schemas().len(), 16);
+        assert_eq!(tool_schemas().len(), 18);
 
         // Tasks: create, list, snooze, complete + invalid args
         let created = dispatch_tool(
@@ -862,6 +901,99 @@ mod tests {
             dispatch_tool(&service, "life_archive_task", json!({}), &prov)
                 .await
                 .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn habit_archive_and_reminder_tools_follow_the_http_contract() {
+        let (_dir, service) = test_service().await;
+        let prov = WriteProvenance::human();
+        dispatch_tool(
+            &service,
+            "life_checkin_habit",
+            json!({ "habit": "Sample", "date": "2026-12-01" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        let set = dispatch_tool(
+            &service,
+            "life_set_habit_reminders",
+            json!({ "habit": "Sample", "times": ["07:00", "22:00"] }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(set["times"], json!(["07:00", "22:00"]));
+        let replaced = dispatch_tool(
+            &service,
+            "life_set_habit_reminders",
+            json!({ "habit": "Sample", "times": ["08:15"] }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(replaced["times"], json!(["08:15"]));
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_set_habit_reminders",
+                json!({ "habit": "Sample", "times": ["7:00"] }),
+                &prov,
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_set_habit_reminders",
+                json!({ "habit": "Missing", "times": ["07:00"] }),
+                &prov,
+            )
+            .await
+            .is_err()
+        );
+        let archived = dispatch_tool(
+            &service,
+            "life_archive_habit",
+            json!({ "habit": "Sample" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(archived["status"], "archived");
+        let again = dispatch_tool(
+            &service,
+            "life_archive_habit",
+            json!({ "habit": "Sample" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(again["status"], "archived");
+        let listed = dispatch_tool(&service, "life_list_habits", json!({}), &prov)
+            .await
+            .unwrap();
+        assert!(listed.as_array().unwrap().is_empty());
+        let hidden = dispatch_tool(
+            &service,
+            "life_habit_history",
+            json!({ "habit": "Sample" }),
+            &prov,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(hidden.to_string(), "habit not found");
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_archive_habit",
+                json!({ "habit": "Missing" }),
+                &prov,
+            )
+            .await
+            .is_err()
         );
     }
 

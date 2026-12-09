@@ -14,6 +14,9 @@ pub enum OutboxSource {
         name: String,
     },
     Settings,
+    Habit {
+        name: String,
+    },
 }
 
 impl OutboxSource {

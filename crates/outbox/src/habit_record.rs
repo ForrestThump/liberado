@@ -24,6 +24,28 @@ pub struct HabitCheckin {
 pub struct HabitRecord {
     pub name: String,
     pub checkins: Vec<HabitCheckin>,
+    /// Local `HH:MM` reminder times, in the order last written.
+    pub reminder_times: Vec<String>,
+}
+
+/// Stored reminder times after a replace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitReminderSet {
+    pub name: String,
+    pub times: Vec<String>,
+}
+
+/// One active habit reminder. Archived habits are left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitReminderSlot {
+    pub name: String,
+    pub name_key: String,
+    pub local_time: String,
+}
+
+struct StoredHabit {
+    name: String,
+    archived: bool,
 }
 
 /// Result of writing one check-in.
@@ -54,8 +76,9 @@ pub struct HabitHistoryRow {
 impl Outbox {
     /// Insert a check-in for `name` on `date`.
     ///
-    /// The first call creates the habit. The same name in any ASCII case is
-    /// the same habit, and the stored spelling is the first one. The same
+    /// The first call creates the habit. A later call for an archived habit
+    /// clears the archive and keeps that row. The same name in any ASCII case
+    /// is the same habit, and the stored spelling is the first one. The same
     /// date and the same note writes nothing. A different note on that date
     /// replaces the note and still reports an existing check-in.
     pub fn check_in_habit(
@@ -81,15 +104,85 @@ impl Outbox {
         })
     }
 
-    /// Every habit, by display name, with check-in days oldest first.
+    /// Every active habit, by display name, with check-in days oldest first.
+    ///
+    /// Archived rows stay in the database and are left out of this list.
     pub fn list_habits(&self) -> Result<Vec<HabitRecord>> {
         let conn = self.lock();
-        list_on(&conn)
+        let mut rows = list_on(&conn)?;
+        for row in &mut rows {
+            row.reminder_times = reminder_times(&conn, &habit_key(&row.name))?;
+        }
+        Ok(rows)
+    }
+
+    /// Soft-delete a habit. A second call leaves the row as it is.
+    ///
+    /// `Ok(None)` means no habit has that name. `Ok(Some(name))` is the stored
+    /// spelling, whether this call archived it or it was already archived.
+    pub fn archive_habit(&self, name: &str, at: UtcStamp) -> Result<Option<String>> {
+        let name = validate_name(name)?;
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let Some(row) = stored_habit(&tx, &habit_key(&name))? else {
+            return Ok(None);
+        };
+        if !row.archived {
+            mark_archived(&tx, &habit_key(&name), at)?;
+        }
+        tx.commit()?;
+        Ok(Some(row.name))
+    }
+
+    /// Replace the reminder times for an active habit.
+    ///
+    /// An empty list clears reminders. `Ok(None)` means the habit is missing
+    /// or archived. Invalid clocks and duplicates return [`Error::Invalid`].
+    pub fn set_habit_reminders(
+        &self,
+        name: &str,
+        times: &[String],
+        at: UtcStamp,
+    ) -> Result<Option<HabitReminderSet>> {
+        let name = validate_name(name)?;
+        let times = normalize_times(times)?;
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let key = habit_key(&name);
+        let Some(row) = stored_habit(&tx, &key)? else {
+            return Ok(None);
+        };
+        if row.archived {
+            return Ok(None);
+        }
+        replace_times(&tx, &key, &times)?;
+        touch_habit(&tx, &key, at)?;
+        tx.commit()?;
+        Ok(Some(HabitReminderSet {
+            name: row.name,
+            times,
+        }))
+    }
+
+    /// Reminder clocks for habits that are still active.
+    pub fn list_habit_reminder_slots(&self) -> Result<Vec<HabitReminderSlot>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT h.name, h.name_key, t.local_time
+             FROM habits h
+             INNER JOIN habit_reminder_times t ON t.habit_key = h.name_key
+             WHERE h.archived_at IS NULL
+             ORDER BY h.name_key, t.position",
+        )?;
+        let rows = stmt.query_map([], read_slot)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     /// Completion days for one habit.
     ///
-    /// The name match is ASCII case-insensitive. `Ok(None)` means no such habit.
+    /// The name match is ASCII case-insensitive. `Ok(None)` means no active habit
+    /// has that name. An archived habit is omitted.
     /// `from` and `to` are inclusive `YYYY-MM-DD` bounds. Either bound may be
     /// omitted. A window with no days returns the habit and an empty list.
     pub fn habit_history(
@@ -157,7 +250,10 @@ fn habit_key(name: &str) -> String {
 
 fn ensure_habit(conn: &Connection, name: &str, at: UtcStamp) -> Result<String> {
     let key = habit_key(name);
-    if habit_exists(conn, &key)? {
+    if let Some(row) = stored_habit(conn, &key)? {
+        if row.archived {
+            clear_archive(conn, &key, at)?;
+        }
         return Ok(key);
     }
     let when = stamp(at);
@@ -168,13 +264,106 @@ fn ensure_habit(conn: &Connection, name: &str, at: UtcStamp) -> Result<String> {
     Ok(key)
 }
 
-fn habit_exists(conn: &Connection, key: &str) -> Result<bool> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM habits WHERE name_key = ?1",
+fn stored_habit(conn: &Connection, key: &str) -> Result<Option<StoredHabit>> {
+    conn.query_row(
+        "SELECT name, archived_at FROM habits WHERE name_key = ?1",
         [key],
-        |row| row.get(0),
+        |row| {
+            let archived: Option<String> = row.get(1)?;
+            Ok(StoredHabit {
+                name: row.get(0)?,
+                archived: archived.is_some(),
+            })
+        },
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+fn clear_archive(conn: &Connection, key: &str, at: UtcStamp) -> Result<()> {
+    let when = stamp(at);
+    conn.execute(
+        "UPDATE habits SET archived_at = NULL, updated_at = ?2 WHERE name_key = ?1",
+        params![key, when],
     )?;
-    Ok(count > 0)
+    Ok(())
+}
+
+fn mark_archived(conn: &Connection, key: &str, at: UtcStamp) -> Result<()> {
+    let when = stamp(at);
+    conn.execute(
+        "UPDATE habits SET archived_at = ?2, updated_at = ?2
+         WHERE name_key = ?1 AND archived_at IS NULL",
+        params![key, when],
+    )?;
+    Ok(())
+}
+
+fn normalize_times(raw: &[String]) -> Result<Vec<String>> {
+    let mut times = Vec::with_capacity(raw.len());
+    for item in raw {
+        let time = validate_clock(item)?;
+        if times.iter().any(|kept| kept == &time) {
+            return Err(Error::Invalid("reminder times must not repeat".into()));
+        }
+        times.push(time);
+    }
+    Ok(times)
+}
+
+fn validate_clock(raw: &str) -> Result<String> {
+    let text = raw.trim();
+    let Some((hour, minute)) = text.split_once(':') else {
+        return Err(invalid_clock());
+    };
+    if !clock_part(hour, 23) || !clock_part(minute, 59) {
+        return Err(invalid_clock());
+    }
+    Ok(format!("{hour}:{minute}"))
+}
+
+fn clock_part(text: &str, max: u8) -> bool {
+    let Ok(value) = text.parse::<u8>() else {
+        return false;
+    };
+    text.len() == 2 && value <= max
+}
+
+fn invalid_clock() -> Error {
+    Error::Invalid("reminder time must be HH:MM".into())
+}
+
+fn replace_times(conn: &Connection, key: &str, times: &[String]) -> Result<()> {
+    conn.execute(
+        "DELETE FROM habit_reminder_times WHERE habit_key = ?1",
+        [key],
+    )?;
+    for (position, time) in times.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO habit_reminder_times(habit_key, position, local_time)
+             VALUES (?1, ?2, ?3)",
+            params![key, position as i64, time],
+        )?;
+    }
+    Ok(())
+}
+
+fn reminder_times(conn: &Connection, key: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT local_time FROM habit_reminder_times
+         WHERE habit_key = ?1 ORDER BY position",
+    )?;
+    let rows = stmt.query_map([key], |row| row.get(0))?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+fn read_slot(row: &rusqlite::Row<'_>) -> rusqlite::Result<HabitReminderSlot> {
+    Ok(HabitReminderSlot {
+        name: row.get(0)?,
+        name_key: row.get(1)?,
+        local_time: row.get(2)?,
+    })
 }
 
 fn write_checkin(
@@ -258,6 +447,7 @@ fn load_habit(conn: &Connection, key: &str) -> Result<HabitRecord> {
     Ok(HabitRecord {
         name,
         checkins: checkins_for(conn, key)?,
+        reminder_times: reminder_times(conn, key)?,
     })
 }
 
@@ -280,7 +470,7 @@ fn read_checkin(row: &rusqlite::Row<'_>) -> rusqlite::Result<HabitCheckin> {
 
 fn stored_name(conn: &Connection, key: &str) -> Result<Option<String>> {
     conn.query_row(
-        "SELECT name FROM habits WHERE name_key = ?1",
+        "SELECT name FROM habits WHERE name_key = ?1 AND archived_at IS NULL",
         [key],
         |row| row.get(0),
     )
@@ -319,6 +509,7 @@ fn list_on(conn: &Connection) -> Result<Vec<HabitRecord>> {
         "SELECT h.name, c.local_date, c.note
          FROM habits h
          INNER JOIN habit_checkins c ON c.habit_key = h.name_key
+         WHERE h.archived_at IS NULL
          ORDER BY h.name, c.local_date",
     )?;
     let rows = stmt.query_map([], read_joined_row)?;
@@ -341,6 +532,7 @@ fn push_habit_row(out: &mut Vec<HabitRecord>, name: String, date: String, note: 
         _ => out.push(HabitRecord {
             name,
             checkins: vec![checkin],
+            reminder_times: Vec::new(),
         }),
     }
 }
@@ -418,6 +610,123 @@ mod tests {
         assert_eq!(rows[0].checkins[0].date, "2026-11-28");
         assert_eq!(rows[0].checkins[1].date, "2026-11-29");
         assert!(rows[0].checkins[1].note.is_none());
+        assert!(rows[0].reminder_times.is_empty());
+    }
+
+    #[test]
+    fn archive_hides_the_habit_and_a_second_archive_stays_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+        outbox
+            .check_in_habit("Sample", "2026-12-01", None, at(), "test")
+            .unwrap();
+        let stored = outbox.archive_habit("sample", at()).unwrap();
+        assert_eq!(stored.as_deref(), Some("Sample"));
+        assert!(outbox.list_habits().unwrap().is_empty());
+        let again = outbox.archive_habit("Sample", at()).unwrap();
+        assert_eq!(again.as_deref(), Some("Sample"));
+        assert!(outbox.list_habits().unwrap().is_empty());
+        assert!(outbox.archive_habit("Missing", at()).unwrap().is_none());
+        assert!(
+            outbox
+                .set_habit_reminders("Sample", &["07:00".into()], at())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            outbox
+                .habit_history("Sample", None, None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn check_in_restores_an_archived_habit_and_keeps_one_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("liberado.db");
+        let outbox = Outbox::open(&path).unwrap();
+        outbox
+            .check_in_habit("Sample", "2026-12-01", None, at(), "test")
+            .unwrap();
+        assert!(outbox.archive_habit("Sample", at()).unwrap().is_some());
+        assert!(outbox.list_habits().unwrap().is_empty());
+
+        let restored = outbox
+            .check_in_habit("sample", "2026-12-02", None, at(), "test")
+            .unwrap();
+        assert!(!restored.already_checked_in);
+        assert_eq!(restored.record.name, "Sample");
+
+        let listed = outbox.list_habits().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Sample");
+        assert_eq!(listed[0].checkins.len(), 2);
+        drop(outbox);
+
+        let count: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM habits", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn reminder_times_replace_and_reject_bad_clocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+        outbox
+            .check_in_habit("Sample", "2026-12-01", None, at(), "test")
+            .unwrap();
+        let first = outbox
+            .set_habit_reminders("sample", &["07:00".into(), "22:00".into()], at())
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.times, ["07:00", "22:00"]);
+        assert_eq!(
+            outbox.list_habits().unwrap()[0].reminder_times,
+            ["07:00", "22:00"]
+        );
+        let replaced = outbox
+            .set_habit_reminders("Sample", &["08:15".into()], at())
+            .unwrap()
+            .unwrap();
+        assert_eq!(replaced.times, ["08:15"]);
+        let cleared = outbox
+            .set_habit_reminders("Sample", &[], at())
+            .unwrap()
+            .unwrap();
+        assert!(cleared.times.is_empty());
+        assert!(outbox.list_habits().unwrap()[0].reminder_times.is_empty());
+        assert!(outbox.list_habit_reminder_slots().unwrap().is_empty());
+        for bad in ["7:00", "24:00", "07:60", "07:00:00", ""] {
+            assert!(
+                outbox
+                    .set_habit_reminders("Sample", &[bad.into()], at())
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            outbox
+                .set_habit_reminders("Sample", &["07:00".into(), "07:00".into()], at())
+                .is_err()
+        );
+        assert!(
+            outbox
+                .set_habit_reminders("Missing", &["07:00".into()], at())
+                .unwrap()
+                .is_none()
+        );
+        let kept = outbox
+            .set_habit_reminders("Sample", &[" 07:00 ".into(), "22:00".into()], at())
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.times, ["07:00", "22:00"]);
+        let slots = outbox.list_habit_reminder_slots().unwrap();
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[0].local_time, "07:00");
+        assert_eq!(slots[1].local_time, "22:00");
     }
 
     #[test]

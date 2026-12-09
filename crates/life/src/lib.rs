@@ -5,9 +5,9 @@
 //!
 //! Tasks and habits are rows in `liberado.db`. Task list, create, complete,
 //! reopen, snooze, and archive write that file and do not rewrite a note. Habit
-//! list, check-in, streak, and history read and write that same file. A habit
-//! completion is its own row. The habits note is left in place and is not the
-//! record. Events and daily notes stay in the vault.
+//! list, check-in, streak, history, archive, and reminder times read and write
+//! that same file. A habit completion is its own row. The habits note is left
+//! in place and is not the record. Events and daily notes stay in the vault.
 //! Those note writes go through [`LifeService::update_note_cas`]:
 //! 1. Per-note in-process async mutex prevents local write contention while letting distinct notes
 //!    run in parallel.
@@ -31,8 +31,9 @@ pub use daily::{AppendDailyNoteRequest, AppendDailyNoteResponse, DailyNoteView};
 pub use error::{LifeError, LifeResult};
 pub use events::{CreateEventRequest, CreateEventResponse, LifeEvent, ListEventsQuery};
 pub use habits::{
-    CheckinHabitRequest, CheckinHabitResponse, HabitCompletion, HabitHistory, HabitHistoryQuery,
-    HabitStatus,
+    ArchiveHabitRequest, ArchiveHabitResponse, CheckinHabitRequest, CheckinHabitResponse,
+    HabitCompletion, HabitHistory, HabitHistoryQuery, HabitStatus, SetHabitRemindersRequest,
+    SetHabitRemindersResponse,
 };
 pub use mcp_dispatch::{
     LIFE_MCP_SERVER_NAME, LIFE_MCP_SERVER_VERSION, dispatch_tool, tool_schemas,

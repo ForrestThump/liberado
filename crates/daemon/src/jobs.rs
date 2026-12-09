@@ -150,6 +150,27 @@ pub(crate) fn execute_on(
     }
 }
 
+fn merge_habit_reminders(
+    effect: JobEffect,
+    rows: Vec<crate::vault_pings::DueReminderRow>,
+) -> JobEffect {
+    if rows.is_empty() {
+        return effect;
+    }
+    let extra = rows
+        .into_iter()
+        .map(crate::reminders::mechanical::from_vault)
+        .collect::<Vec<_>>();
+    match effect {
+        JobEffect::RemindRows(mut items) => {
+            items.extend(extra);
+            JobEffect::RemindRows(items)
+        }
+        JobEffect::Quiet => JobEffect::RemindRows(extra),
+        other => other,
+    }
+}
+
 fn vault_reminder_tick_effect(
     root: &Path,
     tick: &crate::vault_pings::ReminderTick,
@@ -173,6 +194,28 @@ fn vault_reminder_tick_effect(
 }
 
 impl Daemon {
+    fn attach_due_habits(
+        &self,
+        request: &JobRequest,
+        tick: &crate::vault_pings::ReminderTick,
+        effect: JobEffect,
+    ) -> JobEffect {
+        if request.kind != "vault-reminder-tick" || self.outbox_delivery.is_none() {
+            return effect;
+        }
+        let Some(outbox) = self.outbox.as_ref() else {
+            return effect;
+        };
+        let rows = match crate::vault_pings::due_habit_reminders(outbox, tick.now, &tick.zone) {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(error = %err, "habit reminder read failed");
+                return effect;
+            }
+        };
+        merge_habit_reminders(effect, rows)
+    }
+
     /// `Some` when this event was a mechanical job and is finished.
     /// `None` when it is not mechanical, or the inbox gate found captures and the goal
     /// should dispatch.
@@ -188,6 +231,7 @@ impl Daemon {
         let outbox = self.outbox.is_some() && self.outbox_delivery.is_some();
         self.record_tick_completions(&request, &tick);
         let effect = execute_on(self.vault.root(), &request, today, &zone, &tick, outbox);
+        let effect = self.attach_due_habits(&request, &tick, effect);
         self.finish_mechanical(&request, event, effect)
     }
 
@@ -199,6 +243,7 @@ impl Daemon {
         for job in &self.startup_jobs {
             self.record_tick_completions(job, &tick);
             let effect = execute_on(self.vault.root(), job, today, &zone, &tick, outbox);
+            let effect = self.attach_due_habits(job, &tick, effect);
             self.apply_startup_effect(job, effect);
         }
     }
@@ -411,6 +456,10 @@ pub fn capture_is_empty(root: &Path, rel: &str) -> bool {
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
 mod jobs_tests;
+
+#[cfg(test)]
+#[path = "habit_reminder_tests.rs"]
+mod habit_reminder_tests;
 
 fn dead_man_ping_message(job: &JobRequest, today: Date, zone: &str) -> String {
     if let Some(custom) = job
