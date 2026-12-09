@@ -13,9 +13,9 @@ use axum::response::{IntoResponse, Response};
 use liberado_common::WriteProvenance;
 use liberado_life::{
     AppendDailyNoteRequest, ArchiveTaskRequest, CheckinHabitRequest, CompleteTaskRequest,
-    CreateEventRequest, CreateReminderRequest, CreateTaskRequest, LifeError, LifeService,
-    ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest, SnoozeReminderRequest,
-    SnoozeTaskRequest,
+    CreateEventRequest, CreateReminderRequest, CreateTaskRequest, HabitHistoryQuery, LifeError,
+    LifeService, ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest,
+    SnoozeReminderRequest, SnoozeTaskRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -245,6 +245,20 @@ pub async fn life_list_habits(
     };
     match life.list_habits(query.date.as_deref()).await {
         Ok(habits) => (StatusCode::OK, Json(habits)).into_response(),
+        Err(err) => life_err_response(err),
+    }
+}
+
+pub async fn life_habit_history(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HabitHistoryQuery>,
+) -> Response {
+    let life = match require_life(&state) {
+        Ok(l) => l,
+        Err(err) => return life_err_response(err),
+    };
+    match life.habit_history(&query).await {
+        Ok(history) => (StatusCode::OK, Json(history)).into_response(),
         Err(err) => life_err_response(err),
     }
 }

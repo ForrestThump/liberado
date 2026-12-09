@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::daily::AppendDailyNoteRequest;
 use crate::error::{LifeError, LifeResult};
 use crate::events::{CreateEventRequest, ListEventsQuery};
-use crate::habits::CheckinHabitRequest;
+use crate::habits::{CheckinHabitRequest, HabitHistoryQuery};
 use crate::reminders::{CreateReminderRequest, ListRemindersQuery, SnoozeReminderRequest};
 use crate::store::LifeService;
 use crate::tasks::{
@@ -19,7 +19,7 @@ use crate::tasks::{
 pub const LIFE_MCP_SERVER_NAME: &str = "liberado-life";
 pub const LIFE_MCP_SERVER_VERSION: &str = "0.1.0";
 
-/// JSON-RPC `tools/list` schema descriptors for all 15 life tools.
+/// JSON-RPC `tools/list` schema descriptors for all 16 life tools.
 pub fn tool_schemas() -> Vec<Value> {
     vec![
         tool_def(
@@ -158,6 +158,19 @@ pub fn tool_schemas() -> Vec<Value> {
                     "habit": { "type": "string" },
                     "date": { "type": "string", "description": "Optional YYYY-MM-DD" },
                     "note": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_habit_history",
+            "List completion dates for one habit from liberado.db. The date window is inclusive. An unknown habit is not found.",
+            json!({
+                "type": "object",
+                "required": ["habit"],
+                "properties": {
+                    "habit": { "type": "string" },
+                    "from": { "type": "string", "description": "Optional inclusive YYYY-MM-DD" },
+                    "to": { "type": "string", "description": "Optional inclusive YYYY-MM-DD" }
                 }
             }),
         ),
@@ -391,6 +404,10 @@ async fn dispatch_habit_tool(
                 .and_then(to_value),
             Err(err) => Err(err),
         },
+        "life_habit_history" => match parse_args::<HabitHistoryQuery>(args) {
+            Ok(query) => service.habit_history(&query).await.and_then(to_value),
+            Err(err) => Err(err),
+        },
         _ => return None,
     })
 }
@@ -499,7 +516,7 @@ mod tests {
         let (_dir, service) = test_service().await;
         let prov = WriteProvenance::human();
 
-        assert_eq!(tool_schemas().len(), 15);
+        assert_eq!(tool_schemas().len(), 16);
 
         // Tasks: create, list, snooze, complete + invalid args
         let created = dispatch_tool(
@@ -846,5 +863,57 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn habit_history_tool_returns_dates_and_rejects_bad_arguments() {
+        let (_dir, service) = test_service().await;
+        let prov = WriteProvenance::human();
+        dispatch_tool(
+            &service,
+            "life_checkin_habit",
+            json!({ "habit": "Walk", "date": "2026-12-05", "note": "loop" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+
+        let history = dispatch_tool(
+            &service,
+            "life_habit_history",
+            json!({ "habit": "walk", "from": "2026-12-05", "to": "2026-12-05" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(history["habit"], "Walk");
+        assert_eq!(history["completions"][0]["date"], "2026-12-05");
+        assert_eq!(history["completions"][0]["note"], "loop");
+        assert!(
+            history["completions"][0]["recorded_at"]
+                .as_str()
+                .unwrap()
+                .contains('T')
+        );
+
+        let missing_name = dispatch_tool(&service, "life_habit_history", json!({}), &prov)
+            .await
+            .unwrap_err();
+        assert!(missing_name.to_string().contains("habit name"));
+
+        let bad_type = dispatch_tool(&service, "life_habit_history", json!({ "habit": 1 }), &prov)
+            .await
+            .unwrap_err();
+        assert!(bad_type.to_string().contains("invalid tool arguments"));
+
+        let unknown = dispatch_tool(
+            &service,
+            "life_habit_history",
+            json!({ "habit": "Swim" }),
+            &prov,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unknown.to_string(), "habit not found");
     }
 }
