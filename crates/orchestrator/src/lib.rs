@@ -1163,43 +1163,7 @@ impl Orchestrator {
         // and deliberately still inferred: it is a safety property, not a preference,
         // and so not a model's to declare.
         let research = self.delivery_consequence_ok(&request.allowed_mcps);
-        tracing::debug!(
-            subagents = request.allowed_mcps.len(),
-            criteria = request.success_criteria.len(),
-            research,
-            max_turns = budget.max_turns,
-            "building subagent task"
-        );
-        // Search is the one place where varied arguments are the *work*: two
-        // different queries read as near-duplicates by a bag-of-words comparison, and
-        // a live research run was stopped three times for exactly that. Research
-        // therefore judges repeats byte-exactly — re-running the same query is still
-        // thrash and still trips the guard.
-        // Decided before the run, deliberately: a subagent whose report will be filed
-        // verbatim has to be told so up front, or it writes a status line and waits to
-        // author the document with a tool it was never given (see `delivery_directive`).
-        let mut instructions = SUBAGENT_PREAMBLE.to_string();
-        instructions.push_str(&self.output_contract(
-            &request.delivery,
-            &request.allowed_mcps,
-            research,
-        ));
-        if !request.success_criteria.is_empty() {
-            instructions.push_str(&format!(
-                "\n\nYou are done when:\n{}",
-                format_success_criteria(&request.success_criteria)
-            ));
-        }
-        let task = Task::new(instructions, request.goal)
-            .salvageable(research)
-            // Exact matching for deep work: varied search queries read as
-            // near-duplicates to a bag-of-words comparison, and a live research run was
-            // stopped three times for exactly that.
-            .loop_profile(if request.depth == Depth::Deep {
-                LoopProfile::exact()
-            } else {
-                LoopProfile::semantic()
-            });
+        let task = self.subagent_task(&request, research, budget.max_turns);
         // At info, not debug: with the budget as the only other signal, a research
         // misclassification was previously invisible without raising the log level.
         tracing::info!(
@@ -1226,6 +1190,44 @@ impl Orchestrator {
         tracing::Span::current().record("disposition", "reported");
         tracing::info!(outcome = ?report.outcome, "subagent dispatch completed");
         Ok(Disposition::Reported(report))
+    }
+
+    /// The task a subagent runs: preamble, output contract, success criteria, and the loop
+    /// profile its depth selects.
+    ///
+    /// Built before the run on purpose. A subagent whose report will be filed verbatim has to be
+    /// told so up front, or it writes a status line and waits to author the document with a tool
+    /// it was never given (see `delivery_directive`). Deep work has to be told, before the first
+    /// call, to judge repeats byte-exactly: two different search queries read as near-duplicates
+    /// to a bag-of-words comparison, and a live research run was stopped three times for that.
+    /// Re-running the same query is still thrash and still trips the guard.
+    fn subagent_task(&self, request: &SubagentRequest, research: bool, max_turns: u32) -> Task {
+        tracing::debug!(
+            subagents = request.allowed_mcps.len(),
+            criteria = request.success_criteria.len(),
+            research,
+            max_turns,
+            "building subagent task"
+        );
+        let mut instructions = SUBAGENT_PREAMBLE.to_string();
+        instructions.push_str(&self.output_contract(
+            &request.delivery,
+            &request.allowed_mcps,
+            research,
+        ));
+        if !request.success_criteria.is_empty() {
+            instructions.push_str(&format!(
+                "\n\nYou are done when:\n{}",
+                format_success_criteria(&request.success_criteria)
+            ));
+        }
+        Task::new(instructions, request.goal.clone())
+            .salvageable(research)
+            .loop_profile(if request.depth == Depth::Deep {
+                LoopProfile::exact()
+            } else {
+                LoopProfile::semantic()
+            })
     }
 
     /// Execute an APPROVED proposal's action — approval is the authorization, so this bypasses the
