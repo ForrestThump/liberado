@@ -11,7 +11,13 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use liberado_outbox::{EnqueueOutcome, NewReminder, Outbox, OutboxSource, RES_COMPLETED, TASK_DUE};
+use liberado_config::LifeConfig;
+use liberado_life::LifeService;
+use liberado_outbox::{
+    EVENT_COMPLETE, EVENT_CREATE, EnqueueOutcome, NewReminder, Outbox, OutboxSource, RES_COMPLETED,
+    STATUS_DONE, STATUS_OPEN, TASK_DUE, TaskWrite,
+};
+use liberado_vault::Vault;
 use tower::ServiceExt;
 
 use super::{complete_outbox, get_outbox_detail, outbox_action_with_state, snooze_outbox};
@@ -19,11 +25,20 @@ use crate::auth::{ApiAuth, ApiGuard};
 use crate::state::AppState;
 
 async fn action_app(outbox: Arc<Outbox>, vault_path: PathBuf) -> Router {
+    action_app_with_life(outbox, vault_path, None).await
+}
+
+async fn action_app_with_life(
+    outbox: Arc<Outbox>,
+    vault_path: PathBuf,
+    life: Option<Arc<LifeService>>,
+) -> Router {
     let dir = tempfile::tempdir().unwrap();
     let sessions =
         Arc::new(liberado_session_store::SessionStore::open(dir.path().join("sessions")).await);
     let mut state = AppState::for_test(sessions, None, dir.path().to_path_buf());
     state.outbox = Some(outbox);
+    state.life = life;
     state.vault_path = vault_path.to_string_lossy().into_owned();
     let state = Arc::new(state);
     let guard = ApiGuard::with_auth(ApiAuth::from_values(Some("owner-token-test-000000"), &[]));
@@ -468,4 +483,267 @@ async fn tray_snooze_follow_up_uses_action_time_and_log_hides_the_task() {
     assert!(text.contains("follow_up_row_id="), "{text}");
     assert!(!text.contains("SECRET"), "{text}");
     assert!(!text.contains(&token), "{text}");
+}
+
+fn stored_life_task(id: &str, text: &str, recurrence: Option<&str>) -> TaskWrite {
+    TaskWrite {
+        id: id.into(),
+        text: text.into(),
+        status: STATUS_OPEN.into(),
+        due_date: None,
+        scheduled_date: None,
+        done_date: None,
+        priority: None,
+        recurrence: recurrence.map(str::to_string),
+        source_note_path: "Tasks/Inbox.md".into(),
+        provenance: "test".into(),
+        legacy_text_key: None,
+        has_stable_id: true,
+    }
+}
+
+async fn life_for(outbox: Arc<Outbox>, vault: &std::path::Path) -> Arc<LifeService> {
+    let opened = Vault::open("outbox-action-life", vault).await.unwrap();
+    Arc::new(LifeService::new(
+        opened,
+        Some(outbox),
+        LifeConfig::default(),
+        "America/Chicago",
+    ))
+}
+
+fn event_kinds(outbox: &Outbox, id: &str) -> Vec<String> {
+    outbox
+        .list_task_events(id)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.kind)
+        .collect()
+}
+
+#[tokio::test]
+async fn tray_done_on_a_stored_life_task_writes_sqlite_and_leaves_the_note() {
+    let outbox = open_outbox();
+    let delivered = deliver_row(&outbox, vault_task("life-done", "Call dentist"));
+    assert!(
+        outbox
+            .insert_task(
+                &stored_life_task("lib-aabbccdd", "Call dentist", None),
+                UtcStamp::now(),
+            )
+            .unwrap()
+    );
+    let vault = tempfile::tempdir().unwrap();
+    let original = "- [ ] Call dentist 📅 2026-12-06 #task ^lib-aabbccdd\n";
+    write_note(vault.path(), original);
+    let life = life_for(outbox.clone(), vault.path()).await;
+    let app = action_app_with_life(outbox.clone(), vault.path().to_path_buf(), Some(life)).await;
+
+    let response = app
+        .clone()
+        .oneshot(post_json(
+            "/api/outbox/action",
+            &format!(
+                r#"{{"id":{},"token":"{}","action":"done"}}"#,
+                delivered.id, delivered.token
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let notice = json_body(response).await;
+    assert_eq!(notice["notice"], "Done: Due now: Call dentist");
+
+    let note = std::fs::read_to_string(vault.path().join("Tasks/Inbox.md")).unwrap();
+    assert_eq!(note, original);
+    let row = outbox.get_task("lib-aabbccdd").unwrap().unwrap();
+    assert_eq!(row.status, STATUS_DONE);
+    assert!(row.done_date.is_some());
+    let events = outbox.list_task_events("lib-aabbccdd").unwrap();
+    assert_eq!(
+        event_kinds(&outbox, "lib-aabbccdd"),
+        vec![EVENT_CREATE.to_string(), EVENT_COMPLETE.to_string()]
+    );
+    let complete = events
+        .iter()
+        .find(|event| event.kind == EVENT_COMPLETE)
+        .unwrap();
+    assert_eq!(complete.done_date.as_deref(), row.done_date.as_deref());
+    assert_eq!(complete.provenance, r#"{"source":"human"}"#);
+    assert!(outbox.list_completions(None, 10).unwrap().is_empty());
+    assert_eq!(
+        outbox
+            .fetch_record(delivered.id)
+            .unwrap()
+            .unwrap()
+            .resolution
+            .as_deref(),
+        Some(RES_COMPLETED)
+    );
+
+    let again = deliver_row(&outbox, vault_task("life-done-again", "Call dentist"));
+    let second = app
+        .oneshot(post_json(
+            "/api/outbox/action",
+            &format!(
+                r#"{{"id":{},"token":"{}","action":"done"}}"#,
+                again.id, again.token
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(vault.path().join("Tasks/Inbox.md")).unwrap(),
+        original
+    );
+    assert_eq!(
+        event_kinds(&outbox, "lib-aabbccdd"),
+        vec![EVENT_CREATE.to_string(), EVENT_COMPLETE.to_string()]
+    );
+}
+
+#[tokio::test]
+async fn tray_done_on_a_recurring_life_task_appends_an_event_and_leaves_the_note() {
+    let outbox = open_outbox();
+    let delivered = deliver_row(&outbox, vault_task("life-recur", "Stretch"));
+    assert!(
+        outbox
+            .insert_task(
+                &stored_life_task("lib-recur0001", "Stretch", Some("every weekday")),
+                UtcStamp::now(),
+            )
+            .unwrap()
+    );
+    let vault = tempfile::tempdir().unwrap();
+    let original = "- [ ] Stretch 🔁 every weekday #task ^lib-recur0001\n";
+    write_note(vault.path(), original);
+    let life = life_for(outbox.clone(), vault.path()).await;
+    let app = action_app_with_life(outbox.clone(), vault.path().to_path_buf(), Some(life)).await;
+    let response = app
+        .oneshot(post_json(
+            "/api/outbox/action",
+            &format!(
+                r#"{{"id":{},"token":"{}","action":"done"}}"#,
+                delivered.id, delivered.token
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(vault.path().join("Tasks/Inbox.md")).unwrap(),
+        original
+    );
+    let row = outbox.get_task("lib-recur0001").unwrap().unwrap();
+    assert_eq!(row.status, STATUS_OPEN);
+    assert!(row.done_date.is_none());
+    let events = outbox.list_task_events("lib-recur0001").unwrap();
+    let completes: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == EVENT_COMPLETE)
+        .collect();
+    assert_eq!(completes.len(), 1);
+    assert!(completes[0].done_date.is_some());
+    assert!(outbox.list_completions(None, 10).unwrap().is_empty());
+    assert_eq!(
+        outbox
+            .fetch_record(delivered.id)
+            .unwrap()
+            .unwrap()
+            .resolution
+            .as_deref(),
+        Some(RES_COMPLETED)
+    );
+}
+
+#[tokio::test]
+async fn tray_done_with_two_open_life_tasks_changes_nothing() {
+    let outbox = open_outbox();
+    let delivered = deliver_row(&outbox, vault_task("life-ambig", "Call dentist"));
+    let now = UtcStamp::now();
+    assert!(
+        outbox
+            .insert_task(&stored_life_task("lib-aaaa0001", "Call dentist", None), now)
+            .unwrap()
+    );
+    assert!(
+        outbox
+            .insert_task(&stored_life_task("lib-aaaa0002", "Call dentist", None), now)
+            .unwrap()
+    );
+    let vault = tempfile::tempdir().unwrap();
+    let original = "- [ ] Call dentist #task\n";
+    write_note(vault.path(), original);
+    let life = life_for(outbox.clone(), vault.path()).await;
+    let app = action_app_with_life(outbox.clone(), vault.path().to_path_buf(), Some(life)).await;
+    let response = app
+        .oneshot(post_json(
+            "/api/outbox/action",
+            &format!(
+                r#"{{"id":{},"token":"{}","action":"done"}}"#,
+                delivered.id, delivered.token
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        std::fs::read_to_string(vault.path().join("Tasks/Inbox.md")).unwrap(),
+        original
+    );
+    assert_eq!(
+        outbox.get_task("lib-aaaa0001").unwrap().unwrap().status,
+        STATUS_OPEN
+    );
+    assert_eq!(
+        outbox.get_task("lib-aaaa0002").unwrap().unwrap().status,
+        STATUS_OPEN
+    );
+    assert!(
+        outbox
+            .fetch_record(delivered.id)
+            .unwrap()
+            .unwrap()
+            .resolution
+            .is_none()
+    );
+    assert_eq!(
+        event_kinds(&outbox, "lib-aaaa0001"),
+        vec![EVENT_CREATE.to_string()]
+    );
+}
+
+#[tokio::test]
+async fn tray_done_with_life_and_no_stored_task_still_checks_the_note() {
+    let outbox = open_outbox();
+    let delivered = deliver_row(&outbox, vault_task("life-miss", "Call dentist"));
+    let vault = tempfile::tempdir().unwrap();
+    write_note(vault.path(), "- [ ] Call dentist #task\n");
+    let life = life_for(outbox.clone(), vault.path()).await;
+    let app = action_app_with_life(outbox.clone(), vault.path().to_path_buf(), Some(life)).await;
+    let response = app
+        .oneshot(post_json(
+            "/api/outbox/action",
+            &format!(
+                r#"{{"id":{},"token":"{}","action":"done"}}"#,
+                delivered.id, delivered.token
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let note = std::fs::read_to_string(vault.path().join("Tasks/Inbox.md")).unwrap();
+    assert!(note.contains("- [x] Call dentist"), "{note}");
+    assert!(note.contains("#task"), "{note}");
+    assert!(
+        outbox
+            .list_tasks(&liberado_outbox::TaskListQuery {
+                status: None,
+                note_path: None,
+                limit: 10,
+            })
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -1,17 +1,21 @@
 //! Complete and snooze for one outbox row.
 //!
 //! The owner detail routes and the tray action route both apply these
-//! transitions. Vault tasks are checked off before the row is claimed, so a
-//! failed note write leaves the row open. A one-off line also gains the
-//! Obsidian Tasks done date for the operator's local day. A 🔁 line is not
-//! edited. The result log carries ids and timestamps only.
+//! transitions. A vault task whose note path and text match one stored life
+//! task is completed through that row: the task row and a `task_events`
+//! completion. That completion does not edit the note. A vault task with no
+//! stored row is checked off before the outbox row is claimed, so a failed
+//! note write leaves the row open. A one-off line also gains the Obsidian
+//! Tasks done date for the operator's local day. A 🔁 line with no stored row
+//! is not edited. The result log carries ids and timestamps only.
 
 use axum::{
     Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use liberado_common::UtcStamp;
+use liberado_common::{UtcStamp, WriteProvenance};
+use liberado_life::LifeError;
 use liberado_outbox::{
     OutboxRecord, OutboxSource, OwnerResolveResult, OwnerSnoozeResult, RES_COMPLETED,
     RES_DISMISSED, TASK_DUE,
@@ -97,20 +101,9 @@ async fn finish_complete(
 ) -> Result<(), ActionFail> {
     let vault_task = is_vault_task(&record);
     let action = if vault_task { "complete" } else { "dismiss" };
-    if vault_task {
-        match write_vault_task(state, &record).await {
-            Ok(VaultWrite::Checked) => {}
-            Ok(VaultWrite::Recurring(identity)) => {
-                if let Err(err) = record_recurring_tap(state, outbox, &record, &identity) {
-                    outbox_log::log_outbox_action(action, via, record.id, received_at, "error");
-                    return Err(err);
-                }
-            }
-            Err(err) => {
-                outbox_log::log_outbox_action(action, via, record.id, received_at, "error");
-                return Err(err);
-            }
-        }
+    if vault_task && let Err(err) = apply_task_completion(state, outbox, &record).await {
+        outbox_log::log_outbox_action(action, via, record.id, received_at, "error");
+        return Err(err);
     }
     let resolution = if vault_task {
         RES_COMPLETED
@@ -249,6 +242,60 @@ fn resolve_claimed(
         ))),
         Ok(OwnerResolveResult::NotFound) => Err(ActionFail::NotFound),
         Err(err) => Err(ActionFail::internal(err.to_string())),
+    }
+}
+
+async fn apply_task_completion(
+    state: &AppState,
+    outbox: &liberado_outbox::Outbox,
+    record: &OutboxRecord,
+) -> Result<(), ActionFail> {
+    if complete_stored_life_task(state, record).await? {
+        return Ok(());
+    }
+    match write_vault_task(state, record).await? {
+        VaultWrite::Checked => Ok(()),
+        VaultWrite::Recurring(identity) => record_recurring_tap(state, outbox, record, &identity),
+    }
+}
+
+/// `Ok(true)` when a stored life task was completed and the note must stay as it is.
+async fn complete_stored_life_task(
+    state: &AppState,
+    record: &OutboxRecord,
+) -> Result<bool, ActionFail> {
+    let Some(life) = state.life.as_deref() else {
+        return Ok(false);
+    };
+    let Some((path, text)) = note_source(record) else {
+        return Ok(false);
+    };
+    match life
+        .complete_noted_task(path, text, &WriteProvenance::human())
+        .await
+    {
+        Ok(Some(_)) => Ok(true),
+        Ok(None) => Ok(false),
+        Err(err) => Err(life_action_fail(err)),
+    }
+}
+
+fn note_source(record: &OutboxRecord) -> Option<(&str, &str)> {
+    match &record.source {
+        Some(OutboxSource::VaultNote { path, text, .. }) => Some((path.as_str(), text.as_str())),
+        _ => None,
+    }
+}
+
+fn life_action_fail(err: LifeError) -> ActionFail {
+    match err {
+        LifeError::Conflict(message) | LifeError::NotFound(message) => {
+            ActionFail::conflict(message)
+        }
+        LifeError::BadRequest(message) => ActionFail::bad(message),
+        LifeError::Unavailable(message) | LifeError::Internal(message) => {
+            ActionFail::internal(message)
+        }
     }
 }
 
