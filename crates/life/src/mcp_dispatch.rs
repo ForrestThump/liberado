@@ -2,6 +2,7 @@
 //! endpoint and aligned 1:1 with the `liberado-life-mcp` stdio bridge.
 
 use liberado_common::WriteProvenance;
+use liberado_outbox::parse_habit_recurrence;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -21,7 +22,7 @@ use crate::tasks::{
 pub const LIFE_MCP_SERVER_NAME: &str = "liberado-life";
 pub const LIFE_MCP_SERVER_VERSION: &str = "0.1.0";
 
-/// JSON-RPC `tools/list` schema descriptors for all 18 life tools.
+/// JSON-RPC `tools/list` schema descriptors for all 20 life tools.
 pub fn tool_schemas() -> Vec<Value> {
     vec![
         tool_def(
@@ -199,6 +200,44 @@ pub fn tool_schemas() -> Vec<Value> {
                         "type": "array",
                         "items": { "type": "string", "description": "HH:MM, 24-hour" }
                     }
+                }
+            }),
+        ),
+        tool_def(
+            "life_set_habit_recurrence",
+            "Replace a habit's recurrence rule. interval is an integer >= 1. unit is day, week, month, or year. weekdays is required for week and forbidden otherwise. end is never, on a local date, or after a count. Clock times stay on life_set_habit_reminders.",
+            json!({
+                "type": "object",
+                "required": ["habit", "recurrence"],
+                "properties": {
+                    "habit": { "type": "string" },
+                    "recurrence": {
+                        "type": "object",
+                        "required": ["interval", "unit", "end"],
+                        "properties": {
+                            "interval": { "type": "integer", "minimum": 1 },
+                            "unit": { "type": "string", "enum": ["day", "week", "month", "year"] },
+                            "weekdays": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "enum": ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+                                }
+                            },
+                            "end": { "type": "object" }
+                        }
+                    }
+                }
+            }),
+        ),
+        tool_def(
+            "life_clear_habit_recurrence",
+            "Clear a habit's recurrence rule. Reminder times stay as they are.",
+            json!({
+                "type": "object",
+                "required": ["habit"],
+                "properties": {
+                    "habit": { "type": "string" }
                 }
             }),
         ),
@@ -420,6 +459,9 @@ async fn dispatch_habit_tool(
     args: &Value,
     provenance: &WriteProvenance,
 ) -> Option<LifeResult<Value>> {
+    if let Some(result) = dispatch_recurrence_tool(service, name, args).await {
+        return Some(result);
+    }
     Some(match name {
         "life_list_habits" => {
             let date = args.get("date").and_then(Value::as_str);
@@ -449,6 +491,38 @@ async fn dispatch_habit_tool(
         },
         _ => return None,
     })
+}
+
+async fn dispatch_recurrence_tool(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+) -> Option<LifeResult<Value>> {
+    match name {
+        "life_set_habit_recurrence" => Some(set_recurrence_tool(service, args).await),
+        "life_clear_habit_recurrence" => Some(clear_recurrence_tool(service, args).await),
+        _ => None,
+    }
+}
+
+async fn set_recurrence_tool(service: &LifeService, args: &Value) -> LifeResult<Value> {
+    let habit = required_string(args, "habit")?;
+    let rule = args
+        .get("recurrence")
+        .ok_or_else(|| LifeError::BadRequest("missing required field 'recurrence'".into()))?;
+    let parsed = parse_habit_recurrence(rule)?;
+    service
+        .set_habit_recurrence(&habit, Some(parsed))
+        .await
+        .and_then(to_value)
+}
+
+async fn clear_recurrence_tool(service: &LifeService, args: &Value) -> LifeResult<Value> {
+    let habit = required_string(args, "habit")?;
+    service
+        .set_habit_recurrence(&habit, None)
+        .await
+        .and_then(to_value)
 }
 
 async fn dispatch_event_tool(
@@ -551,11 +625,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dispatch_tool_covers_all_eighteen_tools_and_error_paths() {
+    async fn dispatch_tool_covers_all_twenty_tools_and_error_paths() {
         let (_dir, service) = test_service().await;
         let prov = WriteProvenance::human();
 
-        assert_eq!(tool_schemas().len(), 18);
+        assert_eq!(tool_schemas().len(), 20);
 
         // Tasks: create, list, snooze, complete + invalid args
         let created = dispatch_tool(
@@ -994,6 +1068,154 @@ mod tests {
             )
             .await
             .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn habit_recurrence_tool_replaces_clears_and_rejects_bad_rules() {
+        let (_dir, service) = test_service().await;
+        let prov = WriteProvenance::human();
+        dispatch_tool(
+            &service,
+            "life_checkin_habit",
+            json!({ "habit": "Sample", "date": "2026-12-01" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        dispatch_tool(
+            &service,
+            "life_set_habit_reminders",
+            json!({ "habit": "Sample", "times": ["07:00"] }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        let set = dispatch_tool(
+            &service,
+            "life_set_habit_recurrence",
+            json!({
+                "habit": "sample",
+                "recurrence": {
+                    "interval": 1,
+                    "unit": "week",
+                    "weekdays": ["friday", "monday"],
+                    "end": { "type": "never" }
+                }
+            }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(set["habit"], "Sample");
+        assert_eq!(set["recurrence"]["unit"], "week");
+        assert_eq!(set["recurrence"]["weekdays"], json!(["monday", "friday"]));
+
+        let listed = dispatch_tool(
+            &service,
+            "life_list_habits",
+            json!({ "date": "2026-12-01" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed[0]["reminder_times"], json!(["07:00"]));
+        assert_eq!(listed[0]["recurrence"]["interval"], 1);
+
+        let bad = dispatch_tool(
+            &service,
+            "life_set_habit_recurrence",
+            json!({
+                "habit": "Sample",
+                "recurrence": {
+                    "interval": 1,
+                    "unit": "day",
+                    "weekdays": ["monday"],
+                    "end": { "type": "never" }
+                }
+            }),
+            &prov,
+        )
+        .await
+        .unwrap_err();
+        assert!(bad.to_string().contains("only allowed"));
+        assert_eq!(
+            dispatch_tool(
+                &service,
+                "life_list_habits",
+                json!({ "date": "2026-12-01" }),
+                &prov,
+            )
+            .await
+            .unwrap()[0]["recurrence"]["unit"],
+            "week"
+        );
+
+        let cleared = dispatch_tool(
+            &service,
+            "life_clear_habit_recurrence",
+            json!({ "habit": "Sample" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert!(cleared["recurrence"].is_null());
+        assert_eq!(
+            dispatch_tool(
+                &service,
+                "life_list_habits",
+                json!({ "date": "2026-12-01" }),
+                &prov,
+            )
+            .await
+            .unwrap()[0]["reminder_times"],
+            json!(["07:00"])
+        );
+
+        let missing = dispatch_tool(
+            &service,
+            "life_clear_habit_recurrence",
+            json!({ "habit": "Missing" }),
+            &prov,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing.to_string(), "habit not found");
+        let archived = dispatch_tool(
+            &service,
+            "life_archive_habit",
+            json!({ "habit": "Sample" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(archived["status"], "archived");
+        let hidden = dispatch_tool(
+            &service,
+            "life_set_habit_recurrence",
+            json!({
+                "habit": "Sample",
+                "recurrence": { "interval": 1, "unit": "day", "end": { "type": "never" } }
+            }),
+            &prov,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(hidden.to_string(), "habit not found");
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_set_habit_recurrence",
+                json!({ "habit": "Sample" }),
+                &prov,
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            dispatch_tool(&service, "life_set_habit_recurrence", json!({}), &prov)
+                .await
+                .is_err()
         );
     }
 

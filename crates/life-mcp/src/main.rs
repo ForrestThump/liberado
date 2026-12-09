@@ -336,6 +336,37 @@ impl LifeMcpServer {
         to_pretty_json(&val)
     }
 
+    #[tool(
+        description = "Replace a habit's recurrence rule through the life API. interval is an integer >= 1. unit is day, week, month, or year. weekdays is required for week and forbidden otherwise. end is never, on a local date, or after a count. Clock times stay on life_set_habit_reminders."
+    )]
+    async fn life_set_habit_recurrence(
+        &self,
+        habit: String,
+        recurrence: Value,
+    ) -> McpResult<String> {
+        let val = self
+            .client
+            .put_json(
+                "/api/life/habits/recurrence",
+                &json!({ "habit": habit, "recurrence": recurrence }),
+            )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Clear a habit's recurrence rule through the life API. Reminder times stay as they are."
+    )]
+    async fn life_clear_habit_recurrence(&self, habit: String) -> McpResult<String> {
+        let val = self
+            .client
+            .delete_json("/api/life/habits/recurrence", &json!({ "habit": habit }))
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
     #[tool(description = "List upcoming Full Calendar events from the Obsidian vault.")]
     async fn life_list_events(
         &self,
@@ -450,7 +481,7 @@ mod tests {
     use super::*;
     use client::resolve_api_base;
     use turbomcp::prelude::McpTestClient;
-    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
@@ -465,7 +496,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_server_advertises_all_18_tools_and_sends_bearer_token() {
+    async fn mcp_server_advertises_all_20_tools_and_sends_bearer_token() {
         let mock = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/life/tasks"))
@@ -501,6 +532,8 @@ mod tests {
             "life_habit_history",
             "life_archive_habit",
             "life_set_habit_reminders",
+            "life_set_habit_recurrence",
+            "life_clear_habit_recurrence",
             "life_list_events",
             "life_create_event",
             "life_read_daily_note",
@@ -546,6 +579,58 @@ mod tests {
         let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
         assert_eq!(body["habit"], "Morning Walk");
         assert_eq!(body["completions"][0]["date"], "2026-12-01");
+    }
+
+    #[tokio::test]
+    async fn recurrence_tools_call_the_life_routes() {
+        let mock = MockServer::start().await;
+        let rule = json!({
+            "interval": 1,
+            "unit": "day",
+            "end": { "type": "never" }
+        });
+        Mock::given(method("PUT"))
+            .and(path("/api/life/habits/recurrence"))
+            .and(header("authorization", "Bearer test-life-token"))
+            .and(body_json(
+                json!({ "habit": "Sample", "recurrence": rule.clone() }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "habit": "Sample",
+                "recurrence": rule.clone()
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/life/habits/recurrence"))
+            .and(header("authorization", "Bearer test-life-token"))
+            .and(body_json(json!({ "habit": "Sample" })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "habit": "Sample",
+                "recurrence": null
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+
+        let client = LifeClient::new(mock.uri(), Some("test-life-token".into())).unwrap();
+        let mcp = McpTestClient::new(LifeMcpServer::from_client(client));
+        let set = mcp
+            .call_tool(
+                "life_set_habit_recurrence",
+                json!({ "habit": "Sample", "recurrence": rule }),
+            )
+            .await
+            .unwrap();
+        let set_body: Value = serde_json::from_str(set.first_text().unwrap()).unwrap();
+        assert_eq!(set_body["recurrence"]["unit"], "day");
+        let cleared = mcp
+            .call_tool("life_clear_habit_recurrence", json!({ "habit": "Sample" }))
+            .await
+            .unwrap();
+        let cleared_body: Value = serde_json::from_str(cleared.first_text().unwrap()).unwrap();
+        assert!(cleared_body["recurrence"].is_null());
     }
 
     #[test]

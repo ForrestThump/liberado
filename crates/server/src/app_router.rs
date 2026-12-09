@@ -311,6 +311,11 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::put(api::life_set_habit_reminders),
         )
         .route(
+            "/api/life/habits/recurrence",
+            axum::routing::put(api::life_put_habit_recurrence)
+                .delete(api::life_delete_habit_recurrence),
+        )
+        .route(
             "/api/life/events",
             axum::routing::get(api::life_list_events).post(api::life_create_event),
         )

@@ -66,9 +66,9 @@ pub use library::list_library;
 pub use life::{
     life_append_daily_note, life_archive_habit, life_archive_task, life_checkin_habit,
     life_complete_task, life_create_event, life_create_reminder, life_create_task,
-    life_habit_history, life_list_events, life_list_habits, life_list_reminders, life_list_tasks,
-    life_read_daily_note, life_reopen_task, life_set_habit_reminders, life_snooze_reminder,
-    life_snooze_task,
+    life_delete_habit_recurrence, life_habit_history, life_list_events, life_list_habits,
+    life_list_reminders, life_list_tasks, life_put_habit_recurrence, life_read_daily_note,
+    life_reopen_task, life_set_habit_reminders, life_snooze_reminder, life_snooze_task,
 };
 pub use life_mcp_http::{life_mcp_delete, life_mcp_get, life_mcp_post};
 pub use outbox_action::outbox_action_with_state;

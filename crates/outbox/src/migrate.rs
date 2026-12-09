@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 use crate::time::stamp;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 const V5_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS task_completions (
@@ -100,6 +100,25 @@ CREATE TABLE IF NOT EXISTS habit_reminder_times (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS habit_reminder_time_unique
     ON habit_reminder_times(habit_key, local_time);
+";
+
+const V9_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS habit_recurrence (
+    habit_key TEXT PRIMARY KEY,
+    interval INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    end_kind TEXT NOT NULL,
+    end_date TEXT,
+    end_count INTEGER
+);
+CREATE TABLE IF NOT EXISTS habit_recurrence_weekdays (
+    habit_key TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    weekday TEXT NOT NULL,
+    PRIMARY KEY (habit_key, position)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS habit_recurrence_weekday_unique
+    ON habit_recurrence_weekdays(habit_key, weekday);
 ";
 
 const V2_TABLES: &str = "
@@ -244,6 +263,14 @@ fn migrate_v7_to_v8(conn: &Connection) -> Result<()> {
         conn.execute("ALTER TABLE habits ADD COLUMN archived_at TEXT", [])?;
     }
     conn.execute_batch(V8_TABLES)?;
+    // Version 8 is archive and reminder times. Do not write SCHEMA_VERSION here.
+    set_version(conn, 8)?;
+    Ok(())
+}
+
+fn migrate_v8_to_v9(conn: &Connection) -> Result<()> {
+    conn.execute_batch(V9_TABLES)?;
+    // Version 9 is the habit recurrence rule. This is the latest migration.
     set_version(conn, SCHEMA_VERSION)?;
     Ok(())
 }
@@ -279,7 +306,11 @@ fn upgrade(conn: &Connection, version: i64) -> Result<()> {
         return upgrade(conn, 7);
     }
     if version == 7 {
-        return migrate_v7_to_v8(conn);
+        migrate_v7_to_v8(conn)?;
+        return upgrade(conn, 8);
+    }
+    if version == 8 {
+        return migrate_v8_to_v9(conn);
     }
     Err(Error::Invalid(format!(
         "unsupported liberado.db schema version {version}"
@@ -726,6 +757,53 @@ VALUES (1, 'owner', 'Owner', x'00', '2026-01-01T00:00:00Z');
         assert!(table_exists(conn, "habit_reminder_times").unwrap());
         assert!(column_exists(conn, "habit_reminder_times", "local_time").unwrap());
         assert!(column_exists(conn, "habit_reminder_times", "position").unwrap());
+        assert!(table_exists(conn, "habit_recurrence").unwrap());
+        assert!(column_exists(conn, "habit_recurrence", "interval").unwrap());
+        assert!(column_exists(conn, "habit_recurrence", "unit").unwrap());
+        assert!(column_exists(conn, "habit_recurrence", "end_kind").unwrap());
+        assert!(column_exists(conn, "habit_recurrence", "end_date").unwrap());
+        assert!(column_exists(conn, "habit_recurrence", "end_count").unwrap());
+        assert!(table_exists(conn, "habit_recurrence_weekdays").unwrap());
+        assert!(column_exists(conn, "habit_recurrence_weekdays", "weekday").unwrap());
+        assert!(column_exists(conn, "habit_recurrence_weekdays", "position").unwrap());
+    }
+
+    #[test]
+    fn v8_reminder_rows_survive_the_recurrence_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("liberado.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO schema_meta(key, value) VALUES ('version', '8');",
+        )
+        .unwrap();
+        conn.execute_batch(V7_TABLES).unwrap();
+        conn.execute_batch(V8_TABLES).unwrap();
+        conn.execute(
+            "INSERT INTO habits(name_key, name, created_at, updated_at)
+             VALUES ('sample', 'Sample', 't', 't')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO habit_reminder_times(habit_key, position, local_time)
+             VALUES ('sample', 0, '07:00')",
+            [],
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
+        let clock: String = conn
+            .query_row(
+                "SELECT local_time FROM habit_reminder_times WHERE habit_key = 'sample'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(clock, "07:00");
+        assert_habit_tables(&conn);
+        migrate(&conn).unwrap();
+        assert_eq!(read_version(&conn).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
