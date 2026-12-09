@@ -1,7 +1,8 @@
 //! Habits domain. The rows in `liberado.db` are the record.
 //!
-//! List, check-in, and streak read and write that file. The habits note stays
-//! where it is. This module does not read it and does not import it.
+//! List, check-in, streak, history, archive, and reminder times read and write
+//! that file. The habits note stays where it is. This module does not read it
+//! and does not import it.
 //!
 //! A current streak is a run of consecutive days ending on the reference day,
 //! or on the day before when that day is checked in and the reference day is not.
@@ -9,7 +10,7 @@
 use jiff::Span;
 use jiff::civil::Date;
 use liberado_common::{UtcStamp, WriteProvenance};
-use liberado_outbox::HabitRecord;
+use liberado_outbox::{HabitHistoryRow, HabitRecord};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{LifeError, LifeResult};
@@ -65,6 +66,33 @@ pub struct CheckinHabitResponse {
     pub already_checked_in: bool,
     pub date: String,
     pub status: HabitStatus,
+}
+
+/// Query for one habit's completion dates.
+#[derive(Debug, Default, Deserialize)]
+pub struct HabitHistoryQuery {
+    /// Display name. Matching ignores ASCII case.
+    pub habit: Option<String>,
+    /// Inclusive `YYYY-MM-DD` start. Omitted means no start bound.
+    pub from: Option<String>,
+    /// Inclusive `YYYY-MM-DD` end. Omitted means no end bound.
+    pub to: Option<String>,
+}
+
+/// One completion day for the history response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HabitCompletion {
+    pub date: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub recorded_at: String,
+}
+
+/// Completion dates for one habit, oldest date first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HabitHistory {
+    pub habit: String,
+    pub completions: Vec<HabitCompletion>,
 }
 
 impl LifeService {
@@ -144,6 +172,48 @@ impl LifeService {
             habit: set.name,
             times: set.times,
         })
+    }
+
+    pub async fn habit_history(&self, query: &HabitHistoryQuery) -> LifeResult<HabitHistory> {
+        let name = validate_single_line(query.habit.as_deref().unwrap_or(""), "habit name")?;
+        let from = optional_bound(query.from.as_deref())?;
+        let to = optional_bound(query.to.as_deref())?;
+        reject_inverted_window(from.as_deref(), to.as_deref())?;
+        self.require_outbox()?
+            .habit_history(&name, from.as_deref(), to.as_deref())?
+            .map(history_from_row)
+            .ok_or_else(|| LifeError::NotFound("habit not found".into()))
+    }
+}
+
+fn optional_bound(raw: Option<&str>) -> LifeResult<Option<String>> {
+    match raw.map(str::trim).filter(|text| !text.is_empty()) {
+        None => Ok(None),
+        Some(text) => Ok(Some(parse_ymd(text)?.to_string())),
+    }
+}
+
+fn reject_inverted_window(from: Option<&str>, to: Option<&str>) -> LifeResult<()> {
+    if let (Some(start), Some(end)) = (from, to)
+        && start > end
+    {
+        return Err(LifeError::BadRequest("from must be on or before to".into()));
+    }
+    Ok(())
+}
+
+fn history_from_row(row: HabitHistoryRow) -> HabitHistory {
+    HabitHistory {
+        habit: row.name,
+        completions: row
+            .completions
+            .into_iter()
+            .map(|day| HabitCompletion {
+                date: day.date,
+                note: day.note,
+                recorded_at: day.recorded_at,
+            })
+            .collect(),
     }
 }
 

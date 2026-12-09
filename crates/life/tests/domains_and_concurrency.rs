@@ -7,9 +7,9 @@ use liberado_common::WriteProvenance;
 use liberado_config_loader::LifeConfig;
 use liberado_life::{
     AppendDailyNoteRequest, ArchiveTaskRequest, CheckinHabitRequest, CompleteTaskRequest,
-    CreateEventRequest, CreateReminderRequest, CreateTaskRequest, LifeError, LifeService,
-    ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest, SnoozeReminderRequest,
-    SnoozeTaskRequest, dispatch_tool, store::CasDecision, tool_schemas,
+    CreateEventRequest, CreateReminderRequest, CreateTaskRequest, HabitHistoryQuery, LifeError,
+    LifeService, ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest,
+    SnoozeReminderRequest, SnoozeTaskRequest, dispatch_tool, store::CasDecision, tool_schemas,
 };
 use liberado_outbox::{EVENT_COMPLETE, EVENT_CREATE, Outbox};
 use liberado_vault::Vault;
@@ -545,6 +545,62 @@ async fn streak_counts_yesterday_and_keeps_the_longer_run() {
 }
 
 #[tokio::test]
+async fn habit_history_returns_completion_days_for_one_habit() {
+    let (_dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+    svc.create_task(
+        &CreateTaskRequest {
+            text: "Stretch".into(),
+            due_date: None,
+            scheduled_date: None,
+            priority: None,
+            note_path: None,
+            idempotency_key: None,
+        },
+        &prov,
+    )
+    .await
+    .unwrap();
+    for (day, note) in [("2026-12-03", Some("short")), ("2026-12-01", None)] {
+        svc.checkin_habit(
+            &CheckinHabitRequest {
+                habit: "Stretch".into(),
+                date: Some(day.into()),
+                note: note.map(str::to_string),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    }
+
+    let history = svc
+        .habit_history(&HabitHistoryQuery {
+            habit: Some("stretch".into()),
+            from: Some("2026-12-01".into()),
+            to: Some("2026-12-03".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(history.habit, "Stretch");
+    assert_eq!(history.completions.len(), 2);
+    assert_eq!(history.completions[0].date, "2026-12-01");
+    assert!(history.completions[0].note.is_none());
+    assert_eq!(history.completions[1].note.as_deref(), Some("short"));
+    assert!(history.completions[1].recorded_at.contains('T'));
+
+    let missing = svc
+        .habit_history(&HabitHistoryQuery {
+            habit: Some("Missing".into()),
+            from: None,
+            to: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, LifeError::NotFound(_)));
+}
+
+#[tokio::test]
 async fn events_and_daily_note_round_trip() {
     let (_dir, svc) = setup().await;
     let prov = WriteProvenance::human();
@@ -717,9 +773,9 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
 }
 
 #[tokio::test]
-async fn mcp_dispatch_exposes_all_17_tools_and_executes_round_trip() {
+async fn mcp_dispatch_exposes_all_18_tools_and_executes_round_trip() {
     let (_dir, svc) = setup().await;
-    assert_eq!(tool_schemas().len(), 17);
+    assert_eq!(tool_schemas().len(), 18);
 
     let prov = WriteProvenance::agent("life-mcp", "grok-bot");
     let out = dispatch_tool(

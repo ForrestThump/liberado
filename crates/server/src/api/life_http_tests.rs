@@ -113,7 +113,7 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     )
     .await;
     assert_eq!(list_status, StatusCode::OK);
-    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 17);
+    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 18);
 
     // Create task via Streamable HTTP MCP, then read + complete via REST API.
     let (call_status, call_body) = send_json(
@@ -655,6 +655,7 @@ async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
             Some(json!({ "minutes": 5 })),
         ),
         ("GET", "/api/life/habits", None),
+        ("GET", "/api/life/habits/history?habit=Walk", None),
         (
             "POST",
             "/api/life/habits/checkin",
@@ -868,4 +869,129 @@ async fn habit_archive_route_hides_the_row_and_unknown_is_not_found() {
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     assert_eq!(hidden["error"], "habit not found");
+
+    let (st, hidden_history) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/history?habit=Sample",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(hidden_history["error"], "habit not found");
+}
+
+#[tokio::test]
+async fn habit_history_lists_one_habit_and_keeps_tasks_apart() {
+    let (_dir, app) = life_router().await;
+
+    let (open_status, _) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/history?habit=Walk",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(open_status, StatusCode::UNAUTHORIZED);
+
+    let (task_status, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks",
+        Some(HUMAN),
+        Some(json!({ "text": "Walk" })),
+    )
+    .await;
+    assert_eq!(task_status, StatusCode::CREATED);
+
+    let (missing_status, missing) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/history?habit=Walk",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(missing_status, StatusCode::NOT_FOUND);
+    assert_eq!(missing["error"], "habit not found");
+
+    let (first_status, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(GROK_CLIENT),
+        Some(json!({ "habit": "Morning Walk", "date": "2026-12-02", "note": "easy" })),
+    )
+    .await;
+    assert_eq!(first_status, StatusCode::OK);
+    let (second_status, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(GROK_CLIENT),
+        Some(json!({ "habit": "Morning Walk", "date": "2026-12-01" })),
+    )
+    .await;
+    assert_eq!(second_status, StatusCode::OK);
+
+    let (list_status, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-02",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(list_status, StatusCode::OK);
+    assert_eq!(listed[0]["habit"], "Morning Walk");
+    assert_eq!(listed[0]["total_checkins"], 2);
+
+    let (day_status, day) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/history?habit=morning%20walk&from=2026-12-01&to=2026-12-01",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(day_status, StatusCode::OK);
+    assert_eq!(day["habit"], "Morning Walk");
+    assert_eq!(day["completions"].as_array().unwrap().len(), 1);
+    assert_eq!(day["completions"][0]["date"], "2026-12-01");
+    assert!(day["completions"][0].get("note").is_none());
+    assert!(
+        day["completions"][0]["recorded_at"]
+            .as_str()
+            .unwrap()
+            .contains('T')
+    );
+
+    let (span_status, span) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/history?habit=Morning%20Walk&from=2026-12-01&to=2026-12-02",
+        Some(GROK_CLIENT),
+        None,
+    )
+    .await;
+    assert_eq!(span_status, StatusCode::OK);
+    assert_eq!(span["completions"][0]["date"], "2026-12-01");
+    assert_eq!(span["completions"][1]["date"], "2026-12-02");
+    assert_eq!(span["completions"][1]["note"], "easy");
+
+    let (order_status, _) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/history?habit=Morning%20Walk&from=2026-12-02&to=2026-12-01",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(order_status, StatusCode::BAD_REQUEST);
+
+    let (blank_status, _) =
+        send_json(&app, "GET", "/api/life/habits/history", Some(HUMAN), None).await;
+    assert_eq!(blank_status, StatusCode::BAD_REQUEST);
 }

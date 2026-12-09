@@ -369,7 +369,8 @@ reminder), `409` (a conflicting state), `503` (the life service is not available
 | GET | `/api/life/reminders` | Query `status` (`pending` default, `all`), `limit` (default 50, 1–200). Returns `{counts: {pending, failed, dead, oldest_pending_secs?}, reminders: [{id, channel, target_host, title, state, attempts, created_at, last_error?}]}`. The rows come from the durable outbox. |
 | POST | `/api/life/reminders` | Body `{title, body?, due_at (RFC 3339 UTC), channel?, target?, idempotency_key?}`. `channel` is `webpush` (default), `telegram`, or `matrix`. Returns `{created, id, channel, due_at}`. |
 | POST | `/api/life/reminders/{id}/snooze` | Body `{minutes}`, at most 7 days. Returns `{id, follow_up_id, minutes}`. |
-| GET | `/api/life/habits` | Query `date?` (`YYYY-MM-DD`; the operator's local day by default). Returns a list of `{habit, current_streak, longest_streak, checked_in_today, total_checkins, recent_dates, reminder_times}` from `liberado.db`. `reminder_times` is `HH:MM` values in the order last written. An empty array means no reminders. Archived habits are left out. A current streak is consecutive days ending on that date, or on the day before when that day is checked in and the date is not. |
+| GET | `/api/life/habits` | Query `date?` (`YYYY-MM-DD`; the operator's local day by default). Returns a list of `{habit, current_streak, longest_streak, checked_in_today, total_checkins, recent_dates, reminder_times}` from `liberado.db`. `reminder_times` is `HH:MM` values in the order last written. An empty array means no reminders. `recent_dates` is at most 14 dates, newest first. Archived habits are left out. A current streak is consecutive days ending on that date, or on the day before when that day is checked in and the date is not. |
+| GET | `/api/life/habits/history` | Query `habit` (required), `from?`, `to?` (`YYYY-MM-DD`, inclusive). Returns `{habit, completions: [{date, note?, recorded_at}]}` from `habit_checkins`. `habit` is the stored spelling. `completions` is oldest date first. `date` is the local completion day. `recorded_at` is the UTC time the row was first written. `note` is omitted when the check-in has none. A window with no days returns the habit and an empty `completions` list. A missing or blank `habit`, a bad date, or `from` after `to` is `400`. An unknown or archived habit is `404` with `{"error":"habit not found"}`. |
 | POST | `/api/life/habits/checkin` | Body `{habit, date?, note?}`. Returns `{already_checked_in, date, status}`. The call writes `liberado.db` and does not edit the habits note. The same habit and date with the same note writes nothing. An archived habit is not found. |
 | POST | `/api/life/habits/archive` | Body `{habit}`. Sets `archived_at` and returns `{habit, status: "archived"}`. A second call leaves the row archived and returns the same body. An unknown habit is `404` `{"error":"habit not found"}`. There is no list of archived habits. |
 | PUT | `/api/life/habits/reminders` | Body `{habit, times}`. `times` replaces the stored set. Each entry is a zero-padded 24-hour `HH:MM`. An empty array clears reminders. Returns `{habit, times}`. A time that is not `HH:MM`, or a duplicate, is `400`. An unknown or archived habit is `404` `{"error":"habit not found"}`. |
@@ -395,8 +396,8 @@ the REST API. The stdio server `liberado-life-mcp` offers the same tools to a lo
 
 `tools/list` returns one tool per operation: `life_list_tasks`, `life_create_task`,
 `life_complete_task`, `life_reopen_task`, `life_archive_task`, `life_snooze_task`, `life_list_reminders`, `life_create_reminder`,
-`life_snooze_reminder`, `life_list_habits`, `life_checkin_habit`, `life_archive_habit`,
-`life_set_habit_reminders`, `life_list_events`,
+`life_snooze_reminder`, `life_list_habits`, `life_checkin_habit`, `life_habit_history`,
+`life_archive_habit`, `life_set_habit_reminders`, `life_list_events`,
 `life_create_event`, `life_read_daily_note`, and `life_append_daily_note`.
 
 Scopes, rate limits, approval cards for writes, and a revocation audit are not part of this
