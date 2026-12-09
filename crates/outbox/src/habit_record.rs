@@ -76,8 +76,9 @@ pub struct HabitHistoryRow {
 impl Outbox {
     /// Insert a check-in for `name` on `date`.
     ///
-    /// The first call creates the habit. The same name in any ASCII case is
-    /// the same habit, and the stored spelling is the first one. The same
+    /// The first call creates the habit. A later call for an archived habit
+    /// clears the archive and keeps that row. The same name in any ASCII case
+    /// is the same habit, and the stored spelling is the first one. The same
     /// date and the same note writes nothing. A different note on that date
     /// replaces the note and still reports an existing check-in.
     pub fn check_in_habit(
@@ -251,7 +252,7 @@ fn ensure_habit(conn: &Connection, name: &str, at: UtcStamp) -> Result<String> {
     let key = habit_key(name);
     if let Some(row) = stored_habit(conn, &key)? {
         if row.archived {
-            return Err(Error::NotFound("habit not found".into()));
+            clear_archive(conn, &key, at)?;
         }
         return Ok(key);
     }
@@ -277,6 +278,15 @@ fn stored_habit(conn: &Connection, key: &str) -> Result<Option<StoredHabit>> {
     )
     .optional()
     .map_err(Into::into)
+}
+
+fn clear_archive(conn: &Connection, key: &str, at: UtcStamp) -> Result<()> {
+    let when = stamp(at);
+    conn.execute(
+        "UPDATE habits SET archived_at = NULL, updated_at = ?2 WHERE name_key = ?1",
+        params![key, when],
+    )?;
+    Ok(())
 }
 
 fn mark_archived(conn: &Connection, key: &str, at: UtcStamp) -> Result<()> {
@@ -619,11 +629,6 @@ mod tests {
         assert!(outbox.archive_habit("Missing", at()).unwrap().is_none());
         assert!(
             outbox
-                .check_in_habit("Sample", "2026-12-02", None, at(), "test")
-                .is_err()
-        );
-        assert!(
-            outbox
                 .set_habit_reminders("Sample", &["07:00".into()], at())
                 .unwrap()
                 .is_none()
@@ -634,6 +639,36 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn check_in_restores_an_archived_habit_and_keeps_one_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("liberado.db");
+        let outbox = Outbox::open(&path).unwrap();
+        outbox
+            .check_in_habit("Sample", "2026-12-01", None, at(), "test")
+            .unwrap();
+        assert!(outbox.archive_habit("Sample", at()).unwrap().is_some());
+        assert!(outbox.list_habits().unwrap().is_empty());
+
+        let restored = outbox
+            .check_in_habit("sample", "2026-12-02", None, at(), "test")
+            .unwrap();
+        assert!(!restored.already_checked_in);
+        assert_eq!(restored.record.name, "Sample");
+
+        let listed = outbox.list_habits().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Sample");
+        assert_eq!(listed[0].checkins.len(), 2);
+        drop(outbox);
+
+        let count: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM habits", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
     }
 
     #[test]

@@ -883,6 +883,54 @@ async fn habit_archive_route_hides_the_row_and_unknown_is_not_found() {
 }
 
 #[tokio::test]
+async fn checkin_restores_an_archived_habit_and_lists_it() {
+    let (_dir, app) = life_router().await;
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "date": "2026-12-09" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, archived) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/archive",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(archived["status"], "archived");
+
+    let (st, restored) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let date = restored["date"].as_str().unwrap();
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        &format!("/api/life/habits?date={date}"),
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["habit"], "Sample");
+}
+
+#[tokio::test]
 async fn habit_history_lists_one_habit_and_keeps_tasks_apart() {
     let (_dir, app) = life_router().await;
 
