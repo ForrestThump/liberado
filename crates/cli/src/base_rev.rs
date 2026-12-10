@@ -5,13 +5,15 @@
 //! against `main` scores every function that `develop` already carries as if this change had
 //! introduced it. The gates therefore measure a change against the branch it descends from.
 //!
-//! The rule is ancestry, not a branch name: `origin/develop` is the base only while it is an
-//! ancestor of `HEAD` and is not already contained in `origin/main`. Once `develop` has been
-//! merged into `main`, `main` is the tighter base for every branch, and a branch cut from `main`
-//! never picks `develop` up by accident.
+//! The rule is the fork, not the tip. `origin/develop` stays the base when the merge-base of
+//! `HEAD` and `origin/develop` is not already contained in `origin/main`. A later commit on
+//! `develop` does not drop a feature branch back to `main`. The scored revision is that
+//! merge-base, so the diff is the feature commits. Once `develop` has been merged into `main`,
+//! `main` is the tighter base, and a branch cut from `main` never picks `develop` up by accident.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+
+use liberado_common::process::std_command;
 
 /// The released branch.
 pub const MAIN: &str = "origin/main";
@@ -44,23 +46,28 @@ pub fn change_base(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     merge_of(root, "HEAD", &base)
 }
 
-/// True when `origin/develop` is in `HEAD`'s history and is not already contained in
-/// `origin/main`.
+/// True when the merge-base of `HEAD` and `origin/develop` is a develop commit that
+/// `origin/main` does not already contain.
+///
+/// The tip of `origin/develop` may have moved past the fork. Requiring that tip to be an
+/// ancestor of `HEAD` would fall back to `main` and score every develop commit as this change.
 fn descends_from_develop(root: &Path) -> bool {
-    if rev(root, DEVELOP).is_err() || !is_ancestor(root, DEVELOP, "HEAD") {
+    if rev(root, DEVELOP).is_err() {
         return false;
     }
+    let Ok(fork) = merge_of(root, "HEAD", DEVELOP) else {
+        return false;
+    };
     match rev(root, MAIN) {
-        Ok(_) => !is_ancestor(root, DEVELOP, MAIN),
+        Ok(_) => !is_ancestor(root, &fork, MAIN),
         Err(_) => true,
     }
 }
 
 fn is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> bool {
-    Command::new("git")
+    std_command("git")
         .args(["merge-base", "--is-ancestor", ancestor, descendant])
         .current_dir(root)
-        .stdin(Stdio::null())
         .output()
         .map(|output| output.status.success())
         .unwrap_or(false)
@@ -75,11 +82,7 @@ fn merge_of(root: &Path, left: &str, right: &str) -> Result<String, Box<dyn std:
 }
 
 fn git_text(root: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output()?;
+    let output = std_command("git").args(args).current_dir(root).output()?;
     if !output.status.success() {
         return Err(format!(
             "git {} failed: {}",
@@ -129,6 +132,12 @@ mod tests {
     fn commit(dir: &Path, body: &str, message: &str) {
         std::fs::write(dir.join("work.txt"), body).unwrap();
         git(dir, &["add", "--", "work.txt"]);
+        git(dir, &["commit", "-m", message]);
+    }
+
+    fn commit_file(dir: &Path, name: &str, body: &str, message: &str) {
+        std::fs::write(dir.join(name), body).unwrap();
+        git(dir, &["add", "--", name]);
         git(dir, &["commit", "-m", message]);
     }
 
@@ -215,5 +224,48 @@ mod tests {
         git(dir.path(), &["checkout", "develop"]);
         let head = git_out(dir.path(), &["rev-parse", "HEAD"]);
         assert_eq!(default_base_rev(dir.path(), &head).unwrap(), "HEAD^1");
+    }
+
+    /// A feature branch keeps `origin/develop` after that tip moves. The scored diff is the
+    /// feature file only. Requiring the tip to be an ancestor of `HEAD` fails this test.
+    #[test]
+    fn a_moved_develop_tip_keeps_develop_and_scores_only_the_feature_file() {
+        let dir = init_repo();
+        commit_file(dir.path(), "root.txt", "root", "root");
+        git(
+            dir.path(),
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        git(dir.path(), &["checkout", "-b", "develop"]);
+        commit_file(dir.path(), "develop-only.txt", "develop", "develop");
+        git(
+            dir.path(),
+            &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+        );
+        git(dir.path(), &["checkout", "main"]);
+        commit_file(dir.path(), "main-only.txt", "main", "main");
+        git(
+            dir.path(),
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        git(dir.path(), &["checkout", "-b", "feat/x", "develop"]);
+        commit_file(dir.path(), "feature-only.txt", "feature", "feature");
+        git(dir.path(), &["checkout", "develop"]);
+        commit_file(dir.path(), "later-develop.txt", "later", "later develop");
+        git(
+            dir.path(),
+            &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+        );
+        git(dir.path(), &["checkout", "feat/x"]);
+
+        let head = git_out(dir.path(), &["rev-parse", "HEAD"]);
+        assert_eq!(default_base_rev(dir.path(), &head).unwrap(), DEVELOP);
+        let scored = change_base(dir.path()).unwrap();
+        assert_eq!(
+            scored,
+            git_out(dir.path(), &["merge-base", "HEAD", DEVELOP])
+        );
+        let diff = git_out(dir.path(), &["diff", "--name-only", &scored, "HEAD"]);
+        assert_eq!(diff, "feature-only.txt");
     }
 }

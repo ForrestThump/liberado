@@ -50,8 +50,9 @@ by `docs-audit.toml` or carry a narrow, reviewed waiver.
 
 The diff gates measure a change against the branch it descends from, not always against `main`.
 
-- `origin/develop` is the base while `origin/develop` is an ancestor of `HEAD` **and** is not
-  already contained in `origin/main`.
+- `origin/develop` is the base when the merge-base of `HEAD` and `origin/develop` is not
+  already contained in `origin/main`. A later commit on `develop` does not change that. The
+  scored revision is that merge-base, so the diff is the feature commits.
 - Otherwise the base is `origin/main`.
 - When the merge base equals `HEAD` — a push to an integration branch — the base is `HEAD^1`.
 - `--base <rev>` overrides all of it.
