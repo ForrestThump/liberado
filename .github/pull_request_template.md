@@ -1,6 +1,8 @@
-## Backlog item
+## Row and outcome
 
-Item: `<id and name>`
+Row: `<id and name, or "proposed — added in this pull request">`
+
+Advances outcome: `<O1–O8 from docs/roadmap.md>`
 
 ## Still open
 
@@ -30,10 +32,18 @@ Restored result: `<passing command and result>`
 
 ## Integration
 
+- Base: `<develop | main | predecessor>`
 - Base SHA: `<sha>`
-- Predecessor: `<item or none>`
+- Predecessor: `<row or none>`
 - Shared files: `<paths or none>`
-- Merge order: `<after item or directly after main>`
+- Merge order: `<after row, or directly after the base>`
+
+## Independent review
+
+Reviewer: `<the agent or review system that posted the formal GitHub review>`
+
+The author does not approve their own pull request. The review must be a real GitHub pull-request
+review, posted by a reviewer with fresh context.
 
 ## Not done
 

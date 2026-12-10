@@ -24,6 +24,7 @@ as historical analysis in the future-work archive.
 | What must remain true across crates? | `docs/spec/reference` and `docs/spec/architecture/contracts.md` |
 | Why was this design selected? | Accepted ADR under `docs/decisions/` |
 | What should an agent implement next? | `docs/roadmap.md` only |
+| What may enter the integration branch, and who may merge it? | `docs/roadmap.md`, "Branches and integration" |
 | What is the product mission and strategic direction? | `docs/roadmap.md` |
 | What is the broader direction and status snapshot? | `docs/roadmap.md` |
 | What did an experiment prove? | Dated validation/evidence record under `docs/validation/` |

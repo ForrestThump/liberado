@@ -22,22 +22,13 @@ pub fn resolve_base(
     let head = rev(root, "HEAD")?;
     let base_rev = match explicit {
         Some(name) => name.to_string(),
-        None => default_base(root, &head)?,
+        None => crate::base_rev::default_base_rev(root, &head)?,
     };
     let merge_base = merge_of(root, "HEAD", &base_rev)?;
     Ok(ResolvedBase {
         base_rev,
         merge_base,
     })
-}
-
-fn default_base(root: &Path, head: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let with_main = merge_of(root, "HEAD", "origin/main")?;
-    if with_main == head {
-        Ok("HEAD^1".into())
-    } else {
-        Ok("origin/main".into())
-    }
 }
 
 fn rev(root: &Path, spec: &str) -> Result<String, Box<dyn std::error::Error>> {

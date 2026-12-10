@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
@@ -135,7 +135,7 @@ jobs:
       - name: Standalone branch cleaner tests
         run: python -m unittest scripts/test_cleanup_merged_branches.py
 
-  # Windows verification runs on main and manual dispatch, not on every PR.
+  # Windows verification runs on main, develop, and manual dispatch, not on every PR.
   # Automated nightly Windows CI is documented as a follow-up in docs/roadmap.md.
   test-windows:
     name: test (windows-latest, main)
@@ -167,7 +167,7 @@ jobs:
       - name: Standalone branch cleaner tests
         run: python -m unittest scripts/test_cleanup_merged_branches.py
 
-  # Frozen coding pack and excluded sidecars: verified on main and manual dispatch,
+  # Coding pack and excluded sidecars: verified on main, develop, and manual dispatch,
   # off the per-PR critical path.
   coding-pack:
     name: coding pack and full workspace (ubuntu-latest, main)
@@ -344,7 +344,7 @@ jobs:
         run: cargo run --locked --quiet -p liberado-cli -- ci crap --base ${{ steps.gate_base.outputs.merge_base }}
 
       - name: Save this commit's CRAP report
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -443,8 +443,8 @@ jobs:
   # because the Dockerfile compiles the workspace (including build scripts).
   deploy-image:
     name: deploy image (GHCR)
-    # Automatic on main (including Windows and coding-pack verification); PR images need an
-    # explicit maintainer label and still wait on all PR validation jobs.
+    # Automatic on main and develop (including Windows and coding-pack verification); PR images
+    # need an explicit maintainer label and still wait on all PR validation jobs.
     if: >-
       always()
       && needs.dependency-security.result == 'success'
@@ -488,6 +488,9 @@ jobs:
           fi
           if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             tags="${tags}"$'\n'"${GHCR_IMAGE}:main"
+          fi
+          if [ "${GITHUB_REF}" = "refs/heads/develop" ]; then
+            tags="${tags}"$'\n'"${GHCR_IMAGE}:develop"
           fi
           {
             echo "tags<<EOF"

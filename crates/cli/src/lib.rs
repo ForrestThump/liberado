@@ -57,6 +57,7 @@
 //! daemon. Reactions are logged to stderr by the server; stdout is left for data.
 
 mod backup_cmd;
+mod base_rev;
 mod branch_cleaner_ci;
 mod chat_client;
 mod ci_cmd;

@@ -9,71 +9,95 @@ open_items: true
 
 # Liberado — roadmap
 
-One file holds the product direction and the work queue. The two sections below are those documents as they stand. This file does not replace their order, their rows, or their wording.
+One file holds the product vision, the outcomes that measure it, and the implementation queue.
+Agents select work here, and may propose rows to it.
 
 The previous copies are history, not a second queue: [future-work/archive/direction.md](future-work/archive/direction.md) and [future-work/archive/backlog.md](future-work/archive/backlog.md).
 
 ---
 
-Last edited 2026-12-02. The 2026-10-18 substrate priorities stand where this file does not supersede them.
+Last edited 2026-12-10. The 2026-12-10 decision below replaces the total-order selection rule, the one-active-track rule, and the non-goals that ruled out capability work.
 
-# Liberado direction
+## Level 1 — Product vision
 
-Status: a directional nudge, not a rigid guardrail.
+Liberado is a personal AI operating environment that owns your information and does real work on it.
+It should be competitive with the best personal AI agents in practical capability, while keeping the
+properties that make it worth owning:
 
-## Mission
-Own the personal infrastructure; rent the intelligence economically (whether through an API or proprietary interface like Grok Bot, and through a flat rate subscription with limits or a per token basis).
-Liberado is a user-owned information space and single source of truth for notes, tasks, reminders, budget, calories, plans, schedules and routines. No vendor lock-in.
+- **User ownership.** Your data, your rules, your machine. No subscription is required to keep what you have.
+- **Portability.** Plain files and SQLite. The vault is readable without Liberado.
+- **Local-first persistence.** State survives a restart, a model change, and a vendor outage.
+- **Explicit permissions.** Consequential actions are proposed and disposed in code, never by prompt.
+- **Provider independence.** Any model or agent service can be swapped.
+- **Minimal dependencies.** Integrate before reimplementing (TurboVault, Obsidian Tasks, Actual).
 
-## Why
-- Hosted assistants (Grok Bot, ChatGPT, etc.) already out-polish any UI we can build, for about the cost of the inference needed to run Liberado's own agent loop.
-- The durable value is the data, the rules and reliable delivery, not the chat interface.
+The product is what Liberado lets you accomplish, not the architecture that does it. A capability
+another project already has is not a reason to avoid it. The question is whether it advances an
+outcome in Level 2.
 
-## Layers
-1. Substrate (primary): data, schedules, reminders, budget, vault, approvals, backups, recovery. Deterministic and code-owned.
-2. Access: first-class, easy-to-connect clients. Grok Bot and other agents read and write through scoped MCP/API access with approval gates enforced in code.
-3. Interfaces (secondary): WebUI, Telegram, Matrix, plus an optional native agent loop over rented API inference. Good enough, not a race.
+**Current architecture preference.** This is a preference, not the definition of progress:
 
-## Principles
-- Durable state over durable conversations.
-- Deterministic code for authorization, scheduling and fire times; models only interpret.
-- Provider independence: any model or agent service can be swapped.
-- Integrate before reimplementing (TurboVault, Obsidian Tasks, Actual). For tasks and habits, the 2026-12-02 decision below is the record: SQLite, with Obsidian as the view.
-- Least privilege; writes approval-gated with backup and validation.
-- Readable by humans and agents (plain-English schedules, code-computed next fire times).
-- **Polish small pieces fully before adding surface.** One active implementation track at a time. A slice is done only when Forrest uses it daily and would notice if it broke.
+1. Substrate: data, schedules, reminders, budget, vault, approvals, backups, recovery. Deterministic and code-owned.
+2. Access: first-class clients, plus scoped MCP/API access with approval gates enforced in code.
+3. Interfaces: WebUI, Telegram, Matrix, TUI, CLI, and a native agent loop over rented inference.
 
-## Non-goals
-- A UI feature race with commercial assistants.
-- A general-purpose assistant competitor.
-- Only an optimal coordination substrate is deferred until the personal basics work. Specialist agents with a durable mailbox are in scope.
-- **CalDAV as a notification bootstrap** (tasks only, not approvals or cron or agent questions; bidirectional vault sync is a rabbit hole; extra server and auth; task apps cannot show Liberado context).
-- **A native Android app** for reminders (PWA Web Push is first-class on Android via Chrome/FCM; an app does not fix thin notification copy and adds build, client, and FCM key work).
+Obsidian presents, SQLite persists, agents reason, Rust owns the business logic. A different
+approach is welcome when it would materially improve the product. Propose it as a row.
+
+## Level 2 — Product outcomes
+
+Progress is measured against what the system can do for its owner. Each row names the observable
+test, not the implementation.
+
+| # | Outcome | Done when |
+|---|---|---|
+| **O1** | Complex tasks complete end to end | A multi-step goal that spans tools, files and services finishes without the owner steering each step, and its trace shows every action taken. |
+| **O2** | Capabilities compose | An agent discovers, reuses and combines existing capabilities to finish an unfamiliar task without new code. |
+| **O3** | Memory and state survive | Useful context from an earlier conversation is retrievable after a restart and after a model change. |
+| **O4** | Every surface works | The same task can be started and finished from WebUI, Telegram, Matrix, TUI and CLI. |
+| **O5** | Work runs without the owner | Recurring and event-driven work fires, retries and reports on its own. |
+| **O6** | Failures are recoverable | An interrupted or failed run is visible, retryable, and never silently loses work. |
+| **O7** | Consequential actions stay the owner's | Every outward or irreversible action can be inspected, approved, refused and audited. |
+| **O8** | The system earns trust | `liberado doctor` is green, a backup restores onto a clean machine, and the owner would notice within a day if it broke. |
+
+## Non-goals and constraints
+
+- Do not pursue feature parity for its own sake.
+- Do not sacrifice reliability, security, portability or user ownership to chase feature velocity.
+- Do not introduce unnecessary hosted dependencies, subscriptions or proprietary lock-in.
+- Do not build a feature because a competitor has it. Build it when it advances an outcome above.
+- Do not treat the current architecture as immutable when a demonstrably better approach exists.
+- Do not build multi-user accounts or account-owned devices for a one-person daemon.
+- **CalDAV as a notification bootstrap** stays out. Bidirectional vault sync is a rabbit hole, it adds a server and auth, and task apps cannot show Liberado context.
+- **A native Android app** for reminders stays out. PWA Web Push is first-class on Android, and an app does not fix thin notification copy.
 
 ## Decision filter
-Would this still be valuable if the owner's preferred hosted assistant were already excellent at reasoning, planning, coding and tool use? If no, deprioritize.
 
-**Scope smell:** designing multi-user accounts or account-owned devices for a one-person daemon means the chunk grew past "small polish."
+Does this advance a Level 2 outcome, and can an agent prove it with evidence? If yes, build it. If
+it only makes the architecture tidier, it needs a named outcome or it does not start.
 
-## Re-ranked roadmap
-**Now:** the **SQLite task and habit records** — `liberado.db` is the only record for tasks and
-for habits. Liberado is the business logic. An agent adds a task or checks in a habit through the
-Liberado life MCP, and that tool writes SQLite. Obsidian is the presentation layer on mobile and
-desktop, and it keeps the journal and the notes. Ingest the existing task lines once, then drop
+## Current focus (2026-12-10)
+
+**Now:** finish the **SQLite task and habit records**. `liberado.db` is the only record for tasks
+and for habits. Liberado is the business logic. An agent adds a task or checks in a habit through
+the Liberado life MCP, and that tool writes SQLite. Obsidian is the presentation layer on mobile
+and desktop, and it keeps the journal and the notes. Ingest the existing task lines once, then drop
 `#task` so those lines are not a second record. The habits note stays in the vault and is not the
 record. Events and daily notes stay Markdown. Journal, memory, sessions, Qdrant, CalDAV, and
 Actual Budget stay as they are. Rows R1–R4 and L1–L3 of the November active track landed in
 [#354](https://github.com/ForrestThump/liberado/pull/354). **T1, T3, and T5 have landed.** The
-note-preserving task import has landed with T1 and T3. **T2** still has to drop `#task`. The
-14-day gripe loop (**L4**) is not next. The row order stays in
-[the work queue below](#backlog--implement-in-this-order).
+note-preserving task import has landed with T1 and T3. **T2** still has to drop `#task`.
 
-**Paused until L4 is daily-driver:** the October 2026 substrate queue (mailbox, outside-agent
-scopes, rate limits, and the rest). Remote reach for an already-running daemon stays **Track B**
-(Paseo tunnel / remote attach — see [`future-work/paseo-liberado-integration-roadmap.md`](future-work/paseo-liberado-integration-roadmap.md)); borrow auth from the network layer (Tailscale) before adding more app-level auth.
+**Open in parallel:** every other row in Level 3 whose dependency is met, including the
+development-infrastructure track. A row does not wait for the focus row.
 
-**Later / parked:** further WebUI polish beyond notifications, Jev model routing, adaptive or generated UI, extra chat features.
-Fallback kept: native agent loop over rented inference.
+**No longer paused:** the October 2026 substrate queue (mailbox, outside-agent scopes, rate
+limits, and the rest) and the coding pack. Remote reach for an already-running daemon stays
+**Track B** (Paseo tunnel / remote attach — see
+[`future-work/paseo-liberado-integration-roadmap.md`](future-work/paseo-liberado-integration-roadmap.md));
+borrow auth from the network layer (Tailscale) before adding more app-level auth.
+
+**Still parked:** A9, Jev and group rooms. Nothing else is parked by policy.
 
 ## Decisions so far (Forrest, 2026-10-18)
 - First substrate priorities: tasks and reminders, then budget, plus an interactive journal: capture thoughts in Obsidian daily notes, talk to an agent about them, and keep the conversation and a parallel artifact linked in both Liberado and Obsidian. Mostly polish and use of what already exists (Obsidian, Liberado, TurboVault).
@@ -94,17 +118,38 @@ Fallback kept: native agent loop over rented inference.
 - **Habits, events, and daily notes stay Markdown until the task rows land.** Habits then move to the same SQLite file (**T5**). Events stay Markdown. Daily notes stay Markdown.
 - **Leave these as they are:** journal, memory notes, session logs, Qdrant, CalDAV, and Actual Budget. Reminders stay on the outbox tables already in `liberado.db`.
 
+## Decisions so far (Forrest, 2026-12-10)
+
+- **The non-goals that forbade capability work are gone.** "A general-purpose assistant competitor" and "A UI feature race with commercial assistants" are replaced by the constraints above. An agent may close a capability gap when it advances a Level 2 outcome.
+- **The queue is no longer a total order.** Any row whose dependency is met may start. Agents may propose rows, and may add a row in the pull request that implements it.
+- **The coding pack is unfrozen.** Its rows are selectable. `default-members` and per-pull-request CI still exclude it, because that is a build-time decision, not a policy.
+- **A9 stays parked.** Jev and group rooms are the only rows an agent must not start.
+- **Agent work lands on `develop`.** `main` is the released branch, and promoting `develop` into it stays the owner's decision. See [Branches and integration](#branches-and-integration).
+- **An independent review gates `develop`.** The author does not approve their own pull request. The review may come from any system that posts a formal GitHub pull-request review with a capable model. Liberado's own shepherd is one option, not a requirement.
+
 ## Open questions
 - Hardened outside-agent access design.
 
 
 ---
 
-# Backlog — implement in this order
+## Level 3 — Implementation roadmap
 
-This file is the only queue from which an agent should select implementation work. It contains
-open work only. Code, tests, specifications, validation records, and git history describe work
-that has landed.
+This is the queue. It holds open work only. Code, tests, specifications, validation records, and
+git history describe work that has landed.
+
+### How an agent selects work
+
+1. **Start from an outcome.** Pick the weakest Level 2 outcome, then a row here that advances it.
+2. **Take any row whose dependency is met.** Rows are not a total order, and independent rows run in parallel. Do not start a row whose named dependency has not landed.
+3. **One row per pull request.** Keep the change inside the row's acceptance criteria.
+4. **Verify the row is still open.** Check it against current code and recent git history before you build. Close a row that is already done instead of implementing it twice.
+5. **Propose what is missing.** A capability with no row is a proposal. Name the outcome it advances, the evidence that it is absent, and the smallest slice that proves it. Add the row in the pull request that implements it.
+6. **Change only your own row's status.** Land the status change for the row you implemented, and leave the rest of the table alone.
+
+**Operator note (2026-12-10).** This supersedes the total-order rule ("take the first open row; do
+not choose a later row because it is easier") and the one-active-track rule. Agent pull requests
+land on `develop`. See [Branches and integration](#branches-and-integration).
 
 **Operator note (2026-12-01).** The November 1 notifications track, several October 2026
 foundational rows, and rows R1–L3 of the November active track have already landed on `main`:
@@ -116,40 +161,35 @@ foundational rows, and rows R1–L3 of the November active track have already la
 - Notifications UI, accounts + passkeys, rich push payloads, notification detail (`/notifications/<id>`), Done/Snooze push actions, completion log, and weekly spending push (**#331**, **#332**, **N1–N3**: [#334](https://github.com/ForrestThump/liberado/pull/334), [#335](https://github.com/ForrestThump/liberado/pull/335), [#338](https://github.com/ForrestThump/liberado/pull/338), [#341](https://github.com/ForrestThump/liberado/pull/341), [#317](https://github.com/ForrestThump/liberado/pull/317))
 - Workspace and CI drag cut, coupling fixes, the life MCP, and the trust work — rows **R1–R4** and **L1–L3** of the November active track ([#354](https://github.com/ForrestThump/liberado/pull/354))
 
-**Operator note (2026-12-02).** This note overrides the 2026-12-01 selection of **L4**. The next
-implementation row is **T2** in
-[SQLite task record (2026-12-02)](#active-track--sqlite-task-record-2026-12-02). One PR per row.
-**T1**, the note-preserving import, and **T3** landed together. **T5** has landed: habit rows are
-schema version 7 on the same file. Do not build the plugin in that work. **T2** is the remaining
-`#task` removal. **L4** stays in the queue and is not next. The open phone and WebUI half of Step 8
-is **T4**: the view calls Liberado, and Liberado stores the task.
+**Operator note (2026-12-02).** This note overrode the 2026-12-01 selection of **L4**; the
+2026-12-10 note supersedes its selection. **T1**, the note-preserving import, and **T3** landed
+together. **T5** has landed: habit rows are schema version 7 on the same file. **T2** is the
+remaining `#task` removal. The open phone and WebUI half of Step 8 is **T4**: the view calls
+Liberado, and Liberado stores the task. **L4** is open again and no longer blocks other rows.
 
-**Active track:** [SQLite task record (2026-12-02)](#active-track--sqlite-task-record-2026-12-02)
-below. **T2** is next. **T1**, **T3**, and **T5** are **Landed**. Rows R1–L3 of the November track
-are **Landed**. **L4** is not next.
-The remaining October 2026 table stays deferred until L4 is complete and daily-driver.
+**Focus row:** **T2** in
+[SQLite task record (2026-12-02)](#active-track--sqlite-task-record-2026-12-02). **T1**, **T3**,
+and **T5** are **Landed**. Rows R1–L3 of the November track are **Landed**. Every other row below
+is open as soon as its dependency is met, and the October 2026 table is no longer deferred.
 
-The deferred order below preserves the October 2026 merged roadmap (first-review steps 1–12 plus
-agent-runtime items A0–A10) for historical continuity and later pickup. The reviews are historical
-evidence:
+The order column below preserves the October 2026 merged roadmap (first-review steps 1–12 plus
+agent-runtime items A0–A10) for historical continuity. It is a record, not a sequence. The reviews
+are historical evidence:
 
 - [2026-10-opus-review.md](reviews/2026-10-opus-review.md)
 - [2026-10-opus-agent-runtime.md](reviews/2026-10-opus-agent-runtime.md)
 
 Where a review and this file disagree, this file wins.
 
-When no dated operator note overrides selection, take the first open row whose dependency is met
-and that is not already in progress. Do not choose a later row because it is easier. Use one item
-per PR. Before implementation, verify the item against current code and recent git history.
+**A9 is parked.** Jev and group rooms are the only rows an agent must not start. Every other row in
+this file is selectable once its dependency is met.
 
-**A9 is parked.** Jev and group rooms stay parked. Do not start them.
+An operator note that names one behavior change (or a daily-use gripe from `gripes.md`) becomes a
+row, and the next pull request implements it.
 
-An operator note that names one behavior change (or a daily-use gripe from `gripes.md`) becomes
-the next PR for that change. It does not reopen the parked coding-pack rows.
-
-If an item is blocked only by another repository or an external service, record the exact blocker
-in the local `current_unmerged_work.md` (repo root, never committed) and take the next unblocked
-item. Do not skip a code dependency.
+If a row is blocked only by another repository or an external service, record the exact blocker in
+the local `current_unmerged_work.md` (repo root, never committed) and take another row. Do not skip
+a code dependency.
 
 Already landed, and not open rows: wire stamp
 [#274](https://github.com/ForrestThump/liberado/pull/274), WebUI shelves
@@ -175,12 +215,12 @@ integration R1–R4 and L1–L3
 
 ## Active track — SQLite task record (2026-12-02)
 
-**Status: T1, T3, and T5 landed. The note-preserving task import landed with T1 and T3. T2 (`#task` removal) is next. L4 is not next.**
+**Status: T1, T3, and T5 landed. The note-preserving task import landed with T1 and T3. T2 (`#task` removal) is next.**
 
 Goal: `liberado.db` is the only record for tasks, and then for habits. Liberado is the business
 logic. An agent adds a task through the life MCP, and that tool writes SQLite. Obsidian, on
 mobile and desktop, is the presentation layer and keeps the journal and the notes. One PR per
-row. Do not add a second database. Do not start L4.
+row. Do not add a second database.
 
 | Step | Phase | Item | Dependency | Status |
 |---:|---|---|---|---|
@@ -210,7 +250,7 @@ Check these against the tree before editing. This list is a pointer for **T2**. 
 
 ## Active track — refactor and daily life integration (2026-11-28)
 
-**Status: rows R1–R4 and L1–L3 landed on 2026-11-30 ([#354](https://github.com/ForrestThump/liberado/pull/354)); L1 was repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356). T5 has landed. Row L4 has not started and is not next.**
+**Status: rows R1–R4 and L1–L3 landed on 2026-11-30 ([#354](https://github.com/ForrestThump/liberado/pull/354)); L1 was repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356). T5 has landed. Row L4 has not started.**
 
 Goal: cut build/CI drag, fix the small coupling defects that actually hurt daily work, wire real
 Obsidian life tools behind one MCP adapter, make live daemon testing one command, and move into a
@@ -225,7 +265,7 @@ Obsidian life tools behind one MCP adapter, make live daemon testing one command
 | **L1** | 3 — Life loop | **One-command hermetic live test harness (`just e2e`)** — boot a real `liberado` daemon against a temp vault, temp `liberado.db`, and `MockProvider`, and exercise real HTTP auth, outbox/reminder routes, real MCP tool calls, and headless WebUI flows (closing the stub-only gap in `scripts/webui-smoke.js`). | R1 | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)); repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356) |
 | **L2** | 3 — Life loop | **Ship `liberado-life` MCP over Liberado's typed capability API** — one local `stdio` MCP server (and Tailscale bridge to homelab) exposing five real Obsidian-backed life domains: **tasks** (list, create, complete, snooze with stable IDs), **reminders** (list, snooze, outbox status), **habits** (check in, view streak), **events** (read/write calendar notes), and **daily note** (read, append). All writes reuse `vault_pings`/`outbox` and run through Liberado's runtime boundary, usable by both Liberado's own agent and subscription assistants (Claude, ChatGPT, Grok, Cursor). *(Future idea, not in L2: a `metrics` domain — see below.)* | R4, L1 | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)) |
 | **L3** | 3 — Life loop | **Daily-driver trust: `doctor`, `backup`/`restore`/`export`, and full schedule catch-up** — real `/api/health/ready` dependency checks, `liberado doctor`, `liberado backup` / `restore` / `export` with a CI restore-and-boot test, dead-man alert, and catch-up + DST tests for remaining non-reminder schedules. | R4, L1 | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)) |
-| **L4** | 4 — Daily use | **14-day gripe-driven integration loop** — connect `liberado-life` MCP to both WebUI and one daily subscription assistant; live in one daily morning loop for 14 days; log every real friction point (including noisy approval cards) in a local `gripes.md`; freeze speculative architecture work and merge only PRs driven by real daily gripes. The loop uses the SQLite task and habit records from T3 and T5. Events and the daily note stay Markdown. | T5 | **Not started** |
+| **L4** | 4 — Daily use | **14-day gripe-driven integration loop** — connect `liberado-life` MCP to both WebUI and one daily subscription assistant; live in one daily morning loop for 14 days; log every real friction point (including noisy approval cards) in a local `gripes.md`. The loop uses the SQLite task and habit records from T3 and T5. Events and the daily note stay Markdown. | T5 | **Not started** |
 
 ### Done when (Active track)
 
@@ -236,55 +276,77 @@ Obsidian life tools behind one MCP adapter, make live daemon testing one command
 - **L1 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)), and repaired on `main` by [#356](https://github.com/ForrestThump/liberado/pull/356): `just e2e` runs cleanly from a fresh checkout against a real `liberado-server` process (no stubbed `/api/*` handlers for core paths) and fails when an HTTP auth, outbox, MCP, or WebUI path breaks.
 - **L2 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)), except the subscription-client half: You can use tasks, reminders, habits, events, and daily note from both Liberado chat and a subscription AI client; every write lands cleanly in Obsidian/outbox and survives a daemon restart. The API, the `liberado-life` MCP server, and the `/mcp/life` endpoint shipped. Use from a subscription AI client is what L4 exercises. Task writes moved to SQLite in T3. Habit writes moved to SQLite in T5. Event and daily-note writes stay on Markdown.
 - **L3 — Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354)), except the timed drill: Revoking a channel credential turns `liberado doctor` red and `/api/health/ready` 503; a CI test backs up `<data_dir>` + vault ref, restores into a fresh dir, and boots; one real restore drill is timed and verified. The doctor, the backup/restore/export commands, the readiness probe, the dead-man alert, and the CI restore-and-boot test shipped. The timed real restore drill is not recorded anywhere and stays open.
-- **L4 — not started:** 14 days of daily morning use complete; every PR merged during the sprint maps to a real entry in `gripes.md`. Tasks and habits in that loop are SQLite rows. T5 has landed. L4 is not next.
+- **L4 — not started:** 14 days of daily morning use complete; every pull request merged during the sprint maps to a real entry in `gripes.md`. Tasks and habits in that loop are SQLite rows. T5 has landed. L4 no longer blocks other rows.
 
-### Future ideas (documented, do not ship yet)
+### Candidate rows (propose before building)
 
-- **Life `metrics` domain (post-L4).** A user-owned store for personal life metrics (body weight, bank account balances, etc.) with a deterministic report generator that returns a compact summary for an agent to include in a daily digest. Do not build until L2–L4 are daily-driver.
-- **Automated nightly Windows CI (post-R1).** Scheduled GitHub Actions workflow running the Windows test matrix nightly, complementing the pre-`main` Windows check. Documented in R1; hold off on wiring the cron workflow until needed.
-- **Approval/policy redesign from real dogfooding (post-L4).** Replace blind-approval friction with simple rules earned from real `gripes.md` notes: auto-allow easily reversible vault edits, and keep approval cards for irreversible or external actions.
+These are recorded ideas, not commitments. An agent may build one when it advances a Level 2
+outcome, and must add it to this section as a row in the same pull request.
 
-### Explicitly deferred coupling refactors (do not start now)
+- **Life `metrics` domain.** A user-owned store for personal life metrics (body weight, bank account balances, etc.) with a deterministic report generator that returns a compact summary for an agent to include in a daily digest.
+- **Automated nightly Windows CI.** Scheduled GitHub Actions workflow running the Windows test matrix nightly, complementing the `main` and `develop` checks. Documented in R1; the cron is not wired.
+- **Approval/policy redesign from real dogfooding.** Replace blind-approval friction with simple rules earned from real `gripes.md` notes: auto-allow easily reversible vault edits, and keep approval cards for irreversible or external actions.
 
-These findings came from the November 2026 axiomatic design audit. Keep them parked until their trigger occurs:
+### Coupling refactors (trigger-gated)
 
-| Item | Why parked now | Reopen trigger |
+These findings came from the November 2026 axiomatic design audit. Each row opens when its trigger
+occurs, not before. The first trigger has fired.
+
+| Item | Why it waited | Reopen trigger |
 |---|---|---|
-| Extract `pr_review_observer` / `pr_review_dispatch` from `liberado-server` | Already behind `#[cfg(feature = "coding")]`; extracting now spends time on the frozen coding pack. | Coding pack unfreezes and PR review code is next edited. |
+| Extract `pr_review_observer` / `pr_review_dispatch` from `liberado-server` | It sits behind `#[cfg(feature = "coding")]`, and the coding pack was frozen. | **Open now.** The coding pack is unfrozen; do this when PR review code is next edited. |
 | Decouple `liberado-chat-search` from JSONL via a `SessionIndex` trait | Only one session format exists; speculative abstraction before a second backend. | Session storage format changes or a second backend is added. |
-| Split `liberado-common` (`capability.rs`, `proposal.rs`) | Rewrites ~30 crates for zero daily life value right now. | `liberado-common` rebuild time still hurts *after* R1 cuts ~100k LOC. |
+| Split `liberado-common` (`capability.rs`, `proposal.rs`) | Rewrites ~30 crates for no daily value at the time. | `liberado-common` rebuild time still hurts *after* R1 cuts ~100k LOC. |
 | Move provider endpoint strings out of `config-loader` | Six string literals; negligible daily cost. | Provider config defaults are next edited. |
 
-## Deferred October 2026 roadmap
+## Development-infrastructure track
 
-**Deferred** while the [SQLite task record](#active-track--sqlite-task-record-2026-12-02)
-is running, and until L4 is daily-driver. Rows already shipped in October–November 2026 are marked **Landed** so the queue
-matches `main`.
+Autonomy needs evidence. These rows build the machinery that lets an agent prove its own work, and
+lets a reviewer check it without a human in the loop. They are ordinary Level 3 rows: any agent may
+take one whose dependency is met.
+
+| Row | Item | Done when |
+|---|---|---|
+| **D1** | **Disposable environments** — an agent builds, configures, launches and destroys an isolated Liberado instance: temp vault, temp `liberado.db`, mock provider, no real credentials. `just e2e` is the first version of this. | One command boots an instance, runs a scenario, and leaves nothing behind. |
+| **D2** | **Reusable fixtures** — standard test vaults, databases, configurations and mock model providers checked into the repo. | A new scenario starts from a fixture instead of building its own data. |
+| **D3** | **End-to-end coverage of real workflows** — agents exercise user workflows, not only functions: task creation, reminder delivery, scheduled execution, approval flows. | Each Level 2 outcome has at least one end-to-end scenario that fails when that outcome regresses. |
+| **D4** | **Evidence generation** — every run leaves logs, transcripts, screenshots where relevant, test results and failure diagnostics under a stable path. | A reviewer reads one directory and judges the change without rerunning it. |
+| **D5** | **Independent verification** — a second agent with fresh context reviews the diff and the evidence, and posts a formal GitHub pull-request review. | Every pull request into `develop` carries a review its author did not write. |
+| **D6** | **Automated integration** — a verified pull request enters `develop` without the owner. | The merge runs from the review verdict and the green checks, with no manual step. |
+| **D7** | **Regression testing on `develop`** — the integration branch is continuously tested against the combined feature set. | A push to `develop` runs the full matrix and publishes a deployable image. |
+
+Consequential workflows must be testable without real consequences: simulated services and
+disposable data for email, spending, approvals and scheduling.
+
+## October 2026 roadmap (open)
+
+The order column is history, not a sequence. A row is open when its dependency is met. Rows
+already shipped in October–November 2026 are marked **Landed** so the queue matches `main`.
 
 | Order | Item | Status / Dependency |
 |---:|---|---|
 | **1** | **A0a, A0b, A0c — fix the three runtime authority defects** | **Landed** ([#319](https://github.com/ForrestThump/liberado/pull/319)). |
 | **1** | **Step 1 — close the control plane** | **Landed** ([#320](https://github.com/ForrestThump/liberado/pull/320), [#322](https://github.com/ForrestThump/liberado/pull/322)). |
 | **2** | **Step 2 — make the docs agree with the direction** | Prose landed; mechanical `docs-audit` order check still optional. |
-| **3** | **Step 3 — Freeze the coding pack, and make the quality gates cheaper** | **Landed** (**#326**, **#327**, and the **R1** remainder in [#354](https://github.com/ForrestThump/liberado/pull/354)); the coverage floor and the module-health rule stay open (see Order 3). |
-| **3** | **A1 — agent registry** | Deferred until after L4. |
+| **3** | **Step 3 — Freeze the coding pack, and make the quality gates cheaper** | **Landed** (**#326**, **#327**, and the **R1** remainder in [#354](https://github.com/ForrestThump/liberado/pull/354)); the coverage floor and the module-health rule stay open (see Order 3). The freeze was lifted on 2026-12-10. |
+| **3** | **A1 — agent registry** | Open. |
 | **4** | **Step 4 — durable delivery outbox** | **Landed** ([#329](https://github.com/ForrestThump/liberado/pull/329)). |
 | **5** | **Step 5 — schedule catch-up and last-fire state** | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L3**). Catch-up covers every schedule, not only reminders. |
-| **6** | **A2 — mailbox store** | Deferred until after L4. |
-| **6** | **A3 — router and policy** | Deferred until after L4. |
-| **6** | **A4 — agent tools and the envelope** | Deferred until after L4. |
+| **6** | **A2 — mailbox store** | Open. |
+| **6** | **A3 — router and policy** | Open. |
+| **6** | **A4 — agent tools and the envelope** | Open. |
 | **7** | **Step 6 — readiness, `liberado doctor`, and a dead-man alert** | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L3**). |
-| **7** | **A5 — activity view and cascade cancel by root** | Deferred until after L4. |
-| **8** | **A8 — cost governor** | Deferred until after L4. |
+| **7** | **A5 — activity view and cascade cancel by root** | Open. |
+| **8** | **A8 — cost governor** | Open. |
 | **9** | **Step 7 — backup, restore, and export** | **Landed** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L3**), except the timed real restore drill, which is still open. |
-| **10** | **A6 — per-agent routines and memory** | Deferred until after L4. |
-| **10** | **A7 — durable async workers** | Deferred until after L4. |
+| **10** | **A6 — per-agent routines and memory** | Open. |
+| **10** | **A7 — durable async workers** | Open. |
 | **11** | **Step 8 — task and reminder write API with stable IDs** | **Partial** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L2**): the write API and the stable IDs landed. The Telegram commands and the WebUI task list are not in this repo. Keep the phone and WebUI half open. |
 | **12** | **Step 9 — scoped outside-agent access** | **Partial** ([#354](https://github.com/ForrestThump/liberado/pull/354), **L2**): the Streamable-HTTP `/mcp/life` endpoint with per-client bearer tokens from `[[api.clients]]` shipped. Scopes, rate limits, approval-card writes, and the revocation audit are not verified. Keep this row open. |
-| **12** | **A10 — outside agents as mailbox clients** | Deferred until after A4 and L4. |
+| **12** | **A10 — outside agents as mailbox clients** | Open after A4. |
 | **13** | **Step 10 — interactive journal** | Daily-note capture promoted into **L2**; full two-way journal linking after L4. |
 | **13** | **Step 11 — budget in the substrate (rework PR #317)** | #317 landed; read-only budget summary tool folded into **L2**; cleanup/config extraction on next touch. |
-| **14** | **Step 12 — cheaper, simpler native loop (fallback only)** | Deferred until after L4. |
+| **14** | **Step 12 — cheaper, simpler native loop (fallback only)** | Open. |
 | **14** | **A9 — group rooms, and Jev** | **Parked.** Do not start. |
 | — | **Shorten AGENTS.md** | Low priority; do not outrank T1–T5 or L4. |
 
@@ -312,7 +374,7 @@ The work is: default bind `127.0.0.1`, with `LIBERADO_BIND` to opt in to a tailn
 ### Order 2 — Step 2, make the docs agree with the direction
 
 - The backlog's first open row is a substrate item. Order 1 is that row.
-- A `docs-audit` rule fails if `roadmap.md` names an order that the direction section above does not. That rule is not built yet. It is a small code change. It does not block rows whose other dependencies are met, and it is still part of this row's done-when test.
+- A `docs-audit` rule fails if `roadmap.md` names an order that the vision and outcomes above do not. That rule is not built yet. It is a small code change. It does not block rows whose other dependencies are met, and it is still part of this row's done-when test.
 
 The document rewrite (this file, `roadmap.md`, the root README strategy, and the historical banner on `positioning.md`) is the prose half of this row.
 
@@ -475,7 +537,7 @@ This is fallback only. For chat, remove one model role. The face calls a small p
 
 **A9 done when,** after it unparks: a three-agent room answers one human message in at most 2 rounds, with no unbounded replies. Mention routing, 2 rounds, `NO_REPLY`, and a Matrix room with puppets. Jev routing is optional and confidence-gated.
 
-The direction section of this file still records the 2026-10-18 decision to build an unpolished Jev prototype, off by default. This queue parks that prototype at A9. Agents select work from this file.
+The 2026-10-18 decision above still records the choice to build an unpolished Jev prototype, off by default. This queue parks that prototype at A9. Agents select work from this file.
 
 ### Shorten AGENTS.md
 
@@ -489,15 +551,15 @@ These rows were the queue before the October 2026 rewrite. None were dropped. Th
 |---:|---|---|
 | 1 | CAS4 — use the shelves and write notes | Parked below. Operator practice. It no longer blocks the queue. |
 | 2 | The first dogfood note that names one code change | Kept as the operator-note rule in the introduction. It is not a numbered row in front of order 1. |
-| 3 | R1 — prove Codex-only daemon PR review and one-repository cutover | Parked with the frozen coding pack. |
-| 4 | 0.7 / C3 — publish the controlled cross-harness baseline | Parked with the frozen coding pack. |
-| 5 | C5 — measure the completion gate | Parked with the frozen coding pack. |
+| 3 | R1 — prove Codex-only daemon PR review and one-repository cutover | Open. The coding pack is unfrozen. |
+| 4 | 0.7 / C3 — publish the controlled cross-harness baseline | Open. The coding pack is unfrozen. |
+| 5 | C5 — measure the completion gate | Open. The coding pack is unfrozen. |
 | 6 | Token-economics read (was called A1) | Parked as **TE1**. |
 | 7 | Narrow the tool catalogue (was called A2) | Parked as **TE2**. Blocked on TE1. |
 | 8 | E4 — directory enumeration in TurboVault | Later. Conditional for step 8, only if the inbox depends on it. |
 | 9 | E5 — stop the TurboMCP SSE reconnect storm | Later. External reliability work. |
 | 10 | E2 — implement the inbox layer | Later. E4 must land first. |
-| 11 | C4 — finish dedicated goal-view panes | Parked with the frozen coding pack. |
+| 11 | C4 — finish dedicated goal-view panes | Open. The coding pack is unfrozen. |
 | 12 | JEV1 / CAS5 — TypeSafe Jev first wedge | Parked as order 14, A9. |
 
 ### CAS4 — use the system (parked)
@@ -518,9 +580,11 @@ Use the daemon you actually talk to, on current `main`. In the live config:
 
 Write one note per issue. Keep the notes locally. Do not commit a scratch log. A note is ready for a PR when it names the behavior you saw and the behavior you want.
 
-### Frozen coding pack (parked)
+### Coding pack (unfrozen 2026-12-10)
 
-Do not start these while the coding pack is frozen. Step 3 is the design for that freeze, and it needs Forrest's approval before implementation. Until that design lands, these rows stay unselectable.
+These rows are selectable. `default-members` and per-pull-request CI still exclude the coding pack,
+because that is a build-time decision, not a policy. **TE1** and **TE2** stay measurement-gated:
+TE2 is blocked on TE1.
 
 #### R1 — Codex-only daemon PR review dogfood
 
@@ -569,7 +633,7 @@ Add a role timeline, gate panel, and verifier panel to `crates/tui`. Gate votes 
 
 ### Later substrate work (not in the review order)
 
-Selectable only after order 11, and only when the dependency named here is met. Step 8 names E4 as a conditional dependency of the task API. It is not required unless the inbox needs a directory listing.
+Selectable when the dependency named here is met. Step 8 names E4 as a conditional dependency of the task API. It is not required unless the inbox needs a directory listing.
 
 #### E4 — TurboVault directory enumeration
 
@@ -583,35 +647,55 @@ Diagnose and stop the idle read-error, stream-ended, reconnect loop in `turbomcp
 
 E4 must land first. Implement the two capture surfaces and compare-and-swap clearing defined in [`inbox-spec.md`](spec/inbox-spec.md). Unflagged notes belong to the schedule; `#now` notes belong to the watcher. Reuse existing provenance and content-hash idempotency.
 
-### Deferred, not selectable
+### Evidence-gated rows
 
 #### C6 — repository map and context selection
 
-Focused search is sufficient today. Do not schedule an always-on repository map until measurement shows that missing context, rather than missing files, limits accepted results. If the item reopens, keep goal-context ranking in the kernel and source-tree or symbol-graph work in the coding pack.
+Focused search is sufficient today. Do not schedule an always-on repository map until measurement shows that missing context, rather than missing files, limits accepted results. An agent that has that measurement may propose this row. If it reopens, keep goal-context ranking in the kernel and source-tree or symbol-graph work in the coding pack.
 
 #### Coding-worker control plane
 
-Liberado as scheduler over interchangeable coding CLIs. Draft: [`coding-worker-control-plane.md`](future-work/coding-worker-control-plane.md). Do not implement from that file. C3 is the evidence gate, and C3 is parked with the frozen coding pack. The native loop is one worker, not the thing to make dramatically smarter in the meantime.
+Liberado as scheduler over interchangeable coding CLIs. Draft: [`coding-worker-control-plane.md`](future-work/coding-worker-control-plane.md). Do not implement from that file. C3 is the evidence gate, and C3 is now open. The native loop is one worker, not the thing to make dramatically smarter in the meantime.
 
-## Branch and integration rule
+## Autonomy boundaries
 
-Before creating a branch, record these fields in the local `current_unmerged_work.md` at the repo root (listed in `.git/info/exclude`, never committed):
+Autonomy is not the removal of safeguards. It is the removal of the owner from the loop wherever a
+machine can decide safely.
 
-- Base commit.
-- Predecessor.
-- Shared files.
-- Merge order.
+| Activity | Autonomy |
+|---|---|
+| Writing code | Fully autonomous |
+| Running tests, mutations and gates | Fully autonomous |
+| Creating disposable test data and instances | Fully autonomous |
+| Opening pull requests | Fully autonomous |
+| Merging a verified pull request into `develop` | Automated, after an independent review and green gates |
+| Merging `develop` into `main` | The owner's decision |
+| Modifying production data | Explicit authorization |
+| Sending real email or messages, or spending money | Permission-dependent |
+| Changing security policy, permissions or approval rules | The owner's approval |
 
-Stack only work that shares a dependency or integration point. Branch independent work from current `main`. After a predecessor merges, rebase dependent branches, rerun local gates, and require fresh GitHub CI.
+## Branches and integration
+
+- `main` is the released branch. It changes only when the owner promotes `develop`.
+- `develop` is the integration branch. Agent pull requests target `develop`. After each promotion, `develop` takes `main` back in, so it never lags the released branch for long.
+- Branch from `develop` by default. Branch from `main` only for a change that must ship before the integration branch is promoted.
+- The gates measure a change against the branch it descends from: `origin/develop` while `origin/develop` is in the branch's history and is not yet contained in `origin/main`, and `origin/main` otherwise. `--base <rev>` still overrides it. See [`local-readiness.md`](spec/reference/local-readiness.md).
+- A push to `develop` runs the full matrix — Linux, Windows, coding pack, WebUI, CRAP, docs — and publishes a `ghcr.io/forrestthump/liberado:develop` image, so the branch can be deployed and exercised as a whole.
+- **The develop merge gate:** green required checks, plus one formal GitHub pull-request review from a reviewer that is not the author. Any system that posts a real review with a capable model satisfies it. Liberado's own shepherd or cold-review flow is one option, not a requirement.
+- The author never approves their own pull request.
+- Keep the integration record in the local `current_unmerged_work.md` at the repo root (listed in `.git/info/exclude`, never committed): base commit, predecessor, shared files, merge order.
+- Stack only work that shares a dependency or integration point. After a predecessor merges, rebase dependent branches, rerun the local gates, and require fresh CI.
 
 ## Required PR evidence
 
-The repository PR template asks for:
+The repository pull-request template asks for:
 
-1. Evidence that the backlog item is still open.
-2. One executed defect mutation for each changed behavior.
-3. Evidence from the real code path when it can be driven.
-4. A kernel-or-pack placement decision.
-5. Base, predecessor, shared-file, and merge-order details.
+1. The row, or the proposed row, and the Level 2 outcome it advances.
+2. Evidence that the row is still open.
+3. One executed defect mutation for each changed behavior: break it, watch a test fail, restore it.
+4. Evidence from the real code path when it can be driven, and the reason when it cannot.
+5. A kernel-or-pack placement decision.
+6. Base, predecessor, shared-file, and merge-order details.
+7. The independent review, posted as a GitHub review by a reviewer that is not the author.
 
 Run `just ci` before push. A mutation must be applied, observed to fail, and restored without using `git checkout` on a file that can contain uncommitted work.

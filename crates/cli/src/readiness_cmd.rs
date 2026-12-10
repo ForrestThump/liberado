@@ -294,8 +294,7 @@ fn changed_packages(root: &Path) -> Result<BTreeSet<String>, Box<dyn std::error:
 }
 
 fn change_base(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
-    git_text(root, &["merge-base", "HEAD", "origin/main"])
-        .or_else(|_| git_text(root, &["rev-parse", "HEAD^"]))
+    crate::base_rev::change_base(root).or_else(|_| git_text(root, &["rev-parse", "HEAD^"]))
 }
 
 fn git_text(root: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
