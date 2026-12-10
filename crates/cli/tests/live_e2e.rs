@@ -6,12 +6,20 @@
 //! reminder routes (including vault task completion), a real stdio MCP tool call, and — when the
 //! release WebUI bundle and headless Chrome/Edge are present (or `LIBERADO_E2E_REQUIRE_WEBUI=1`) —
 //! real headless WebUI flows with zero stubbed `/api/*` handlers.
+//!
+//! Every test writes durable evidence under `.liberado/e2e/<run-id>/<test>/` (see `artifact.rs`),
+//! so a green run and a red run both leave a record. `LIBERADO_E2E_ARTIFACT_DIR` moves that root.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+// A test target is a crate root, so the module needs an explicit path.
+#[path = "live_e2e/artifact.rs"]
+mod artifact;
+
+use artifact::Artifact;
 use liberado_common::UtcStamp;
 use liberado_outbox::{NewReminder, Outbox, OutboxSource, TASK_DUE};
 use reqwest::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
@@ -241,21 +249,25 @@ struct LiveDaemon {
     origin: String,
     child: Child,
     mock_llm: MockLlm,
+    evidence_dir: Option<PathBuf>,
 }
 
 impl Drop for LiveDaemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(dir) = self.evidence_dir.clone() {
+            artifact::capture_daemon(&dir, self);
+        }
     }
 }
 
 impl LiveDaemon {
-    async fn start() -> Self {
-        Self::start_with_env(&[]).await
+    async fn start(evidence_dir: Option<&Path>) -> Self {
+        Self::start_with_env(&[], evidence_dir).await
     }
 
-    async fn start_with_env(extra_env: &[(&str, String)]) -> Self {
+    async fn start_with_env(extra_env: &[(&str, String)], evidence_dir: Option<&Path>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let vault_dir = root.path().join("vault");
         let data_dir = root.path().join("data");
@@ -265,14 +277,26 @@ impl LiveDaemon {
         std::fs::create_dir_all(&config_dir).unwrap();
 
         seed_vault_and_sessions(&vault_dir, &data_dir);
-        Self::boot(root, vault_dir, data_dir, config_dir, extra_env).await
+        Self::boot(
+            root,
+            vault_dir,
+            data_dir,
+            config_dir,
+            extra_env,
+            evidence_dir,
+        )
+        .await
     }
 
-    async fn start_restored(vault_dir: PathBuf, data_dir: PathBuf) -> Self {
+    async fn start_restored(
+        vault_dir: PathBuf,
+        data_dir: PathBuf,
+        evidence_dir: Option<&Path>,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let config_dir = root.path().join("config");
         std::fs::create_dir_all(&config_dir).unwrap();
-        Self::boot(root, vault_dir, data_dir, config_dir, &[]).await
+        Self::boot(root, vault_dir, data_dir, config_dir, &[], evidence_dir).await
     }
 
     async fn boot(
@@ -281,6 +305,7 @@ impl LiveDaemon {
         data_dir: PathBuf,
         config_dir: PathBuf,
         extra_env: &[(&str, String)],
+        evidence_dir: Option<&Path>,
     ) -> Self {
         let stderr_log = root.path().join("daemon.stderr.log");
         let mock_llm = MockLlm::start().await;
@@ -329,6 +354,7 @@ impl LiveDaemon {
             origin: format!("http://127.0.0.1:{port}"),
             child,
             mock_llm,
+            evidence_dir: evidence_dir.map(Path::to_path_buf),
         };
         daemon.wait_until_healthy().await;
         daemon
@@ -863,32 +889,38 @@ async fn assert_real_mcp_tool_call(client: &Client, daemon: &LiveDaemon) {
     );
 }
 
-async fn assert_live_webui_if_available(client: &Client, daemon: &LiveDaemon) {
-    let require = std::env::var("LIBERADO_E2E_REQUIRE_WEBUI")
+fn require_webui() -> bool {
+    std::env::var("LIBERADO_E2E_REQUIRE_WEBUI")
         .ok()
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+async fn assert_live_webui_if_available(client: &Client, daemon: &LiveDaemon, run: &Artifact) {
+    let mut phase = run.phase("live_webui");
+    let require = require_webui();
     let Some(dist) = webui_dist_dir() else {
-        assert!(
-            !require,
-            "LIBERADO_E2E_REQUIRE_WEBUI=1 but release WebUI bundle is missing (run `dx build -r -p liberado-webui --web`)"
-        );
-        eprintln!(
-            "live_e2e: skipping headless WebUI phase (release bundle not built; run `dx build -r -p liberado-webui --web`)"
-        );
+        let reason = "release WebUI bundle is missing (run `dx build -r -p liberado-webui --web`)";
+        phase.skip();
+        run.note_webui(json!({ "status": "skipped", "reason": reason }));
+        assert!(!require, "LIBERADO_E2E_REQUIRE_WEBUI=1 but {reason}");
+        eprintln!("live_e2e: WARNING — headless WebUI phase skipped: {reason}");
         return;
     };
     let Some(chrome) = detect_chrome_bin() else {
-        assert!(
-            !require,
-            "LIBERADO_E2E_REQUIRE_WEBUI=1 but Chrome/Edge was not found (set CHROME_BIN)"
-        );
-        eprintln!(
-            "live_e2e: skipping headless WebUI phase (Chrome/Edge not found; bundle present at {})",
-            dist.display()
-        );
+        let reason = "Chrome/Edge was not found (set CHROME_BIN)";
+        phase.skip();
+        run.note_webui(json!({
+            "status": "skipped",
+            "reason": reason,
+            "bundle": dist.display().to_string(),
+        }));
+        assert!(!require, "LIBERADO_E2E_REQUIRE_WEBUI=1 but {reason}");
+        eprintln!("live_e2e: WARNING — headless WebUI phase skipped: {reason}");
         return;
     };
 
+    let webui_dir = run.dir().join("webui");
+    std::fs::create_dir_all(&webui_dir).unwrap();
     let output = Command::new("node")
         .arg(workspace_root().join("scripts/webui-smoke.js"))
         .arg("--live-origin")
@@ -897,9 +929,19 @@ async fn assert_live_webui_if_available(client: &Client, daemon: &LiveDaemon) {
         .arg(HUMAN_TOKEN)
         .arg("--chrome")
         .arg(&chrome)
+        .arg("--artifact-dir")
+        .arg(&webui_dir)
         .current_dir(workspace_root())
         .output()
         .expect("spawn node scripts/webui-smoke.js --live-origin");
+    let _ = std::fs::write(webui_dir.join("smoke.stdout.log"), &output.stdout);
+    let _ = std::fs::write(webui_dir.join("smoke.stderr.log"), &output.stderr);
+    run.note_webui(json!({
+        "status": if output.status.success() { "ran" } else { "failed" },
+        "bundle": dist.display().to_string(),
+        "chrome": chrome.display().to_string(),
+        "exit": output.status.to_string(),
+    }));
     assert!(
         output.status.success(),
         "live WebUI smoke failed ({}):\nstdout:\n{}\nstderr:\n{}\ndaemon stderr:\n{}",
@@ -1165,18 +1207,36 @@ fn assert_life_stdio_mcp_bridge(daemon: &LiveDaemon, expected_task_id: &str) {
 
 #[tokio::test]
 async fn live_daemon_http_auth_outbox_mcp_and_webui_e2e() {
-    let daemon = LiveDaemon::start().await;
+    let run = Artifact::begin("live_daemon_http_auth_outbox_mcp_and_webui_e2e");
+    let daemon_dir = run.dir().join("daemon");
+    let daemon = LiveDaemon::start(Some(&daemon_dir)).await;
     let client = Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
         .unwrap();
 
-    assert_auth_and_csrf_bands(&client, &daemon).await;
-    assert_outbox_and_reminder_routes(&client, &daemon).await;
-    assert_real_mcp_tool_call(&client, &daemon).await;
-    let life_task_id = assert_life_http_mcp_five_domains(&client, &daemon).await;
-    assert_life_stdio_mcp_bridge(&daemon, &life_task_id);
-    assert_live_webui_if_available(&client, &daemon).await;
+    {
+        let _phase = run.phase("auth_and_csrf_bands");
+        assert_auth_and_csrf_bands(&client, &daemon).await;
+    }
+    {
+        let _phase = run.phase("outbox_and_reminder_routes");
+        assert_outbox_and_reminder_routes(&client, &daemon).await;
+    }
+    {
+        let _phase = run.phase("real_mcp_tool_call");
+        assert_real_mcp_tool_call(&client, &daemon).await;
+    }
+    let life_task_id = {
+        let _phase = run.phase("life_http_mcp_five_domains");
+        assert_life_http_mcp_five_domains(&client, &daemon).await
+    };
+    {
+        let _phase = run.phase("life_stdio_mcp_bridge");
+        assert_life_stdio_mcp_bridge(&daemon, &life_task_id);
+    }
+    // This phase opens and closes itself: it must be able to report a skip.
+    assert_live_webui_if_available(&client, &daemon, &run).await;
 }
 
 // ── L3: Readiness probe, doctor red on revoked Telegram, backup/restore/boot, export ─
@@ -1229,284 +1289,305 @@ impl MockTelegram {
 
 #[tokio::test]
 async fn live_daemon_readiness_and_doctor_red_on_revoked_telegram() {
+    let run = Artifact::begin("live_daemon_readiness_and_doctor_red_on_revoked_telegram");
+    let daemon_dir = run.dir().join("daemon");
     let tg = MockTelegram::start().await;
     let extra_env = vec![
         ("LIBERADO_TELEGRAM_BOT_TOKEN", "e2e-tg-token-secret".into()),
         ("LIBERADO_TELEGRAM_CHAT_ID", "123456".into()),
         ("LIBERADO_TELEGRAM_API_BASE", tg.api_base()),
     ];
-    let daemon = LiveDaemon::start_with_env(&extra_env).await;
+    let daemon = LiveDaemon::start_with_env(&extra_env, Some(&daemon_dir)).await;
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap();
 
-    // Wait briefly for watcher_active to flip true after boot.
-    let mut ready_status = StatusCode::SERVICE_UNAVAILABLE;
-    let mut ready_body = Value::Null;
-    for _ in 0..30 {
-        let resp = client
+    {
+        let _phase = run.phase("readiness_and_doctor_green");
+        // Wait briefly for watcher_active to flip true after boot.
+        let mut ready_status = StatusCode::SERVICE_UNAVAILABLE;
+        let mut ready_body = Value::Null;
+        for _ in 0..30 {
+            let resp = client
+                .get(daemon.url("/api/health/ready"))
+                .send()
+                .await
+                .unwrap();
+            ready_status = resp.status();
+            ready_body = resp.json().await.unwrap();
+            if ready_status == StatusCode::OK {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        assert_eq!(
+            ready_status,
+            StatusCode::OK,
+            "expected /api/health/ready 200 when Telegram getMe succeeds, got {ready_body}"
+        );
+        assert_eq!(ready_body["ready"], json!(true));
+
+        // `liberado doctor` exits 0 when everything is healthy.
+        let doc_ok = tokio::process::Command::new(env!("CARGO_BIN_EXE_liberado"))
+            .args(["doctor", "--json", "--server", &daemon.origin])
+            .env("LIBERADO_CONFIG_DIR", &daemon.config_dir)
+            .env("LIBERADO_DATA_DIR", &daemon.data_dir)
+            .env("LIBERADO_E2E_PROVIDER_KEY", PROVIDER_KEY)
+            .env("LIBERADO_E2E_HUMAN_TOKEN", HUMAN_TOKEN)
+            .env("LIBERADO_E2E_AGENT_TOKEN", AGENT_TOKEN)
+            .env("LIBERADO_TELEGRAM_BOT_TOKEN", "e2e-tg-token-secret")
+            .env("LIBERADO_TELEGRAM_CHAT_ID", "123456")
+            .env("LIBERADO_TELEGRAM_API_BASE", tg.api_base())
+            .output()
+            .await
+            .expect("run liberado doctor");
+        assert!(
+            doc_ok.status.success(),
+            "expected doctor 0, stdout={} stderr={}",
+            String::from_utf8_lossy(&doc_ok.stdout),
+            String::from_utf8_lossy(&doc_ok.stderr)
+        );
+    }
+
+    {
+        let _phase = run.phase("readiness_and_doctor_red_on_revoked_token");
+        // Revoke Telegram token (mock returns 401): readiness must return 503 and doctor must fail.
+        tg.set_status(401);
+        let revoked_resp = client
             .get(daemon.url("/api/health/ready"))
             .send()
             .await
             .unwrap();
-        ready_status = resp.status();
-        ready_body = resp.json().await.unwrap();
-        if ready_status == StatusCode::OK {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(revoked_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let revoked_body: Value = revoked_resp.json().await.unwrap();
+        assert_eq!(revoked_body["ready"], json!(false));
+        let tg_check = revoked_body["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "telegram")
+            .expect("telegram check present");
+        assert_eq!(tg_check["ok"], json!(false));
+
+        let doc_red = tokio::process::Command::new(env!("CARGO_BIN_EXE_liberado"))
+            .args(["doctor", "--json", "--server", &daemon.origin])
+            .env("LIBERADO_CONFIG_DIR", &daemon.config_dir)
+            .env("LIBERADO_DATA_DIR", &daemon.data_dir)
+            .env("LIBERADO_E2E_PROVIDER_KEY", PROVIDER_KEY)
+            .env("LIBERADO_E2E_HUMAN_TOKEN", HUMAN_TOKEN)
+            .env("LIBERADO_E2E_AGENT_TOKEN", AGENT_TOKEN)
+            .env("LIBERADO_TELEGRAM_BOT_TOKEN", "e2e-tg-token-secret")
+            .env("LIBERADO_TELEGRAM_CHAT_ID", "123456")
+            .env("LIBERADO_TELEGRAM_API_BASE", tg.api_base())
+            .output()
+            .await
+            .expect("run liberado doctor on revoked token");
+        assert!(
+            !doc_red.status.success(),
+            "doctor MUST exit non-zero when Telegram token is revoked: stdout={}",
+            String::from_utf8_lossy(&doc_red.stdout)
+        );
+        let doc_stdout = String::from_utf8_lossy(&doc_red.stdout);
+        assert!(
+            !doc_stdout.contains("e2e-tg-token-secret"),
+            "doctor output must never leak bot token"
+        );
     }
-    assert_eq!(
-        ready_status,
-        StatusCode::OK,
-        "expected /api/health/ready 200 when Telegram getMe succeeds, got {ready_body}"
-    );
-    assert_eq!(ready_body["ready"], json!(true));
-
-    // `liberado doctor` exits 0 when everything is healthy.
-    let doc_ok = tokio::process::Command::new(env!("CARGO_BIN_EXE_liberado"))
-        .args(["doctor", "--json", "--server", &daemon.origin])
-        .env("LIBERADO_CONFIG_DIR", &daemon.config_dir)
-        .env("LIBERADO_DATA_DIR", &daemon.data_dir)
-        .env("LIBERADO_E2E_PROVIDER_KEY", PROVIDER_KEY)
-        .env("LIBERADO_E2E_HUMAN_TOKEN", HUMAN_TOKEN)
-        .env("LIBERADO_E2E_AGENT_TOKEN", AGENT_TOKEN)
-        .env("LIBERADO_TELEGRAM_BOT_TOKEN", "e2e-tg-token-secret")
-        .env("LIBERADO_TELEGRAM_CHAT_ID", "123456")
-        .env("LIBERADO_TELEGRAM_API_BASE", tg.api_base())
-        .output()
-        .await
-        .expect("run liberado doctor");
-    assert!(
-        doc_ok.status.success(),
-        "expected doctor 0, stdout={} stderr={}",
-        String::from_utf8_lossy(&doc_ok.stdout),
-        String::from_utf8_lossy(&doc_ok.stderr)
-    );
-
-    // Revoke Telegram token (mock returns 401): readiness must return 503 and doctor must fail.
-    tg.set_status(401);
-    let revoked_resp = client
-        .get(daemon.url("/api/health/ready"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(revoked_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let revoked_body: Value = revoked_resp.json().await.unwrap();
-    assert_eq!(revoked_body["ready"], json!(false));
-    let tg_check = revoked_body["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["name"] == "telegram")
-        .expect("telegram check present");
-    assert_eq!(tg_check["ok"], json!(false));
-
-    let doc_red = tokio::process::Command::new(env!("CARGO_BIN_EXE_liberado"))
-        .args(["doctor", "--json", "--server", &daemon.origin])
-        .env("LIBERADO_CONFIG_DIR", &daemon.config_dir)
-        .env("LIBERADO_DATA_DIR", &daemon.data_dir)
-        .env("LIBERADO_E2E_PROVIDER_KEY", PROVIDER_KEY)
-        .env("LIBERADO_E2E_HUMAN_TOKEN", HUMAN_TOKEN)
-        .env("LIBERADO_E2E_AGENT_TOKEN", AGENT_TOKEN)
-        .env("LIBERADO_TELEGRAM_BOT_TOKEN", "e2e-tg-token-secret")
-        .env("LIBERADO_TELEGRAM_CHAT_ID", "123456")
-        .env("LIBERADO_TELEGRAM_API_BASE", tg.api_base())
-        .output()
-        .await
-        .expect("run liberado doctor on revoked token");
-    assert!(
-        !doc_red.status.success(),
-        "doctor MUST exit non-zero when Telegram token is revoked: stdout={}",
-        String::from_utf8_lossy(&doc_red.stdout)
-    );
-    let doc_stdout = String::from_utf8_lossy(&doc_red.stdout);
-    assert!(
-        !doc_stdout.contains("e2e-tg-token-secret"),
-        "doctor output must never leak bot token"
-    );
 }
 
 #[tokio::test]
 async fn live_daemon_backup_restore_and_boot_plus_export() {
-    let mut daemon = LiveDaemon::start().await;
+    let run = Artifact::begin("live_daemon_backup_restore_and_boot_plus_export");
+    let daemon_dir = run.dir().join("daemon");
+    let mut daemon = LiveDaemon::start(Some(&daemon_dir)).await;
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap();
-
-    // Initialize vault as a real git repo (with identity so CI passes) and add a proposal note.
-    let git_ok = Command::new("git")
-        .args(["-C", daemon.vault_dir.to_str().unwrap(), "init"])
-        .output()
-        .unwrap()
-        .status
-        .success();
-    assert!(git_ok, "git init failed");
-    std::fs::create_dir_all(daemon.vault_dir.join("proposals")).unwrap();
-    std::fs::write(
-        daemon.vault_dir.join("proposals/prop-e2e.md"),
-        "---\nstatus: pending\ncreated_at: 2026-11-29T15:00:00Z\ntitle: E2E Proposal\n---\nDetails\n",
-    )
-    .unwrap();
-    assert!(
-        Command::new("git")
-            .args([
-                "-C",
-                daemon.vault_dir.to_str().unwrap(),
-                "-c",
-                "user.name=E2E",
-                "-c",
-                "user.email=e2e@example.com",
-                "add",
-                ".",
-            ])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert!(
-        Command::new("git")
-            .args([
-                "-C",
-                daemon.vault_dir.to_str().unwrap(),
-                "-c",
-                "user.name=E2E",
-                "-c",
-                "user.email=e2e@example.com",
-                "commit",
-                "-m",
-                "seed vault",
-            ])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-
-    // Create live data in the running daemon: a reminder in liberado.db via /api/life/reminders.
-    let rem_resp = client
-        .post(daemon.url("/api/life/reminders"))
-        .header(AUTHORIZATION, format!("Bearer {HUMAN_TOKEN}"))
-        .json(&json!({
-            "title": "Backup Restore Sentinel",
-            "body": "Must survive restore and reboot",
-            "due_at": "2026-12-01T15:00:00Z",
-            "channel": "telegram"
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(rem_resp.status(), StatusCode::CREATED);
-
     let snap_dir = tempfile::tempdir().unwrap();
     let export_dir = tempfile::tempdir().unwrap();
     let restored_data = tempfile::tempdir().unwrap();
 
-    // Run `liberado backup` while the daemon holds liberado.db open in WAL mode!
-    let backup_out = Command::new(env!("CARGO_BIN_EXE_liberado"))
-        .args([
-            "backup",
-            snap_dir.path().to_str().unwrap(),
-            "--data-dir",
-            daemon.data_dir.to_str().unwrap(),
-            "--vault",
-            daemon.vault_dir.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run liberado backup");
-    assert!(
-        backup_out.status.success(),
-        "backup failed: {}",
-        String::from_utf8_lossy(&backup_out.stderr)
-    );
-    let manifest: Value = serde_json::from_str(
-        &std::fs::read_to_string(snap_dir.path().join("manifest.json")).unwrap(),
+    {
+        let _phase = run.phase("backup_and_export");
+        // Initialize vault as a real git repo (with identity so CI passes) and add a proposal note.
+        let git_ok = Command::new("git")
+            .args(["-C", daemon.vault_dir.to_str().unwrap(), "init"])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(git_ok, "git init failed");
+        std::fs::create_dir_all(daemon.vault_dir.join("proposals")).unwrap();
+        std::fs::write(
+        daemon.vault_dir.join("proposals/prop-e2e.md"),
+        "---\nstatus: pending\ncreated_at: 2026-11-29T15:00:00Z\ntitle: E2E Proposal\n---\nDetails\n",
     )
     .unwrap();
-    assert!(
-        manifest["vault_git"]["head_sha"]
-            .as_str()
-            .is_some_and(|s| s.len() >= 40),
-        "expected vault git HEAD SHA in manifest: {manifest}"
-    );
+        assert!(
+            Command::new("git")
+                .args([
+                    "-C",
+                    daemon.vault_dir.to_str().unwrap(),
+                    "-c",
+                    "user.name=E2E",
+                    "-c",
+                    "user.email=e2e@example.com",
+                    "add",
+                    ".",
+                ])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args([
+                    "-C",
+                    daemon.vault_dir.to_str().unwrap(),
+                    "-c",
+                    "user.name=E2E",
+                    "-c",
+                    "user.email=e2e@example.com",
+                    "commit",
+                    "-m",
+                    "seed vault",
+                ])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
 
-    // Run `liberado export` and verify Markdown conversations + CSV exports.
-    let export_out = Command::new(env!("CARGO_BIN_EXE_liberado"))
-        .args([
-            "export",
-            export_dir.path().to_str().unwrap(),
-            "--data-dir",
-            daemon.data_dir.to_str().unwrap(),
-            "--vault",
-            daemon.vault_dir.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run liberado export");
-    assert!(
-        export_out.status.success(),
-        "export failed: {}",
-        String::from_utf8_lossy(&export_out.stderr)
-    );
-    let exported_conv = std::fs::read_to_string(
-        export_dir
-            .path()
-            .join("conversations/01JVAAAAAAAAAAAAAAAAAAAAAA.md"),
-    )
-    .unwrap();
-    assert!(exported_conv.contains(SEED_TITLE));
-    assert!(exported_conv.contains(SEED_NEEDLE));
-    let approvals_csv = std::fs::read_to_string(export_dir.path().join("approvals.csv")).unwrap();
-    assert!(approvals_csv.contains("prop-e2e,pending"));
-    let outbox_csv = std::fs::read_to_string(export_dir.path().join("outbox.csv")).unwrap();
-    assert!(outbox_csv.contains("Backup Restore Sentinel"));
+        // Create live data in the running daemon: a reminder in liberado.db via /api/life/reminders.
+        let rem_resp = client
+            .post(daemon.url("/api/life/reminders"))
+            .header(AUTHORIZATION, format!("Bearer {HUMAN_TOKEN}"))
+            .json(&json!({
+                "title": "Backup Restore Sentinel",
+                "body": "Must survive restore and reboot",
+                "due_at": "2026-12-01T15:00:00Z",
+                "channel": "telegram"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rem_resp.status(), StatusCode::CREATED);
 
-    // Stop the first daemon, restore into a brand-new data directory, and boot a fresh daemon!
-    let vault_dir_copy = daemon.vault_dir.clone();
-    let _ = daemon.child.kill();
-    let _ = daemon.child.wait();
-
-    let restore_out = Command::new(env!("CARGO_BIN_EXE_liberado"))
-        .args([
-            "restore",
-            snap_dir.path().to_str().unwrap(),
-            "--data-dir",
-            restored_data.path().to_str().unwrap(),
-        ])
-        .output()
-        .expect("run liberado restore");
-    assert!(
-        restore_out.status.success(),
-        "restore failed: {}",
-        String::from_utf8_lossy(&restore_out.stderr)
-    );
-
-    let rebooted =
-        LiveDaemon::start_restored(vault_dir_copy, restored_data.path().to_path_buf()).await;
-    let list_rem = client
-        .get(rebooted.url("/api/life/reminders"))
-        .header(AUTHORIZATION, format!("Bearer {HUMAN_TOKEN}"))
-        .send()
-        .await
+        // Run `liberado backup` while the daemon holds liberado.db open in WAL mode!
+        let backup_out = Command::new(env!("CARGO_BIN_EXE_liberado"))
+            .args([
+                "backup",
+                snap_dir.path().to_str().unwrap(),
+                "--data-dir",
+                daemon.data_dir.to_str().unwrap(),
+                "--vault",
+                daemon.vault_dir.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run liberado backup");
+        assert!(
+            backup_out.status.success(),
+            "backup failed: {}",
+            String::from_utf8_lossy(&backup_out.stderr)
+        );
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(snap_dir.path().join("manifest.json")).unwrap(),
+        )
         .unwrap();
-    assert_eq!(list_rem.status(), StatusCode::OK);
-    let rem_json: Value = list_rem.json().await.unwrap();
-    assert!(
-        rem_json.to_string().contains("Backup Restore Sentinel"),
-        "restored daemon lost backed-up reminder: {rem_json}"
-    );
-    let list_convs = client
-        .get(rebooted.url("/api/conversations"))
-        .header(AUTHORIZATION, format!("Bearer {HUMAN_TOKEN}"))
-        .send()
-        .await
+        assert!(
+            manifest["vault_git"]["head_sha"]
+                .as_str()
+                .is_some_and(|s| s.len() >= 40),
+            "expected vault git HEAD SHA in manifest: {manifest}"
+        );
+
+        // Run `liberado export` and verify Markdown conversations + CSV exports.
+        let export_out = Command::new(env!("CARGO_BIN_EXE_liberado"))
+            .args([
+                "export",
+                export_dir.path().to_str().unwrap(),
+                "--data-dir",
+                daemon.data_dir.to_str().unwrap(),
+                "--vault",
+                daemon.vault_dir.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run liberado export");
+        assert!(
+            export_out.status.success(),
+            "export failed: {}",
+            String::from_utf8_lossy(&export_out.stderr)
+        );
+        let exported_conv = std::fs::read_to_string(
+            export_dir
+                .path()
+                .join("conversations/01JVAAAAAAAAAAAAAAAAAAAAAA.md"),
+        )
         .unwrap();
-    assert_eq!(list_convs.status(), StatusCode::OK);
-    let convs_json: Value = list_convs.json().await.unwrap();
-    assert!(
-        convs_json.to_string().contains(SEED_TITLE),
-        "restored daemon lost backed-up conversation: {convs_json}"
-    );
+        assert!(exported_conv.contains(SEED_TITLE));
+        assert!(exported_conv.contains(SEED_NEEDLE));
+        let approvals_csv =
+            std::fs::read_to_string(export_dir.path().join("approvals.csv")).unwrap();
+        assert!(approvals_csv.contains("prop-e2e,pending"));
+        let outbox_csv = std::fs::read_to_string(export_dir.path().join("outbox.csv")).unwrap();
+        assert!(outbox_csv.contains("Backup Restore Sentinel"));
+    }
+
+    {
+        let _phase = run.phase("restore_and_reboot");
+        // Stop the first daemon, restore into a brand-new data directory, and boot a fresh daemon!
+        let vault_dir_copy = daemon.vault_dir.clone();
+        let _ = daemon.child.kill();
+        let _ = daemon.child.wait();
+
+        let restore_out = Command::new(env!("CARGO_BIN_EXE_liberado"))
+            .args([
+                "restore",
+                snap_dir.path().to_str().unwrap(),
+                "--data-dir",
+                restored_data.path().to_str().unwrap(),
+            ])
+            .output()
+            .expect("run liberado restore");
+        assert!(
+            restore_out.status.success(),
+            "restore failed: {}",
+            String::from_utf8_lossy(&restore_out.stderr)
+        );
+
+        let restored_dir = run.dir().join("restored-daemon");
+        let rebooted = LiveDaemon::start_restored(
+            vault_dir_copy,
+            restored_data.path().to_path_buf(),
+            Some(&restored_dir),
+        )
+        .await;
+        let list_rem = client
+            .get(rebooted.url("/api/life/reminders"))
+            .header(AUTHORIZATION, format!("Bearer {HUMAN_TOKEN}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(list_rem.status(), StatusCode::OK);
+        let rem_json: Value = list_rem.json().await.unwrap();
+        assert!(
+            rem_json.to_string().contains("Backup Restore Sentinel"),
+            "restored daemon lost backed-up reminder: {rem_json}"
+        );
+        let list_convs = client
+            .get(rebooted.url("/api/conversations"))
+            .header(AUTHORIZATION, format!("Bearer {HUMAN_TOKEN}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(list_convs.status(), StatusCode::OK);
+        let convs_json: Value = list_convs.json().await.unwrap();
+        assert!(
+            convs_json.to_string().contains(SEED_TITLE),
+            "restored daemon lost backed-up conversation: {convs_json}"
+        );
+    }
 }
