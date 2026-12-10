@@ -1137,7 +1137,7 @@ async fn import_keeps_lib_ids_leaves_notes_and_ignores_a_later_edit() {
     write_note(&vault, "Archive/Old.md", "- [ ] Hidden archive task\n");
     let before = std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap();
 
-    let first = svc.import_tasks(&prov).unwrap();
+    let first = svc.import_tasks(&prov).await.unwrap();
     assert_eq!(first.imported, 3);
     assert_eq!(first.failed, 1);
     assert_eq!(first.skipped, 0);
@@ -1177,7 +1177,7 @@ async fn import_keeps_lib_ids_leaves_notes_and_ignores_a_later_edit() {
     let stored = outbox.get_task(&dentist.id).unwrap().unwrap();
     assert_eq!(stored.legacy_text_key.as_deref(), Some("Call dentist"));
 
-    let second = svc.import_tasks(&prov).unwrap();
+    let second = svc.import_tasks(&prov).await.unwrap();
     assert_eq!(second.imported, 0);
     assert_eq!(second.skipped, 3);
     assert_eq!(second.failed, 1);
@@ -1205,6 +1205,104 @@ async fn import_keeps_lib_ids_leaves_notes_and_ignores_a_later_edit() {
         std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
         "- [x] Pay the water bill now ✅ 2026-12-02 ^lib-abc12345\n"
     );
+}
+
+#[tokio::test]
+async fn import_drops_the_task_tag_and_a_second_run_imports_nothing() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("liberado-life", "task-import");
+    let vault = dir.path().join("vault");
+    let original = concat!(
+        "# Inbox\n",
+        "\n",
+        "- [ ] Pay water 🔺 #task 📅 2026-12-01 ^lib-abc12345\n",
+        "- [ ] Call dentist #task\n",
+        "- [ ] Grouped #taskforce\n",
+        "- [ ] Mention #tasks and #task/sub\n",
+        "- [x] File taxes #task ✅ 2026-11-01\n",
+        "See the #task tag in prose\n",
+        "- [ ] Real #task trailing words\n",
+        "- [ ] Also #Task\n",
+    );
+    let expected = concat!(
+        "# Inbox\n",
+        "\n",
+        "- [ ] Pay water 🔺 📅 2026-12-01 ^lib-abc12345\n",
+        "- [ ] Call dentist\n",
+        "- [ ] Grouped #taskforce\n",
+        "- [ ] Mention #tasks and #task/sub\n",
+        "- [x] File taxes ✅ 2026-11-01\n",
+        "See the #task tag in prose\n",
+        "- [ ] Real trailing words\n",
+        "- [ ] Also\n",
+    );
+    write_note(&vault, "Tasks/Inbox.md", original);
+    write_note(
+        &vault,
+        "Tasks/Later.md",
+        "- [ ] Pay water #task 📅 2026-12-09 ^lib-abc12345\n",
+    );
+
+    let first = svc.import_tasks(&prov).await.unwrap();
+    assert_eq!(first.imported, 7);
+    assert_eq!(first.failed, 1);
+    assert_eq!(first.skipped, 0);
+    assert_eq!(first.updated, 0);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Later.md")).unwrap(),
+        "- [ ] Pay water #task 📅 2026-12-09 ^lib-abc12345\n"
+    );
+
+    let tasks = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("all".into()),
+            note_path: None,
+            limit: Some(20),
+        })
+        .await
+        .unwrap();
+    assert_eq!(tasks.len(), 7);
+    let pay = tasks.iter().find(|task| task.text == "Pay water").unwrap();
+    assert_eq!(pay.id, "lib-abc12345");
+    assert_eq!(pay.priority.as_deref(), Some("highest"));
+    assert_eq!(pay.due_date.as_deref(), Some("2026-12-01"));
+    let taxes = tasks.iter().find(|task| task.text == "File taxes").unwrap();
+    assert_eq!(taxes.status, "done");
+    assert_eq!(taxes.done_date.as_deref(), Some("2026-11-01"));
+    let real = tasks.iter().find(|task| task.text == "Real").unwrap();
+    assert!(!real.has_stable_id);
+
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let stored = outbox.get_task(&real.id).unwrap().unwrap();
+    assert_eq!(stored.text, "Real");
+    assert_eq!(
+        stored.legacy_text_key.as_deref(),
+        Some("Real trailing words")
+    );
+    drop(outbox);
+
+    let second = svc.import_tasks(&prov).await.unwrap();
+    assert_eq!(second.imported, 0);
+    assert_eq!(second.skipped, 7);
+    assert_eq!(second.failed, 1);
+    assert_eq!(second.updated, 0);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        expected
+    );
+    let again = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("all".into()),
+            note_path: None,
+            limit: Some(20),
+        })
+        .await
+        .unwrap();
+    assert_eq!(again.len(), 7);
 }
 
 #[tokio::test]

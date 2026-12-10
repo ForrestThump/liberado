@@ -299,6 +299,45 @@ impl Outbox {
         tx.commit()?;
         Ok(outcome)
     }
+
+    /// Point an imported line's text key at the line after `#task` was removed.
+    ///
+    /// The task text stays. A second import finds the row by the new key and
+    /// does not insert another row. `Ok(false)` when the row is missing or
+    /// another row already owns `to`.
+    pub fn retarget_legacy_text_key(&self, id: &str, to: &str, at: UtcStamp) -> Result<bool> {
+        let key = to.trim();
+        if key.is_empty() || id.trim().is_empty() {
+            return Ok(false);
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let found: Option<Option<String>> = tx
+            .query_row(
+                "SELECT legacy_text_key FROM tasks WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current) = found else {
+            return Ok(false);
+        };
+        if current.as_deref() == Some(key) {
+            return Ok(true);
+        }
+        let updated = match tx.execute(
+            "UPDATE tasks SET legacy_text_key = ?1, updated_at = ?2 WHERE id = ?3",
+            params![key, stamp(at), id],
+        ) {
+            Ok(count) => count == 1,
+            Err(err) if constraint_code(&err) => false,
+            Err(err) => return Err(err.into()),
+        };
+        if updated {
+            tx.commit()?;
+        }
+        Ok(updated)
+    }
 }
 
 fn acceptable(task: &TaskWrite) -> bool {

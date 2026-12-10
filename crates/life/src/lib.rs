@@ -4,7 +4,9 @@
 //! endpoint, and the `liberado-life-mcp` stdio bridge.
 //!
 //! Tasks and habits are rows in `liberado.db`. Task list, create, complete,
-//! reopen, snooze, and archive write that file and do not rewrite a note. Habit
+//! reopen, snooze, and archive write that file and do not rewrite a note. The
+//! one-time task import removes a `#task` token from each stored line and leaves
+//! the rest of the note. Habit
 //! list, check-in, streak, history, archive, reminder times, recurrence, and due
 //! days read and write that same file. A habit completion is its own row. The habits note is left
 //! in place and is not the record. Events and daily notes stay in the vault.
