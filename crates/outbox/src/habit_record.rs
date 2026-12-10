@@ -231,7 +231,7 @@ fn optional_date(raw: Option<&str>) -> Result<Option<String>> {
     raw.map(validate_date).transpose()
 }
 
-fn validate_date(raw: &str) -> Result<String> {
+pub(crate) fn validate_date(raw: &str) -> Result<String> {
     let text = raw.trim();
     let date = text
         .parse::<Date>()

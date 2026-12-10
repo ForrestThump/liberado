@@ -10,7 +10,8 @@ use crate::daily::AppendDailyNoteRequest;
 use crate::error::{LifeError, LifeResult};
 use crate::events::{CreateEventRequest, ListEventsQuery};
 use crate::habits::{
-    ArchiveHabitRequest, CheckinHabitRequest, HabitHistoryQuery, SetHabitRemindersRequest,
+    ArchiveHabitRequest, CheckinHabitRequest, HabitDueQuery, HabitHistoryQuery,
+    SetHabitRemindersRequest,
 };
 use crate::reminders::{CreateReminderRequest, ListRemindersQuery, SnoozeReminderRequest};
 use crate::store::LifeService;
@@ -22,7 +23,7 @@ use crate::tasks::{
 pub const LIFE_MCP_SERVER_NAME: &str = "liberado-life";
 pub const LIFE_MCP_SERVER_VERSION: &str = "0.1.0";
 
-/// JSON-RPC `tools/list` schema descriptors for all 20 life tools.
+/// JSON-RPC `tools/list` schema descriptors for the life tools.
 pub fn tool_schemas() -> Vec<Value> {
     vec![
         tool_def(
@@ -174,6 +175,19 @@ pub fn tool_schemas() -> Vec<Value> {
                     "habit": { "type": "string" },
                     "from": { "type": "string", "description": "Optional inclusive YYYY-MM-DD" },
                     "to": { "type": "string", "description": "Optional inclusive YYYY-MM-DD" }
+                }
+            }),
+        ),
+        tool_def(
+            "life_habit_due_days",
+            "List due days for one habit from its stored recurrence rule. from and to are inclusive YYYY-MM-DD dates, at most 366 days. A habit with no rule has an empty list. Clock times stay on life_set_habit_reminders.",
+            json!({
+                "type": "object",
+                "required": ["habit", "from", "to"],
+                "properties": {
+                    "habit": { "type": "string" },
+                    "from": { "type": "string", "description": "Inclusive YYYY-MM-DD" },
+                    "to": { "type": "string", "description": "Inclusive YYYY-MM-DD" }
                 }
             }),
         ),
@@ -459,6 +473,9 @@ async fn dispatch_habit_tool(
     args: &Value,
     provenance: &WriteProvenance,
 ) -> Option<LifeResult<Value>> {
+    if let Some(result) = dispatch_due_tool(service, name, args).await {
+        return Some(result);
+    }
     if let Some(result) = dispatch_recurrence_tool(service, name, args).await {
         return Some(result);
     }
@@ -490,6 +507,20 @@ async fn dispatch_habit_tool(
             Err(err) => Err(err),
         },
         _ => return None,
+    })
+}
+
+async fn dispatch_due_tool(
+    service: &LifeService,
+    name: &str,
+    args: &Value,
+) -> Option<LifeResult<Value>> {
+    if name != "life_habit_due_days" {
+        return None;
+    }
+    Some(match parse_args::<HabitDueQuery>(args) {
+        Ok(query) => service.habit_due_days(&query).await.and_then(to_value),
+        Err(err) => Err(err),
     })
 }
 
@@ -629,7 +660,7 @@ mod tests {
         let (_dir, service) = test_service().await;
         let prov = WriteProvenance::human();
 
-        assert_eq!(tool_schemas().len(), 20);
+        assert_eq!(tool_schemas().len(), 21);
 
         // Tasks: create, list, snooze, complete + invalid args
         let created = dispatch_tool(
@@ -1269,5 +1300,76 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(unknown.to_string(), "habit not found");
+    }
+
+    #[tokio::test]
+    async fn habit_due_tool_expands_a_stored_rule() {
+        let (_dir, service) = test_service().await;
+        let prov = WriteProvenance::human();
+        dispatch_tool(
+            &service,
+            "life_checkin_habit",
+            json!({ "habit": "Walk", "date": "2026-12-02" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        dispatch_tool(
+            &service,
+            "life_set_habit_recurrence",
+            json!({
+                "habit": "Walk",
+                "recurrence": {
+                    "interval": 2,
+                    "unit": "week",
+                    "weekdays": ["monday", "friday"],
+                    "end": { "type": "never" }
+                }
+            }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        let due = dispatch_tool(
+            &service,
+            "life_habit_due_days",
+            json!({ "habit": "walk", "from": "2026-12-01", "to": "2026-12-20" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(due["habit"], "Walk");
+        assert_eq!(
+            due["due"],
+            json!(["2026-12-04", "2026-12-14", "2026-12-18"])
+        );
+
+        dispatch_tool(
+            &service,
+            "life_clear_habit_recurrence",
+            json!({ "habit": "Walk" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        let cleared = dispatch_tool(
+            &service,
+            "life_habit_due_days",
+            json!({ "habit": "Walk", "from": "2026-12-01", "to": "2026-12-20" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert!(cleared["due"].as_array().unwrap().is_empty());
+
+        let missing = dispatch_tool(
+            &service,
+            "life_habit_due_days",
+            json!({ "habit": "Swim", "from": "2026-12-01", "to": "2026-12-20" }),
+            &prov,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing.to_string(), "habit not found");
     }
 }

@@ -299,6 +299,10 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::get(api::life_habit_history),
         )
         .route(
+            "/api/life/habits/due",
+            axum::routing::get(api::life_habit_due),
+        )
+        .route(
             "/api/life/habits/checkin",
             axum::routing::post(api::life_checkin_habit),
         )

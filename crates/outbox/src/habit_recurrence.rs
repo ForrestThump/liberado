@@ -2,7 +2,7 @@
 //!
 //! The rule is the Proton Calendar custom frequency: an interval, a unit, weekdays
 //! only when the unit is week, and an end. Clock times stay in `habit_reminder_times`.
-//! This module does not expand occurrences and does not send reminders.
+//! Due days are expanded in `habit_due`. This module does not send reminders.
 
 use jiff::civil::Date;
 use liberado_common::UtcStamp;

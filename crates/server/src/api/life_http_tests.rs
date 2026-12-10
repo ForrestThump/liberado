@@ -113,7 +113,7 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     )
     .await;
     assert_eq!(list_status, StatusCode::OK);
-    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 21);
 
     // Create task via Streamable HTTP MCP, then read + complete via REST API.
     let (call_status, call_body) = send_json(
@@ -1322,4 +1322,182 @@ fn recurrence_body_parser_rejects_incomplete_and_mismatched_names() {
         "Sample"
     );
     assert!(parse_recurrence_delete(r#"{"habit":"Sample","recurrence":null}"#, None).is_err());
+}
+
+#[tokio::test]
+async fn habit_due_route_expands_a_stored_rule() {
+    let (_dir, app) = life_router().await;
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "date": "2026-12-02" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": ["07:00"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({
+            "habit": "sample",
+            "recurrence": {
+                "interval": 2,
+                "unit": "week",
+                "weekdays": ["monday", "friday"],
+                "end": { "type": "on", "date": "2026-12-18" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, due) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Sample&from=2026-12-01&to=2026-12-20",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(due["habit"], "Sample");
+    assert_eq!(due["from"], "2026-12-01");
+    assert_eq!(due["to"], "2026-12-20");
+    assert_eq!(
+        due["due"],
+        json!(["2026-12-04", "2026-12-14", "2026-12-18"])
+    );
+    assert!(due.get("reminder_times").is_none());
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(listed[0]["reminder_times"], json!(["07:00"]));
+
+    let (st, cleared) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "recurrence": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, empty) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Sample&from=2026-12-01&to=2026-12-20",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(cleared["recurrence"].is_null());
+    assert!(empty["due"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn habit_due_route_rejects_bad_input_and_hides_archived_habits() {
+    let (_dir, app) = life_router().await;
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "date": "2026-12-01" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, missing_from) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Sample&to=2026-12-20",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(missing_from["error"].as_str().unwrap().contains("from"));
+
+    let (st, _) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Sample&from=2026-12-20&to=2026-12-01",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, wide) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Sample&from=2024-01-01&to=2025-01-01",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(wide["error"].as_str().unwrap().contains("366"));
+
+    let (st, bad_date) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Sample&from=2026-02-31&to=2026-03-01",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(bad_date["error"].as_str().unwrap().contains("YYYY-MM-DD"));
+
+    let (st, unknown) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Missing&from=2026-12-01&to=2026-12-08",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(unknown["error"], "habit not found");
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/archive",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, archived) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits/due?habit=Sample&from=2026-12-01&to=2026-12-08",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(archived["error"], "habit not found");
 }
