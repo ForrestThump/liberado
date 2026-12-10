@@ -1,7 +1,7 @@
 //! Habits domain. The rows in `liberado.db` are the record.
 //!
-//! List, check-in, streak, history, archive, and reminder times read and write
-//! that file. The habits note stays where it is. This module does not read it
+//! List, check-in, streak, history, archive, reminder times, and recurrence read
+//! and write that file. The habits note stays where it is. This module does not read it
 //! and does not import it.
 //!
 //! A current streak is a run of consecutive days ending on the reference day,
@@ -10,7 +10,7 @@
 use jiff::Span;
 use jiff::civil::Date;
 use liberado_common::{UtcStamp, WriteProvenance};
-use liberado_outbox::{HabitHistoryRow, HabitRecord};
+use liberado_outbox::{HabitHistoryRow, HabitRecord, HabitRecurrence};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{LifeError, LifeResult};
@@ -28,6 +28,9 @@ pub struct HabitStatus {
     /// Local `HH:MM` times, in the order last written. Empty means no reminders.
     #[serde(default)]
     pub reminder_times: Vec<String>,
+    /// Custom frequency. `null` means the habit has no recurrence rule.
+    #[serde(default)]
+    pub recurrence: Option<HabitRecurrence>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,6 +54,12 @@ pub struct SetHabitRemindersRequest {
 pub struct SetHabitRemindersResponse {
     pub habit: String,
     pub times: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct HabitRecurrenceResponse {
+    pub habit: String,
+    pub recurrence: Option<HabitRecurrence>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -174,6 +183,29 @@ impl LifeService {
         })
     }
 
+    /// Replace the recurrence rule. `None` clears it.
+    ///
+    /// An unknown or archived habit is not found. Reminder times stay as they are.
+    pub async fn set_habit_recurrence(
+        &self,
+        habit: &str,
+        rule: Option<HabitRecurrence>,
+    ) -> LifeResult<HabitRecurrenceResponse> {
+        let habit_name = validate_single_line(habit, "habit name")?;
+        let stored = self.require_outbox()?.set_habit_recurrence(
+            &habit_name,
+            rule.as_ref(),
+            UtcStamp::now(),
+        )?;
+        let Some(set) = stored else {
+            return Err(LifeError::NotFound("habit not found".into()));
+        };
+        Ok(HabitRecurrenceResponse {
+            habit: set.name,
+            recurrence: set.recurrence,
+        })
+    }
+
     pub async fn habit_history(&self, query: &HabitHistoryQuery) -> LifeResult<HabitHistory> {
         let name = validate_single_line(query.habit.as_deref().unwrap_or(""), "habit name")?;
         let from = optional_bound(query.from.as_deref())?;
@@ -237,6 +269,7 @@ fn status_from_record(record: &HabitRecord, today: Date) -> LifeResult<HabitStat
     }
     let mut status = summarize_habit(&record.name, &dates, today);
     status.reminder_times.clone_from(&record.reminder_times);
+    status.recurrence.clone_from(&record.recurrence);
     Ok(status)
 }
 
@@ -263,6 +296,7 @@ fn summarize_habit(name: &str, dates: &[Date], today: Date) -> HabitStatus {
         total_checkins: dates.len(),
         recent_dates,
         reminder_times: Vec::new(),
+        recurrence: None,
     }
 }
 

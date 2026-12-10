@@ -4,7 +4,9 @@
 //! mailbox in the same file. Schema version 6 adds the task row and its event
 //! history beside the outbox tables. Schema version 7 adds habit rows and
 //! check-ins in that same file. A habit completion is one `habit_checkins` row.
-//! Schema version 8 adds `habits.archived_at` and `habit_reminder_times`. The
+//! Schema version 8 adds `habits.archived_at` and `habit_reminder_times`.
+//! Schema version 9 adds `habit_recurrence` and `habit_recurrence_weekdays`.
+//! A recurrence rule does not store a clock time. The
 //! worker is the only sender. Claim, accept,
 //! and fail are single transactions.
 
@@ -18,6 +20,7 @@ pub mod copy;
 mod cursor;
 mod error;
 mod habit_record;
+mod habit_recurrence;
 mod keys;
 mod kind;
 mod migrate;
@@ -53,6 +56,9 @@ pub use error::Error;
 pub use habit_record::{
     HabitCheckin, HabitCheckinOutcome, HabitCompletionRow, HabitHistoryRow, HabitRecord,
     HabitReminderSet, HabitReminderSlot,
+};
+pub use habit_recurrence::{
+    HabitRecurrence, HabitRecurrenceSet, RecurrenceEnd, RecurrenceUnit, parse_habit_recurrence,
 };
 pub use keys::{content_id, fanout_key, key_hash_suffix, task_key};
 pub use kind::{

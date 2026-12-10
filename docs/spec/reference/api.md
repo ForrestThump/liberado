@@ -369,15 +369,19 @@ reminder), `409` (a conflicting state), `503` (the life service is not available
 | GET | `/api/life/reminders` | Query `status` (`pending` default, `all`), `limit` (default 50, 1–200). Returns `{counts: {pending, failed, dead, oldest_pending_secs?}, reminders: [{id, channel, target_host, title, state, attempts, created_at, last_error?}]}`. The rows come from the durable outbox. |
 | POST | `/api/life/reminders` | Body `{title, body?, due_at (RFC 3339 UTC), channel?, target?, idempotency_key?}`. `channel` is `webpush` (default), `telegram`, or `matrix`. Returns `{created, id, channel, due_at}`. |
 | POST | `/api/life/reminders/{id}/snooze` | Body `{minutes}`, at most 7 days. Returns `{id, follow_up_id, minutes}`. |
-| GET | `/api/life/habits` | Query `date?` (`YYYY-MM-DD`; the operator's local day by default). Returns a list of `{habit, current_streak, longest_streak, checked_in_today, total_checkins, recent_dates, reminder_times}` from `liberado.db`. `reminder_times` is `HH:MM` values in the order last written. An empty array means no reminders. `recent_dates` is at most 14 dates, newest first. Archived habits are left out. A current streak is consecutive days ending on that date, or on the day before when that day is checked in and the date is not. |
+| GET | `/api/life/habits` | Query `date?` (`YYYY-MM-DD`; the operator's local day by default). Returns a list of `{habit, current_streak, longest_streak, checked_in_today, total_checkins, recent_dates, reminder_times, recurrence}` from `liberado.db`. `reminder_times` is `HH:MM` values in the order last written. An empty array means no reminders. `recurrence` is the custom frequency below, or `null` when the habit has no rule. `recent_dates` is at most 14 dates, newest first. Archived habits are left out. A current streak is consecutive days ending on that date, or on the day before when that day is checked in and the date is not. |
 | GET | `/api/life/habits/history` | Query `habit` (required), `from?`, `to?` (`YYYY-MM-DD`, inclusive). Returns `{habit, completions: [{date, note?, recorded_at}]}` from `habit_checkins`. `habit` is the stored spelling. `completions` is oldest date first. `date` is the local completion day. `recorded_at` is the UTC time the row was first written. `note` is omitted when the check-in has none. A window with no days returns the habit and an empty `completions` list. A missing or blank `habit`, a bad date, or `from` after `to` is `400`. An unknown or archived habit is `404` with `{"error":"habit not found"}`. |
 | POST | `/api/life/habits/checkin` | Body `{habit, date?, note?}`. Returns `{already_checked_in, date, status}`. The call writes `liberado.db` and does not edit the habits note. The same habit and date with the same note writes nothing. A name that was never stored creates the habit. A name that matches an archived habit clears the archive, keeps that row, records the check-in, and returns 200. The habit is then in the list. |
 | POST | `/api/life/habits/archive` | Body `{habit}`. Sets `archived_at` and returns `{habit, status: "archived"}`. A second call leaves the row archived and returns the same body. An unknown habit is `404` `{"error":"habit not found"}`. There is no list of archived habits. |
-| PUT | `/api/life/habits/reminders` | Body `{habit, times}`. `times` replaces the stored set. Each entry is a zero-padded 24-hour `HH:MM`. An empty array clears reminders. Returns `{habit, times}`. A time that is not `HH:MM`, or a duplicate, is `400`. An unknown or archived habit is `404` `{"error":"habit not found"}`. |
+| PUT | `/api/life/habits/reminders` | Body `{habit, times}`. `times` replaces the stored set. Each entry is a zero-padded 24-hour `HH:MM`. An empty array clears reminders. Returns `{habit, times}`. A time that is not `HH:MM`, or a duplicate, is `400`. An unknown or archived habit is `404` `{"error":"habit not found"}`. Clock times stay on this route. They are not fields of the recurrence rule. |
+| PUT | `/api/life/habits/recurrence` | Body `{habit, recurrence}`. A recurrence object replaces the whole rule. `recurrence: null` clears it. An empty body clears it when the query `habit` names the habit. A JSON body that omits `recurrence` is `400`. Returns `{habit, recurrence}`. `habit` in the response is the stored spelling. See the rule below. An unknown or archived habit is `404` `{"error":"habit not found"}`. |
+| DELETE | `/api/life/habits/recurrence` | Body `{habit}`, or an empty body with query `habit`. Clears the rule and returns `{habit, recurrence: null}`. An unknown or archived habit is `404` `{"error":"habit not found"}`. |
 | GET | `/api/life/events` | Query `from_date?`, `days?` (default 7, at most 90). Returns a list of `{title, date, end_date, start_time?, end_time?, all_day, recurring, note_path}`. |
 | POST | `/api/life/events` | Body `{title, date, end_date?, start_time?, end_time?, all_day?, notes?, idempotency_key?}`. Returns `{created, event}`. |
 | GET | `/api/life/daily` | Query `date?`. Returns `{date, path, exists, content}`. The path comes from the `daily_note_pattern` in `[life]`. |
 | POST | `/api/life/daily/append` | Body `{text, date?, heading?, idempotency_key?}`. Returns `{date, path, appended}`. |
+
+A recurrence rule matches a Proton Calendar custom frequency. `interval` is an integer greater than or equal to 1. `unit` is `day`, `week`, `month`, or `year`. `weekdays` is present only when `unit` is `week`: a non-empty set of `sunday`, `monday`, `tuesday`, `wednesday`, `thursday`, `friday`, and `saturday`. Names match without ASCII case. The stored list is lowercase, Sunday through Saturday. A duplicate is `400`. For any other unit, `weekdays` is omitted on read and rejected on write. `end` is one of `{type: "never"}`, `{type: "on", date}` with a local `YYYY-MM-DD` date, or `{type: "after", count}` with an integer greater than or equal to 1. `never` takes no date and no count. `on` takes no count. `after` takes no date. Any other field, including a clock time, is `400`. The server stores the rule and does not expand occurrences. Reminder clocks stay in `reminder_times`.
 
 The vault paths for these domains come from the `[life]` table in `topology.toml`
 ([`config-spec.md`](../config-spec.md) §10).
@@ -397,7 +401,8 @@ the REST API. The stdio server `liberado-life-mcp` offers the same tools to a lo
 `tools/list` returns one tool per operation: `life_list_tasks`, `life_create_task`,
 `life_complete_task`, `life_reopen_task`, `life_archive_task`, `life_snooze_task`, `life_list_reminders`, `life_create_reminder`,
 `life_snooze_reminder`, `life_list_habits`, `life_checkin_habit`, `life_habit_history`,
-`life_archive_habit`, `life_set_habit_reminders`, `life_list_events`,
+`life_archive_habit`, `life_set_habit_reminders`, `life_set_habit_recurrence`,
+`life_clear_habit_recurrence`, `life_list_events`,
 `life_create_event`, `life_read_daily_note`, and `life_append_daily_note`.
 
 Scopes, rate limits, approval cards for writes, and a revocation audit are not part of this
@@ -582,7 +587,11 @@ the completion tables. Schema v6 adds `tasks` and `task_events`. Schema v7 adds 
 them. Schema v8 adds `habits.archived_at` and `habit_reminder_times` (`habit_key`, `position`,
 `local_time`). Archive sets `archived_at` and leaves the habit row and its check-ins in place.
 Reminder times replace the rows for that habit. A database already stamped v7 keeps its habit
-rows and check-ins and gains the column and the time table. The habits note is left in place
+rows and check-ins and gains the column and the time table. Schema v9 adds `habit_recurrence`
+(`habit_key`, `interval`, `unit`, `end_kind`, `end_date`, `end_count`) and
+`habit_recurrence_weekdays` (`habit_key`, `position`, `weekday`). A database already stamped v8
+keeps its habit rows, check-ins, and reminder times and gains those tables. The recurrence rule
+does not store a clock time. The habits note is left in place
 and is not imported. A database already stamped v6 keeps
 its task rows and gains the habit tables. Completion
 rows are not pruned. `precision` is `tap` (Done time, to the second), `tick` (the minute the

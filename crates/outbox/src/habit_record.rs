@@ -9,6 +9,7 @@ use liberado_common::UtcStamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
+use crate::habit_recurrence::{HabitRecurrence, load_habit_recurrence};
 use crate::store::Outbox;
 use crate::time::stamp;
 
@@ -26,6 +27,8 @@ pub struct HabitRecord {
     pub checkins: Vec<HabitCheckin>,
     /// Local `HH:MM` reminder times, in the order last written.
     pub reminder_times: Vec<String>,
+    /// Custom frequency. `None` means the habit has no recurrence rule.
+    pub recurrence: Option<HabitRecurrence>,
 }
 
 /// Stored reminder times after a replace.
@@ -43,9 +46,9 @@ pub struct HabitReminderSlot {
     pub local_time: String,
 }
 
-struct StoredHabit {
-    name: String,
-    archived: bool,
+pub(crate) struct StoredHabit {
+    pub(crate) name: String,
+    pub(crate) archived: bool,
 }
 
 /// Result of writing one check-in.
@@ -111,7 +114,9 @@ impl Outbox {
         let conn = self.lock();
         let mut rows = list_on(&conn)?;
         for row in &mut rows {
-            row.reminder_times = reminder_times(&conn, &habit_key(&row.name))?;
+            let key = habit_key(&row.name);
+            row.reminder_times = reminder_times(&conn, &key)?;
+            row.recurrence = load_habit_recurrence(&conn, &key)?;
         }
         Ok(rows)
     }
@@ -212,7 +217,7 @@ impl Outbox {
     }
 }
 
-fn validate_name(raw: &str) -> Result<String> {
+pub(crate) fn validate_name(raw: &str) -> Result<String> {
     let name = raw.trim();
     if name.is_empty() || name.contains('\n') || name.contains('\r') {
         return Err(Error::Invalid(
@@ -244,7 +249,7 @@ fn validate_note(raw: Option<&str>) -> Result<Option<String>> {
     Ok(Some(text.to_string()))
 }
 
-fn habit_key(name: &str) -> String {
+pub(crate) fn habit_key(name: &str) -> String {
     name.to_ascii_lowercase()
 }
 
@@ -264,7 +269,7 @@ fn ensure_habit(conn: &Connection, name: &str, at: UtcStamp) -> Result<String> {
     Ok(key)
 }
 
-fn stored_habit(conn: &Connection, key: &str) -> Result<Option<StoredHabit>> {
+pub(crate) fn stored_habit(conn: &Connection, key: &str) -> Result<Option<StoredHabit>> {
     conn.query_row(
         "SELECT name, archived_at FROM habits WHERE name_key = ?1",
         [key],
@@ -430,7 +435,7 @@ fn insert_checkin(
     Ok(())
 }
 
-fn touch_habit(conn: &Connection, key: &str, at: UtcStamp) -> Result<()> {
+pub(crate) fn touch_habit(conn: &Connection, key: &str, at: UtcStamp) -> Result<()> {
     conn.execute(
         "UPDATE habits SET updated_at = ?2 WHERE name_key = ?1",
         params![key, stamp(at)],
@@ -448,6 +453,7 @@ fn load_habit(conn: &Connection, key: &str) -> Result<HabitRecord> {
         name,
         checkins: checkins_for(conn, key)?,
         reminder_times: reminder_times(conn, key)?,
+        recurrence: load_habit_recurrence(conn, key)?,
     })
 }
 
@@ -533,6 +539,7 @@ fn push_habit_row(out: &mut Vec<HabitRecord>, name: String, date: String, note: 
             name,
             checkins: vec![checkin],
             reminder_times: Vec::new(),
+            recurrence: None,
         }),
     }
 }
@@ -611,6 +618,7 @@ mod tests {
         assert_eq!(rows[0].checkins[1].date, "2026-11-29");
         assert!(rows[0].checkins[1].note.is_none());
         assert!(rows[0].reminder_times.is_empty());
+        assert!(rows[0].recurrence.is_none());
     }
 
     #[test]

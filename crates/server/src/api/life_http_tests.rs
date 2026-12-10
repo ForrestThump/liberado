@@ -113,7 +113,7 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     )
     .await;
     assert_eq!(list_status, StatusCode::OK);
-    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 18);
+    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 20);
 
     // Create task via Streamable HTTP MCP, then read + complete via REST API.
     let (call_status, call_body) = send_json(
@@ -661,6 +661,19 @@ async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
             "/api/life/habits/checkin",
             Some(json!({ "habit": "Walk" })),
         ),
+        (
+            "PUT",
+            "/api/life/habits/recurrence",
+            Some(json!({
+                "habit": "Walk",
+                "recurrence": { "interval": 1, "unit": "day", "end": { "type": "never" } }
+            })),
+        ),
+        (
+            "DELETE",
+            "/api/life/habits/recurrence",
+            Some(json!({ "habit": "Walk" })),
+        ),
         ("GET", "/api/life/events", None),
         (
             "POST",
@@ -1042,4 +1055,271 @@ async fn habit_history_lists_one_habit_and_keeps_tasks_apart() {
     let (blank_status, _) =
         send_json(&app, "GET", "/api/life/habits/history", Some(HUMAN), None).await;
     assert_eq!(blank_status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn habit_recurrence_routes_replace_clear_and_reject_bad_rules() {
+    let (_dir, app) = life_router().await;
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/checkin",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "date": "2026-12-09" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(listed[0]["recurrence"].is_null());
+
+    let (st, _) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/reminders",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "times": ["07:00"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, set) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({
+            "habit": "sample",
+            "recurrence": {
+                "interval": 2,
+                "unit": "week",
+                "weekdays": ["friday", "Monday", "sunday"],
+                "end": { "type": "never" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(set["habit"], "Sample");
+    assert_eq!(set["recurrence"]["interval"], 2);
+    assert_eq!(
+        set["recurrence"]["weekdays"],
+        json!(["sunday", "monday", "friday"])
+    );
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(listed[0]["reminder_times"], json!(["07:00"]));
+    assert_eq!(listed[0]["recurrence"]["unit"], "week");
+
+    let (st, bad) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({
+            "habit": "Sample",
+            "recurrence": {
+                "interval": 1,
+                "unit": "day",
+                "weekdays": ["monday"],
+                "end": { "type": "never" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(bad["error"].as_str().unwrap().contains("only allowed"));
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(listed[0]["recurrence"]["unit"], "week");
+    assert_eq!(listed[0]["reminder_times"], json!(["07:00"]));
+
+    let (st, cleared) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample", "recurrence": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(cleared["recurrence"].is_null());
+
+    let (st, again) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({
+            "habit": "Sample",
+            "recurrence": {
+                "interval": 1,
+                "unit": "month",
+                "end": { "type": "on", "date": "2026-12-31" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(again["recurrence"]["end"]["date"], "2026-12-31");
+
+    let (st, deleted) = send_json(
+        &app,
+        "DELETE",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(deleted["recurrence"].is_null());
+
+    let (st, _) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({
+            "habit": "Sample",
+            "recurrence": { "interval": 1, "unit": "year", "end": { "type": "after", "count": 3 } }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, empty) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence?habit=Sample",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(empty["recurrence"].is_null());
+
+    let (st, listed) = send_json(
+        &app,
+        "GET",
+        "/api/life/habits?date=2026-12-09",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(listed[0]["recurrence"].is_null());
+    assert_eq!(listed[0]["reminder_times"], json!(["07:00"]));
+
+    let (st, missing) = send_json(
+        &app,
+        "DELETE",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({ "habit": "Missing" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(missing["error"], "habit not found");
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/life/habits/archive",
+        Some(HUMAN),
+        Some(json!({ "habit": "Sample" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, archived) = send_json(
+        &app,
+        "PUT",
+        "/api/life/habits/recurrence",
+        Some(HUMAN),
+        Some(json!({
+            "habit": "Sample",
+            "recurrence": { "interval": 1, "unit": "day", "end": { "type": "never" } }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(archived["error"], "habit not found");
+}
+
+#[test]
+fn recurrence_body_parser_rejects_incomplete_and_mismatched_names() {
+    use crate::api::life::{parse_recurrence_delete, parse_recurrence_put};
+
+    let cleared = parse_recurrence_put("", Some(" Sample ")).unwrap();
+    assert_eq!(cleared.habit, "Sample");
+    assert!(cleared.recurrence.is_none());
+    assert!(parse_recurrence_put("", None).is_err());
+    assert!(
+        parse_recurrence_put("{}", None)
+            .unwrap_err()
+            .to_string()
+            .contains("required")
+    );
+    assert!(
+        parse_recurrence_put(r#"{"habit":"Sample"}"#, None)
+            .unwrap_err()
+            .to_string()
+            .contains("recurrence is required")
+    );
+    assert!(parse_recurrence_put("null", None).is_err());
+    assert!(parse_recurrence_put("not-json", Some("Sample")).is_err());
+    assert!(parse_recurrence_put(r#"{"habit":1,"recurrence":null}"#, None).is_err());
+    assert!(
+        parse_recurrence_put(
+            r#"{"habit":"Sample","recurrence":null,"times":["07:00"]}"#,
+            None,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("unknown field 'times'")
+    );
+    assert!(
+        parse_recurrence_put(r#"{"habit":"Other","recurrence":null}"#, Some("Sample"))
+            .unwrap_err()
+            .to_string()
+            .contains("do not match")
+    );
+    let same =
+        parse_recurrence_put(r#"{"habit":"Sample","recurrence":null}"#, Some("sample")).unwrap();
+    assert_eq!(same.habit, "Sample");
+    assert!(same.recurrence.is_none());
+
+    assert_eq!(
+        parse_recurrence_delete("", Some("Sample")).unwrap(),
+        "Sample"
+    );
+    assert!(parse_recurrence_delete("", None).is_err());
+    assert_eq!(
+        parse_recurrence_delete(r#"{"habit":"Sample"}"#, None).unwrap(),
+        "Sample"
+    );
+    assert!(parse_recurrence_delete(r#"{"habit":"Sample","recurrence":null}"#, None).is_err());
 }

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,8 +18,9 @@ use liberado_life::{
     HabitHistoryQuery, LifeError, LifeService, ListEventsQuery, ListRemindersQuery, ListTasksQuery,
     ReopenTaskRequest, SetHabitRemindersRequest, SnoozeReminderRequest, SnoozeTaskRequest,
 };
+use liberado_outbox::{HabitRecurrence, parse_habit_recurrence};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use crate::auth::tokens::Principal;
 use crate::state::AppState;
@@ -313,6 +315,179 @@ pub async fn life_set_habit_reminders(
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => life_err_response(err),
     }
+}
+
+pub async fn life_put_habit_recurrence(
+    State(state): State<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    Query(query): Query<HabitNameQuery>,
+    body: Bytes,
+) -> Response {
+    apply_recurrence(
+        &state,
+        principal.as_ref().map(|ext| &ext.0),
+        true,
+        &query,
+        &body,
+    )
+    .await
+}
+
+pub async fn life_delete_habit_recurrence(
+    State(state): State<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    Query(query): Query<HabitNameQuery>,
+    body: Bytes,
+) -> Response {
+    apply_recurrence(
+        &state,
+        principal.as_ref().map(|ext| &ext.0),
+        false,
+        &query,
+        &body,
+    )
+    .await
+}
+
+async fn apply_recurrence(
+    state: &AppState,
+    who: Option<&Principal>,
+    replace: bool,
+    query: &HabitNameQuery,
+    body: &Bytes,
+) -> Response {
+    let life = match require_life(state) {
+        Ok(life) => life,
+        Err(err) => return life_err_response(err),
+    };
+    let text = match std::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => {
+            return life_err_response(LifeError::BadRequest(
+                "recurrence body must be UTF-8 JSON".into(),
+            ));
+        }
+    };
+    let parsed = if replace {
+        parse_recurrence_put(text, query.habit.as_deref()).map(|put| (put.habit, put.recurrence))
+    } else {
+        parse_recurrence_delete(text, query.habit.as_deref()).map(|habit| (habit, None))
+    };
+    let (habit, rule) = match parsed {
+        Ok(parsed) => parsed,
+        Err(err) => return life_err_response(err),
+    };
+    if replace {
+        tracing::info!(caller = principal_label(who), "life_put_habit_recurrence");
+    } else {
+        tracing::info!(
+            caller = principal_label(who),
+            "life_delete_habit_recurrence"
+        );
+    }
+    match life.set_habit_recurrence(&habit, rule).await {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(err) => life_err_response(err),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct HabitNameQuery {
+    habit: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct RecurrencePut {
+    pub habit: String,
+    pub recurrence: Option<HabitRecurrence>,
+}
+
+pub(crate) fn parse_recurrence_put(
+    body: &str,
+    query_habit: Option<&str>,
+) -> Result<RecurrencePut, LifeError> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return Ok(RecurrencePut {
+            habit: require_habit(None, query_habit)?,
+            recurrence: None,
+        });
+    }
+    let obj = json_object(trimmed)?;
+    reject_body_fields(&obj, &["habit", "recurrence"])?;
+    let habit = require_habit(habit_field(obj.get("habit"))?.as_deref(), query_habit)?;
+    let recurrence = recurrence_field(obj.get("recurrence"))?;
+    Ok(RecurrencePut { habit, recurrence })
+}
+
+pub(crate) fn parse_recurrence_delete(
+    body: &str,
+    query_habit: Option<&str>,
+) -> Result<String, LifeError> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return require_habit(None, query_habit);
+    }
+    let obj = json_object(trimmed)?;
+    reject_body_fields(&obj, &["habit"])?;
+    require_habit(habit_field(obj.get("habit"))?.as_deref(), query_habit)
+}
+
+fn json_object(body: &str) -> Result<Map<String, Value>, LifeError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|_| LifeError::BadRequest("recurrence body must be JSON".into()))?;
+    value
+        .as_object()
+        .cloned()
+        .ok_or_else(|| LifeError::BadRequest("recurrence body must be a JSON object".into()))
+}
+
+fn reject_body_fields(obj: &Map<String, Value>, allowed: &[&str]) -> Result<(), LifeError> {
+    for key in obj.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(LifeError::BadRequest(format!(
+                "recurrence body has unknown field '{key}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn habit_field(value: Option<&Value>) -> Result<Option<String>, LifeError> {
+    match value {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(LifeError::BadRequest("habit must be a string".into())),
+    }
+}
+
+fn recurrence_field(value: Option<&Value>) -> Result<Option<HabitRecurrence>, LifeError> {
+    match value {
+        None => Err(LifeError::BadRequest(
+            "recurrence is required; use null, DELETE, or an empty body to clear it".into(),
+        )),
+        Some(Value::Null) => Ok(None),
+        Some(rule) => parse_habit_recurrence(rule)
+            .map(Some)
+            .map_err(LifeError::from),
+    }
+}
+
+fn require_habit(body_habit: Option<&str>, query_habit: Option<&str>) -> Result<String, LifeError> {
+    let body = nonempty(body_habit);
+    let query = nonempty(query_habit);
+    match (body, query) {
+        (Some(left), Some(right)) if !left.eq_ignore_ascii_case(right) => Err(
+            LifeError::BadRequest("habit in the body and the query do not match".into()),
+        ),
+        (Some(left), _) => Ok(left.to_string()),
+        (None, Some(right)) => Ok(right.to_string()),
+        (None, None) => Err(LifeError::BadRequest("habit name is required".into())),
+    }
+}
+
+fn nonempty(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|text| !text.is_empty())
 }
 
 pub async fn life_list_events(
