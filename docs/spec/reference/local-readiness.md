@@ -5,7 +5,7 @@ authority: normative
 domain: ci
 canonical_for: local-readiness
 open_items: false
-last_verified: 2026-12-09
+last_verified: 2026-12-10
 ---
 
 # Local readiness
@@ -20,12 +20,13 @@ contracts, and the exact Linux CRAP diff gate (plus default-member Clippy and ch
 tests on Linux hosts). `module-health` is manual-only and is no longer part of `just ci`,
 `just ready`, or GitHub Actions. Success writes `.liberado/ready.json`.
 
-The default workspace (`default-members` in `Cargo.toml`) excludes the frozen coding pack
+The default workspace (`default-members` in `Cargo.toml`) excludes the coding pack
 (`coder-*`, `acp-bridge`, `harness-eval`, `heuristics-tuner`), sidecars (`sysmap*`,
-`provider-free-proxy`), and WASM-only `webui`. Per-PR GitHub Actions run Linux-only against
-default members. Windows CI (`test-windows`) and the full workspace + `--features coding` check
-(`coding-pack`) run on pushes to `main` and manual dispatch; automated nightly Windows CI is
-documented in `docs/roadmap.md` as a follow-up.
+`provider-free-proxy`), and WASM-only `webui`. That is a build-time decision; the coding pack is
+not frozen. Per-PR GitHub Actions run Linux-only against default members. Windows CI
+(`test-windows`) and the full workspace + `--features coding` check (`coding-pack`) run on pushes
+to `main` and `develop`, and on manual dispatch; automated nightly Windows CI is documented in
+`docs/roadmap.md` as a follow-up.
 
 Full CI writes `.liberado/ci-ready.json`. The exact Linux CRAP check writes
 `.liberado/crap-linux-ready.json`. Each receipt stores `completed_at` as UTC RFC 3339.
@@ -41,15 +42,29 @@ just setup-hooks
 ```
 
 Both `just ci` and `just ready` run the base-aware documentation-impact audit used by GitHub.
-They compare `HEAD` with its merge base on `origin/main`; an isolated repository falls back to
-`HEAD^`. A contract-bearing source change must update the document named by `docs-audit.toml` or
-carry a narrow, reviewed waiver.
+They compare `HEAD` with its merge base on the branch the change descends from; an isolated
+repository falls back to `HEAD^`. A contract-bearing source change must update the document named
+by `docs-audit.toml` or carry a narrow, reviewed waiver.
+
+## Which base the gates use
+
+The diff gates measure a change against the branch it descends from, not always against `main`.
+
+- `origin/develop` is the base when the merge-base of `HEAD` and `origin/develop` is not
+  already contained in `origin/main`. A later commit on `develop` does not change that. The
+  scored revision is that merge-base, so the diff is the feature commits.
+- Otherwise the base is `origin/main`.
+- When the merge base equals `HEAD` — a push to an integration branch — the base is `HEAD^1`.
+- `--base <rev>` overrides all of it.
+
+`crates/cli/src/base_rev.rs` owns that rule, and the diff gate, `just ready`, and the
+documentation-impact audit all read it. The rule matters because a branch cut from `develop` does
+not contain `main`'s later commits: measured against `main`, every function `develop` already
+carries would score as if this change had introduced it.
 
 CRAP and cyclomatic complexity share one diff gate. The gate scores a function only when that
-function's line span intersects a line `git diff` added or modified since the merge-base. The
-base defaults to `origin/main`. `--base <rev>` overrides it. A push to `main` uses the first
-parent. Untouched functions are not scored. There is no committed per-function baseline and no
-waiver.
+function's line span intersects a line `git diff` added or modified since the merge-base. Untouched
+functions are not scored. There is no committed per-function baseline and no waiver.
 
 A new function must meet both limits: CRAP at or under 29.9 (`.cargo-crap.toml` `threshold`) and
 cyclomatic complexity at or under 20 (`code-metrics/function-complexity.toml`
@@ -69,7 +84,8 @@ is new.
 `just ci` runs the CRAP diff gate on every host. It measures HEAD with cargo-llvm-cov and
 cargo-crap. It measures merge-base coverage only when a touched legacy function is over 29.9.
 That report is cached at `.liberado/crap-base-<sha>.json`. GitHub Actions restores the same
-report from the `crap-report-<sha>` cache when a push to `main` saved it, and measures on a miss.
+report from the `crap-report-<sha>` cache when a push to `main` or `develop` saved it, and
+measures on a miss.
 The CRAP job inherits `contents: read`. It does not grant `actions: write`. `actions/cache`
 uses the runner cache token.
 

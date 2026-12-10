@@ -156,8 +156,12 @@ plan look OK?" — that's what presenting the plan for approval is for.
   reviewable steps — see how the hygiene and hardening audits each got their own docs-only commit before
   the corresponding fix commit).
 - **Write commit messages that explain why, not just what** — the diff already shows what changed.
-- **Never push, and never run destructive operations** (`reset --hard`, force-push, `clean -f`) without
-  being explicitly asked, regardless of how confident you are.
+- **Pushing and opening pull requests is autonomous work.** An agent pushes its branch and opens a pull
+  request into `develop` without asking. `just push` runs `just ready` first, so the receipt gate still
+  applies.
+- **These still need the owner:** merging `develop` into `main`, force-pushing a shared branch, and any
+  destructive operation (`reset --hard`, `clean -f`). Never run them on your own authority, regardless of
+  how confident you are.
 
 ---
 

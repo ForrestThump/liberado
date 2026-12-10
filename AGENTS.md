@@ -50,8 +50,27 @@ something rather than being in the way.
 - **What each crate is:** [`docs/spec/reference/crate-map.md`](docs/spec/reference/crate-map.md) —
   generated from the manifests; regenerate with `just gen-crate-map`.
 - **Why the layers are what they are:** [`docs/spec/architecture/contracts.md`](docs/spec/architecture/contracts.md).
-- **What is being worked on:** [`docs/roadmap.md`](docs/roadmap.md) — the product direction
-  and the only implementation queue.
+- **What is being worked on:** [`docs/roadmap.md`](docs/roadmap.md) — the product vision, the
+  outcomes that measure it, and the only implementation queue. Any row whose dependency is met is
+  open; propose a row when a capability is missing.
+
+## Branches and merging
+
+`main` is the released branch. `develop` is the integration branch, and agent pull requests target
+it. Branch from `develop` unless the change must ship before the next promotion.
+
+- The gates measure a change against the branch it descends from: `origin/develop` when the
+  merge-base of `HEAD` and `origin/develop` is not already contained in `origin/main`, otherwise
+  `origin/main`. A later commit on `develop` does not change that, and the scored revision is that
+  merge-base.
+- A push to `develop` runs the full matrix and publishes a `liberado:develop` image, so the branch
+  can be deployed and exercised as a whole.
+- **Merge gate for `develop`:** green required checks plus one formal GitHub pull-request review
+  from a reviewer that is not the author. Any system that posts a real review with a capable model
+  satisfies it; Liberado's own shepherd is one option, not a requirement. Never approve your own
+  pull request.
+- Promoting `develop` into `main` is the owner's decision. Do not merge to `main`.
+- Never force-push a shared branch, and never touch production data without explicit authorization.
 
 ## Which docs are true
 

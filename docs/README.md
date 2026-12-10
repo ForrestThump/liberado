@@ -78,7 +78,7 @@ Per-crate detail: the generated [crate map](spec/reference/crate-map.md) lists e
 
 ## Product frame
 
-Personal assistant first: the data, the rules, and reliable delivery. The coding pack is frozen. For what to build next, and for the product direction, read the [roadmap](roadmap.md).
+Liberado is a personal AI operating environment: it owns your information and does real work on it. The coding pack is open again. For the product vision, the outcomes that measure it, and what to build next, read the [roadmap](roadmap.md).
 
 **Recently hardened (2026-07-30):** a mutation testing pass over the core crates (per-crate reports under [validation/mutation-testing/](validation/mutation-testing/)), Tier-1 conformance suite (L1–L11), dual-guard conformance tests, negative-case API tests, cargo-deny CI gate, session state-machine invariants, JSONL rehydration fuzzing, provider wire-body seam tests. See [validation/](validation/).
 
