@@ -1146,11 +1146,10 @@ async fn import_keeps_lib_ids_leaves_untagged_notes_and_ignores_a_later_edit() {
         std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
         before
     );
-    // The line that failed keeps its text and gains the duplicate mark before
-    // the block id, so the id stays the last token.
+    // The line that failed carries no `#task` tag, so the note is left alone.
     assert_eq!(
         std::fs::read_to_string(vault.join("Tasks/Later.md")).unwrap(),
-        "- [ ] Pay water 📅 2026-12-09 #duplicate ^lib-abc12345\n"
+        "- [ ] Pay water 📅 2026-12-09 ^lib-abc12345\n"
     );
 
     let tasks = svc
@@ -1187,10 +1186,10 @@ async fn import_keeps_lib_ids_leaves_untagged_notes_and_ignores_a_later_edit() {
     assert_eq!(second.imported, 0);
     assert_eq!(second.skipped, 3);
     assert_eq!(second.failed, 1);
-    // The second run fails the same line again and adds no second mark.
+    // The second run fails the same line again and writes nothing.
     assert_eq!(
         std::fs::read_to_string(vault.join("Tasks/Later.md")).unwrap(),
-        "- [ ] Pay water 📅 2026-12-09 #duplicate ^lib-abc12345\n"
+        "- [ ] Pay water 📅 2026-12-09 ^lib-abc12345\n"
     );
 
     write_note(
@@ -1464,6 +1463,76 @@ async fn import_drops_every_task_tag_on_a_line() {
         std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
         "- [ ] Pay water\n"
     );
+}
+
+/// A line that starts with two tags must not end the import. Both tags claim
+/// the space between them, so the two cuts overlap.
+#[tokio::test]
+async fn import_survives_a_line_that_starts_with_two_task_tags() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("liberado-life", "task-import");
+    let vault = dir.path().join("vault");
+    write_note(
+        &vault,
+        "Tasks/Inbox.md",
+        "#task #task\n- [ ] Pay water #task\n",
+    );
+
+    let first = svc.import_tasks(&prov).await.unwrap();
+    assert_eq!(first.imported, 1);
+    assert_eq!(first.failed, 0);
+    // The line that is not a task keeps its tags. The task line loses its own.
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        "#task #task\n- [ ] Pay water\n"
+    );
+}
+
+/// A line whose row holds older text keeps its tag. The import never changes
+/// a stored row, so that row does not stand for the line the note holds now,
+/// and a task is never hidden without a row that stands for it.
+#[tokio::test]
+async fn import_keeps_the_tag_on_a_line_whose_row_holds_older_text() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("liberado-life", "task-import");
+    let vault = dir.path().join("vault");
+    write_note(
+        &vault,
+        "Tasks/Inbox.md",
+        "- [ ] Pay water ^lib-abc12345 #task\n",
+    );
+
+    let first = svc.import_tasks(&prov).await.unwrap();
+    assert_eq!(first.imported, 1);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        "- [ ] Pay water ^lib-abc12345\n"
+    );
+
+    // Obsidian rewords the line and puts the tag back. The row still holds the
+    // old text, so the line keeps its tag.
+    let edited = "- [ ] Pay the water bill ^lib-abc12345 #task\n";
+    write_note(&vault, "Tasks/Inbox.md", edited);
+
+    let second = svc.import_tasks(&prov).await.unwrap();
+    assert_eq!(second.imported, 0);
+    assert_eq!(second.skipped, 1);
+    assert_eq!(second.failed, 0);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Tasks/Inbox.md")).unwrap(),
+        edited
+    );
+
+    let rows = svc
+        .list_tasks(&ListTasksQuery {
+            status: Some("all".into()),
+            note_path: None,
+            limit: Some(20),
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].text, "Pay water");
 }
 
 #[tokio::test]

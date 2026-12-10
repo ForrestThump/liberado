@@ -11,15 +11,19 @@
 //! duplicate the reader must still see. The mark goes before the block id, so
 //! the id stays the last token and the next run fails the same line again.
 //!
-//! Only a line the import gave a row loses its tag. A line that appeared in a
-//! note after the import read keeps its tag, so a task is never hidden without
-//! a row to stand for it.
+//! Only a line whose row holds what the line says loses its tag. A line that
+//! appeared in a note after the import read, a line whose row holds older
+//! text, and a line an earlier import stored under another id all keep their
+//! tag, so a task is never hidden without a row that stands for it.
+//!
+//! A note the import cannot write does not end the pass. The report counts
+//! that note, and a second run retries it.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use liberado_common::{UtcStamp, WriteProvenance};
-use liberado_outbox::{Outbox, TaskImportOutcome, TaskWrite, task_identity_key};
+use liberado_outbox::{Outbox, TaskImportOutcome, TaskRecord, TaskWrite, task_identity_key};
 
 use crate::error::LifeResult;
 use crate::store::{CasDecision, LifeService, walk_markdown_notes};
@@ -38,13 +42,15 @@ pub struct TaskImportReport {
     pub skipped: u64,
     pub updated: u64,
     pub failed: u64,
+    /// Notes whose tag rewrite failed. A second run retries them.
+    pub unwritten: u64,
 }
 
 /// The task ids of one note after its import pass.
 #[derive(Debug, Default)]
 struct NoteImport {
-    /// The ids that have a row in `liberado.db`.
-    stored: BTreeSet<String>,
+    /// The row each stored id holds, as the import left it.
+    stored: BTreeMap<String, TaskRecord>,
     /// The ids whose import failed.
     failed: BTreeSet<String>,
 }
@@ -54,10 +60,10 @@ impl LifeService {
     /// `#task` tags of those notes.
     ///
     /// This does not run on daemon startup. Call it only against a database
-    /// you mean to fill. It writes the vault: a task line that carries the
-    /// tag loses the tag and keeps the rest of the line, and a line whose
-    /// import failed keeps the tag and gains `#duplicate`. A note without a
-    /// tagged task line is left alone.
+    /// you mean to fill. It writes the vault: a task line whose row holds what
+    /// the line says loses the tag and keeps the rest of the line, and a
+    /// tagged line whose import failed keeps the tag and gains `#duplicate`.
+    /// A note without a tagged task line is left alone.
     pub async fn import_tasks(&self, provenance: &WriteProvenance) -> LifeResult<TaskImportReport> {
         let outbox = self.require_outbox()?;
         let prov = provenance_json(provenance)?;
@@ -65,7 +71,12 @@ impl LifeService {
         let mut report = TaskImportReport::default();
         for (path, content) in walk_markdown_notes(self.vault().root(), None) {
             let imported = import_note(outbox, &path, &content, &prov, at, &mut report)?;
-            self.rewrite_task_tags(&path, provenance, &imported).await?;
+            // The rows are already committed, so a note the vault refuses must
+            // not cost the caller the counts of the pass.
+            if let Err(err) = self.rewrite_task_tags(&path, provenance, &imported).await {
+                report.unwritten += 1;
+                tracing::warn!(note = %path, error = %err, "task import could not rewrite the note");
+            }
         }
         Ok(report)
     }
@@ -97,10 +108,10 @@ impl LifeService {
     }
 }
 
-/// Store every task line of one note and collect the ids it used.
+/// Store every task line of one note and collect the rows it used.
 ///
-/// A line that gets a row is in `stored`. A line whose import failed is in
-/// `failed`.
+/// A line whose row holds what the line says is in `stored`. A line whose
+/// import failed is in `failed`.
 fn import_note(
     outbox: &Outbox,
     path: &str,
@@ -114,15 +125,44 @@ fn import_note(
         let Some(write) = task_write_from_line(path, line, provenance) else {
             continue;
         };
+        if an_earlier_row_stands_for(outbox, path, line, &write)? {
+            report.skipped += 1;
+            continue;
+        }
         let outcome = outbox.import_task_line(&write, at)?;
         add_outcome(report, outcome);
         if outcome == TaskImportOutcome::Failed {
             imported.failed.insert(write.id);
-        } else {
-            imported.stored.insert(write.id);
+            continue;
+        }
+        // The rewrite compares the line with the row, so it needs the row the
+        // import left, not the write it sent.
+        if let Some(row) = outbox.get_task(&write.id)? {
+            imported.stored.insert(write.id, row);
         }
     }
     Ok(imported)
+}
+
+/// Whether an earlier import already holds this line under another id.
+///
+/// A `#task` that trails the block id hides that id from the parser, so the
+/// line then reads as a fallback id. Dropping the tag uncovers the `^lib-` id,
+/// and a database an earlier import filled would gain a second row for one
+/// line. The line keeps its tag and its row.
+fn an_earlier_row_stands_for(
+    outbox: &Outbox,
+    path: &str,
+    line: &str,
+    write: &TaskWrite,
+) -> LifeResult<bool> {
+    let Some(before) = parse_life_task(path, line) else {
+        return Ok(false);
+    };
+    if before.id == write.id {
+        return Ok(false);
+    }
+    Ok(outbox.get_task(&before.id)?.is_some())
 }
 
 fn add_outcome(report: &mut TaskImportReport, outcome: TaskImportOutcome) {
@@ -170,14 +210,6 @@ fn effective_line<'a>(path: &str, line: &'a str) -> Cow<'a, str> {
     }
 }
 
-/// The id the row of this line carries.
-///
-/// It is the id of the line as it stands after the import drops the tag.
-fn effective_id(path: &str, line: &str) -> Option<String> {
-    let effective = effective_line(path, line);
-    Some(parse_life_task(path, effective.as_ref())?.id)
-}
-
 /// Drop every `#task` tag from a line and keep the rest of the line.
 ///
 /// The tag is matched the way the Tasks plugin matches its global filter: a
@@ -192,6 +224,11 @@ fn strip_task_tag(line: &str) -> Option<String> {
     let mut out = String::with_capacity(line.len());
     let mut cursor = 0;
     for (from, to) in cuts {
+        // Two tags side by side both claim the space between them, so the
+        // ranges overlap. A cut starts where the last one ended, so the slice
+        // never runs backwards.
+        let from = from.max(cursor);
+        let to = to.max(cursor);
         out.push_str(&line[cursor..from]);
         cursor = to;
     }
@@ -279,17 +316,38 @@ fn note_with_task_tags(path: &str, content: &str, imported: &NoteImport) -> Opti
     changed.then_some(out)
 }
 
-/// A line with a row loses its tag. A line whose import failed keeps the tag
-/// and is marked. Any other line is left alone.
+/// A line whose row holds what the line says loses its tag. A tagged line
+/// whose import failed keeps the tag and is marked. Any other line is left
+/// alone.
 fn rewritten_line(path: &str, line: &str, imported: &NoteImport) -> Option<String> {
-    let id = effective_id(path, line)?;
-    if imported.stored.contains(&id) {
+    // The provenance is not part of the comparison, so the rewrite passes an
+    // empty one.
+    let write = task_write_from_line(path, line, "")?;
+    if let Some(row) = imported.stored.get(&write.id) {
+        if !row_holds(row, &write) {
+            return None;
+        }
         return task_line_without_tag(path, line);
     }
-    if imported.failed.contains(&id) {
+    if imported.failed.contains(&write.id) && has_token(line, TASK_TAG) {
         return marked_duplicate(line);
     }
     None
+}
+
+/// Whether the row holds the fields of this line.
+///
+/// The import never changes a stored row, so a row that differs from its line
+/// stands for older text, and that line keeps its tag. These are the fields
+/// `import_task_line` compares when it decides that a row is current.
+fn row_holds(row: &TaskRecord, write: &TaskWrite) -> bool {
+    row.text == write.text
+        && row.status == write.status
+        && row.due_date == write.due_date
+        && row.scheduled_date == write.scheduled_date
+        && row.done_date == write.done_date
+        && row.priority == write.priority
+        && row.recurrence == write.recurrence
 }
 
 /// Add `#duplicate` to a line, before the block id when the line has one.
