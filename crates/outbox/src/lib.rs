@@ -6,7 +6,8 @@
 //! check-ins in that same file. A habit completion is one `habit_checkins` row.
 //! Schema version 8 adds `habits.archived_at` and `habit_reminder_times`.
 //! Schema version 9 adds `habit_recurrence` and `habit_recurrence_weekdays`.
-//! A recurrence rule does not store a clock time. The
+//! A recurrence rule does not store a clock time. Due days are computed from
+//! the rule and the earliest check-in. The
 //! worker is the only sender. Claim, accept,
 //! and fail are single transactions.
 
@@ -19,6 +20,7 @@ mod completions;
 pub mod copy;
 mod cursor;
 mod error;
+mod habit_due;
 mod habit_record;
 mod habit_recurrence;
 mod keys;
@@ -53,6 +55,7 @@ pub use completions::{
 };
 pub use copy::DigestItem;
 pub use error::Error;
+pub use habit_due::HabitDueRow;
 pub use habit_record::{
     HabitCheckin, HabitCheckinOutcome, HabitCompletionRow, HabitHistoryRow, HabitRecord,
     HabitReminderSet, HabitReminderSlot,

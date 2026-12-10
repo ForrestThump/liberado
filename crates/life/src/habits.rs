@@ -1,7 +1,7 @@
 //! Habits domain. The rows in `liberado.db` are the record.
 //!
-//! List, check-in, streak, history, archive, reminder times, and recurrence read
-//! and write that file. The habits note stays where it is. This module does not read it
+//! List, check-in, streak, history, archive, reminder times, recurrence, and due
+//! days read and write that file. The habits note stays where it is. This module does not read it
 //! and does not import it.
 //!
 //! A current streak is a run of consecutive days ending on the reference day,
@@ -103,6 +103,29 @@ pub struct HabitHistory {
     pub habit: String,
     pub completions: Vec<HabitCompletion>,
 }
+
+/// Query for one habit's due days.
+#[derive(Debug, Default, Deserialize)]
+pub struct HabitDueQuery {
+    /// Display name. Matching ignores ASCII case.
+    pub habit: Option<String>,
+    /// Inclusive `YYYY-MM-DD` start.
+    pub from: Option<String>,
+    /// Inclusive `YYYY-MM-DD` end.
+    pub to: Option<String>,
+}
+
+/// Due days for one habit, oldest date first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HabitDueDays {
+    pub habit: String,
+    pub from: String,
+    pub to: String,
+    pub due: Vec<String>,
+}
+
+/// Inclusive span of a 366-day window, including a leap day.
+const MAX_DUE_SPAN_DAYS: i32 = 365;
 
 impl LifeService {
     pub async fn list_habits(&self, reference_date: Option<&str>) -> LifeResult<Vec<HabitStatus>> {
@@ -216,12 +239,55 @@ impl LifeService {
             .map(history_from_row)
             .ok_or_else(|| LifeError::NotFound("habit not found".into()))
     }
+
+    /// Expand the stored recurrence rule into due days inside an inclusive window.
+    ///
+    /// A habit with no rule returns an empty list. An unknown or archived habit
+    /// is not found. Reminder times stay as they are.
+    pub async fn habit_due_days(&self, query: &HabitDueQuery) -> LifeResult<HabitDueDays> {
+        let name = validate_single_line(query.habit.as_deref().unwrap_or(""), "habit name")?;
+        let from = required_ymd(query.from.as_deref(), "from")?;
+        let to = required_ymd(query.to.as_deref(), "to")?;
+        reject_inverted_window(Some(&from), Some(&to))?;
+        reject_wide_due_window(&from, &to)?;
+        self.require_outbox()?
+            .habit_due_days(&name, &from, &to)?
+            .map(due_from_row)
+            .ok_or_else(|| LifeError::NotFound("habit not found".into()))
+    }
 }
 
 fn optional_bound(raw: Option<&str>) -> LifeResult<Option<String>> {
     match raw.map(str::trim).filter(|text| !text.is_empty()) {
         None => Ok(None),
         Some(text) => Ok(Some(parse_ymd(text)?.to_string())),
+    }
+}
+
+fn required_ymd(raw: Option<&str>, field: &str) -> LifeResult<String> {
+    let Some(text) = raw.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Err(LifeError::BadRequest(format!("{field} is required")));
+    };
+    Ok(parse_ymd(text)?.to_string())
+}
+
+fn reject_wide_due_window(from: &str, to: &str) -> LifeResult<()> {
+    let start = parse_ymd(from)?;
+    let end = parse_ymd(to)?;
+    if (end - start).get_days() > MAX_DUE_SPAN_DAYS {
+        return Err(LifeError::BadRequest(
+            "from and to must span at most 366 days".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn due_from_row(row: liberado_outbox::HabitDueRow) -> HabitDueDays {
+    HabitDueDays {
+        habit: row.name,
+        from: row.from,
+        to: row.to,
+        due: row.due,
     }
 }
 

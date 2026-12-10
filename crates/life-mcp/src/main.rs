@@ -337,6 +337,24 @@ impl LifeMcpServer {
     }
 
     #[tool(
+        description = "List due days for one habit through the life API. from and to are inclusive YYYY-MM-DD dates, at most 366 days. A habit with no rule has an empty list. Clock times stay on life_set_habit_reminders."
+    )]
+    async fn life_habit_due_days(
+        &self,
+        habit: String,
+        from: String,
+        to: String,
+    ) -> McpResult<String> {
+        let query = vec![("habit", habit), ("from", from), ("to", to)];
+        let val = self
+            .client
+            .get_json("/api/life/habits/due", &query)
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
         description = "Replace a habit's recurrence rule through the life API. interval is an integer >= 1. unit is day, week, month, or year. weekdays is required for week and forbidden otherwise. end is never, on a local date, or after a count. Clock times stay on life_set_habit_reminders."
     )]
     async fn life_set_habit_recurrence(
@@ -530,6 +548,7 @@ mod tests {
             "life_list_habits",
             "life_checkin_habit",
             "life_habit_history",
+            "life_habit_due_days",
             "life_archive_habit",
             "life_set_habit_reminders",
             "life_set_habit_recurrence",
@@ -631,6 +650,39 @@ mod tests {
             .unwrap();
         let cleared_body: Value = serde_json::from_str(cleared.first_text().unwrap()).unwrap();
         assert!(cleared_body["recurrence"].is_null());
+    }
+
+    #[tokio::test]
+    async fn due_tool_calls_the_life_route() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/life/habits/due"))
+            .and(query_param("habit", "Walk"))
+            .and(query_param("from", "2026-12-01"))
+            .and(query_param("to", "2026-12-20"))
+            .and(header("authorization", "Bearer test-life-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "habit": "Walk",
+                "from": "2026-12-01",
+                "to": "2026-12-20",
+                "due": ["2026-12-04", "2026-12-14"]
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+
+        let client = LifeClient::new(mock.uri(), Some("test-life-token".into())).unwrap();
+        let mcp = McpTestClient::new(LifeMcpServer::from_client(client));
+        let res = mcp
+            .call_tool(
+                "life_habit_due_days",
+                json!({ "habit": "Walk", "from": "2026-12-01", "to": "2026-12-20" }),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
+        assert_eq!(body["habit"], "Walk");
+        assert_eq!(body["due"][0], "2026-12-04");
     }
 
     #[test]

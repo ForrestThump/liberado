@@ -15,8 +15,9 @@ use liberado_common::WriteProvenance;
 use liberado_life::{
     AppendDailyNoteRequest, ArchiveHabitRequest, ArchiveTaskRequest, CheckinHabitRequest,
     CompleteTaskRequest, CreateEventRequest, CreateReminderRequest, CreateTaskRequest,
-    HabitHistoryQuery, LifeError, LifeService, ListEventsQuery, ListRemindersQuery, ListTasksQuery,
-    ReopenTaskRequest, SetHabitRemindersRequest, SnoozeReminderRequest, SnoozeTaskRequest,
+    HabitDueQuery, HabitHistoryQuery, LifeError, LifeService, ListEventsQuery, ListRemindersQuery,
+    ListTasksQuery, ReopenTaskRequest, SetHabitRemindersRequest, SnoozeReminderRequest,
+    SnoozeTaskRequest,
 };
 use liberado_outbox::{HabitRecurrence, parse_habit_recurrence};
 use serde::Deserialize;
@@ -261,6 +262,20 @@ pub async fn life_habit_history(
     };
     match life.habit_history(&query).await {
         Ok(history) => (StatusCode::OK, Json(history)).into_response(),
+        Err(err) => life_err_response(err),
+    }
+}
+
+pub async fn life_habit_due(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HabitDueQuery>,
+) -> Response {
+    let life = match require_life(&state) {
+        Ok(life) => life,
+        Err(err) => return life_err_response(err),
+    };
+    match life.habit_due_days(&query).await {
+        Ok(due) => (StatusCode::OK, Json(due)).into_response(),
         Err(err) => life_err_response(err),
     }
 }
