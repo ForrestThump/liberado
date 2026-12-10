@@ -5,7 +5,7 @@ authority: normative
 domain: ci
 canonical_for: local-readiness
 open_items: false
-last_verified: 2026-11-28
+last_verified: 2026-12-09
 ---
 
 # Local readiness
@@ -126,6 +126,29 @@ so the default product graph stays slim. Operator recipes pass the feature expli
 
 Invoking `liberado ci unwraps` / `unwraps-ratchet` without `--features ci-unwraps` returns an error that
 points at those just recipes. See also [slim-build.md](slim-build.md) for the feature fence.
+
+## Live E2E evidence and the WebUI gate
+
+`just e2e` boots a real `liberado serve` child process against a temporary vault, a temporary
+`liberado.db`, a local mock OpenAI-compatible provider, and the real stdio MCP binaries. Every
+test writes durable evidence under `.liberado/e2e/<run-id>/<test>/`, so a green run and a red
+run both leave a record. `LIBERADO_E2E_ARTIFACT_DIR` moves that root; `.liberado/` is
+gitignored, so evidence never dirties the readiness receipt.
+
+Each test directory holds `report.json` (schema 1: status, phases with durations, the WebUI
+outcome, and the evidence file list), `summary.md` (the same run in one page), and the evidence
+itself: the daemon log, the generated `topology.toml` and `policy.toml`, the vault and data
+directories as the daemon left them, the recorded mock-LLM traffic, and — when the headless
+phase ran — WebUI screenshots plus `smoke-report.json`. A phase that panics is recorded as
+`failed` with its name, because the report is written when the test value drops.
+
+The headless WebUI phase needs the release bundle (`dx build -r -p liberado-webui --web`) and
+Chrome or Edge. Without them `just e2e` skips it, prints a warning, and records
+`webui.status = "skipped"` with the reason. `just e2e-webui` sets
+`LIBERADO_E2E_REQUIRE_WEBUI=1`, which turns that skip into a failure. The `webui` job in
+GitHub Actions builds the bundle, resolves Chrome, runs the live E2E with that flag, and uploads
+the artifact; a missing bundle, a missing browser, or a broken UI fails the job, and
+`deploy-image` waits for it.
 
 ## Operator recipes
 

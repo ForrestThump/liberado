@@ -50,7 +50,19 @@ test-t1:
 # Hermetic live E2E against a real `liberado` daemon, temp vault, temp `liberado.db`,
 # local mock OpenAI provider, real stdio MCPs (`chat-search` + `life`), HTTP `/mcp/life`,
 # and headless WebUI when built.
+#
+# Evidence lands in `.liberado/e2e/<run-id>/<test>/` (`report.json`, `summary.md`, daemon log,
+# config, vault, data, mock-LLM traffic, WebUI screenshots). `LIBERADO_E2E_ARTIFACT_DIR`
+# moves that root. The headless WebUI phase is skipped — loudly, and recorded as skipped —
+# when the release bundle or Chrome is absent.
 e2e:
+    cargo build --locked --bin liberado --bin liberado-chat-search-mcp --bin liberado-life-mcp
+    cargo test --locked -p liberado-cli --test live_e2e -- --nocapture
+
+# The same live E2E with the headless WebUI phase mandatory: a missing release bundle or a
+# missing Chrome fails the run instead of skipping. This is the gate CI enforces.
+[env('LIBERADO_E2E_REQUIRE_WEBUI', '1')]
+e2e-webui:
     cargo build --locked --bin liberado --bin liberado-chat-search-mcp --bin liberado-life-mcp
     cargo test --locked -p liberado-cli --test live_e2e -- --nocapture
 

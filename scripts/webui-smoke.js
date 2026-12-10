@@ -8,6 +8,9 @@
  * Usage:
  *   node scripts/webui-smoke.js [--bundle <path>] [--chrome <path>]
  *   node scripts/webui-smoke.js --live-origin http://127.0.0.1:<port> --token <human-token> [--chrome <path>]
+ *
+ * `--artifact-dir <path>` makes the run write screenshots and `smoke-report.json` into <path>.
+ * Without it the script behaves exactly as before and writes nothing.
  */
 
 const http = require('node:http');
@@ -62,6 +65,50 @@ const BUNDLE = path.resolve(
   opt('--bundle', path.join(ROOT, 'target/dx/liberado-webui/release/web/public')),
 );
 const CHROME = opt('--chrome', defaultChromePath());
+// Optional evidence sink. The live E2E harness passes one so a green run and a red run both
+// leave screenshots and a machine-readable smoke report behind.
+const ARTIFACT_DIR = opt('--artifact-dir', null);
+
+async function captureShot(cdp, name) {
+  if (!ARTIFACT_DIR) {
+    return;
+  }
+  try {
+    fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
+    // A dead Chrome never answers a pending CDP call, so the shot must not be able to hang the run.
+    const shot = await Promise.race([
+      cdp.send('Page.captureScreenshot', { format: 'png' }),
+      sleep(5000).then(() => {
+        throw new Error('screenshot timed out');
+      }),
+    ]);
+    fs.writeFileSync(path.join(ARTIFACT_DIR, `${name}.png`), Buffer.from(shot.data, 'base64'));
+  } catch (err) {
+    console.log(`screenshot ${name} skipped: ${err.message}`);
+  }
+}
+
+function writeSmokeReport(extra) {
+  if (!ARTIFACT_DIR) {
+    return;
+  }
+  try {
+    fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
+    const report = {
+      ok: failures.length === 0 && !extra.error,
+      failures,
+      consoleErrors,
+      notFoundUrls,
+      ...extra,
+    };
+    fs.writeFileSync(
+      path.join(ARTIFACT_DIR, 'smoke-report.json'),
+      JSON.stringify(report, null, 2),
+    );
+  } catch (err) {
+    console.log(`smoke report skipped: ${err.message}`);
+  }
+}
 const VAPID_PUBLIC =
   'BEl62iUYgUihx49k1uTU32m-Yo3e_hQpQ5YkN8jS8M8r9s6k1uTU32m-Yo3e_hQpQ5YkN8jS8M8';
 
@@ -2393,7 +2440,16 @@ async function runLiveAuthLoginPhase(cdp, token) {
 
 async function runLiveScenario(origin, debugPort, token, waitOpts) {
   const cdp = await connectCdp(debugPort, origin, waitOpts);
+  try {
+    await runLiveScenarioBody(cdp, origin, token);
+  } finally {
+    // A throw still leaves the last screen the daemon rendered.
+    await captureShot(cdp, 'zz-last-state');
+    cdp.close();
+  }
+}
 
+async function runLiveScenarioBody(cdp, origin, token) {
   cdp.onEvent((msg) => {
     if (msg.method === 'Network.responseReceived') {
       const status = msg.params.response.status;
@@ -2437,6 +2493,7 @@ async function runLiveScenario(origin, debugPort, token, waitOpts) {
   await ensureNotificationsGranted(cdp, origin);
 
   await runLiveAuthLoginPhase(cdp, token);
+  await captureShot(cdp, '01-home-after-login');
 
   await openNotificationsFromHome(cdp);
   await assertNotificationsLayout(cdp);
@@ -2476,6 +2533,7 @@ async function runLiveScenario(origin, debugPort, token, waitOpts) {
   );
   await assertNotificationsPill(cdp, 'On');
   await assertNoNotificationsError(cdp, 'live notifications flow');
+  await captureShot(cdp, '02-notifications-push-on');
 
   await clickAssert(
     cdp,
@@ -2547,7 +2605,7 @@ async function runLiveScenario(origin, debugPort, token, waitOpts) {
     fail('panic banner appeared during live daemon WebUI flow');
   }
 
-  cdp.close();
+  await captureShot(cdp, '03-project-created');
 }
 
 function reportNotFoundUrls() {
@@ -2604,7 +2662,19 @@ async function main() {
       return;
     }
     active.chrome.kill('SIGKILL');
-    fs.rmSync(active.userDataDir, { recursive: true, force: true });
+    // Windows keeps handles on a just-killed browser profile, so the default no-retry rmSync
+    // throws EPERM. Retrying handles the race; the catch keeps cleanup from turning a green
+    // run red over a leftover temp directory.
+    try {
+      fs.rmSync(active.userDataDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
+    } catch (err) {
+      console.log(`chrome profile cleanup skipped: ${err.message}`);
+    }
     active = null;
   };
   const cleanup = () => {
@@ -2616,6 +2686,7 @@ async function main() {
   process.on('exit', cleanup);
   process.on('SIGINT', () => process.exit(1));
 
+  let scenarioError = null;
   try {
     await retryChromeStartup(async () => {
       stopChrome();
@@ -2643,11 +2714,21 @@ async function main() {
         await runScenario(origin, debugPort, stubState, waitOpts);
       }
     });
+  } catch (err) {
+    scenarioError = String(err && err.message ? err.message : err);
+    throw err;
   } finally {
     cleanup();
+    // The report must exist for a run that threw, not only for a run that finished.
+    reportNotFoundUrls();
+    writeSmokeReport({
+      mode: live ? 'live' : 'stubbed',
+      origin,
+      chrome: CHROME,
+      bundle: BUNDLE,
+      error: scenarioError,
+    });
   }
-
-  reportNotFoundUrls();
 
   if (consoleErrors.length) {
     console.log('console errors (non-fatal unless wasm-bindgen):');
