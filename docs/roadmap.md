@@ -679,7 +679,7 @@ machine can decide safely.
 - `main` is the released branch. It changes only when the owner promotes `develop`.
 - `develop` is the integration branch. Agent pull requests target `develop`. After each promotion, `develop` takes `main` back in, so it never lags the released branch for long.
 - Branch from `develop` by default. Branch from `main` only for a change that must ship before the integration branch is promoted.
-- The gates measure a change against the branch it descends from: `origin/develop` while `origin/develop` is in the branch's history and is not yet contained in `origin/main`, and `origin/main` otherwise. `--base <rev>` still overrides it. See [`local-readiness.md`](spec/reference/local-readiness.md).
+- The gates measure a change against the branch it descends from: `origin/develop` when the merge-base of `HEAD` and `origin/develop` is not already contained in `origin/main`, and `origin/main` otherwise. A later commit on `develop` does not change that, and the scored revision is that merge-base. `--base <rev>` still overrides it. See [`local-readiness.md`](spec/reference/local-readiness.md).
 - A push to `develop` runs the full matrix — Linux, Windows, coding pack, WebUI, CRAP, docs — and publishes a `ghcr.io/forrestthump/liberado:develop` image, so the branch can be deployed and exercised as a whole.
 - **The develop merge gate:** green required checks, plus one formal GitHub pull-request review from a reviewer that is not the author. Any system that posts a real review with a capable model satisfies it. Liberado's own shepherd or cold-review flow is one option, not a requirement.
 - The author never approves their own pull request.

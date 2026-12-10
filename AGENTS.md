@@ -59,8 +59,10 @@ something rather than being in the way.
 `main` is the released branch. `develop` is the integration branch, and agent pull requests target
 it. Branch from `develop` unless the change must ship before the next promotion.
 
-- The gates measure a change against the branch it descends from: `origin/develop` while it is in
-  your history and is not yet contained in `origin/main`, otherwise `origin/main`.
+- The gates measure a change against the branch it descends from: `origin/develop` when the
+  merge-base of `HEAD` and `origin/develop` is not already contained in `origin/main`, otherwise
+  `origin/main`. A later commit on `develop` does not change that, and the scored revision is that
+  merge-base.
 - A push to `develop` runs the full matrix and publishes a `liberado:develop` image, so the branch
   can be deployed and exercised as a whole.
 - **Merge gate for `develop`:** green required checks plus one formal GitHub pull-request review
