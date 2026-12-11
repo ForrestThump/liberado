@@ -66,7 +66,7 @@ impl World {
     }
 
     fn rows(&self) -> TaskRows {
-        TaskRows::read(Some(&self.outbox)).unwrap()
+        TaskRows::read(Some(&self.outbox), self.vault.path()).unwrap()
     }
 
     fn digest(&self) -> String {
@@ -372,4 +372,89 @@ fn a_read_under_its_limit_does_not_log() {
 
     let text = logs.text();
     assert!(!text.contains("may be missing"), "{text}");
+}
+
+/// A row that stands in a note the vault no longer holds is reported.
+///
+/// The note was renamed, moved or deleted. Its line lost the `#task` tag in
+/// the import, so it leaves all three surfaces with nothing to show for it.
+#[test]
+fn a_row_of_a_note_the_vault_no_longer_holds_is_reported() {
+    let world = World::new();
+    world.write("Home.md", IMPORTED);
+    world.import(&stable_row("Tasks/Moved.md", IMPORTED, "lib-aabbccdd"));
+
+    let logs = Capture::arm();
+    TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
+
+    let text = logs.text();
+    assert!(text.contains("no longer holds"), "{text}");
+    assert!(text.contains("Tasks/Moved.md"), "{text}");
+}
+
+/// A row whose note is in the vault is not reported.
+#[test]
+fn a_row_of_a_note_the_vault_holds_is_not_reported() {
+    let world = World::new();
+    world.write("Home.md", IMPORTED);
+    world.import(&stable_row("Home.md", IMPORTED, "lib-aabbccdd"));
+
+    let logs = Capture::arm();
+    TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
+
+    let text = logs.text();
+    assert!(!text.contains("no longer holds"), "{text}");
+}
+
+/// An archived row is not read, so its line is not a task.
+///
+/// A done row keeps its line as a closed task. An archived row leaves no row
+/// behind, so the line that lost its tag is not a task at all.
+#[test]
+fn an_archived_row_leaves_its_line_out() {
+    let world = World::new();
+    world.write_tasks_data();
+    world.write("Home.md", IMPORTED);
+    world.import(&stable_row("Home.md", IMPORTED, "lib-aabbccdd"));
+    assert!(
+        world
+            .outbox
+            .archive_task("lib-aabbccdd", at(), "test")
+            .unwrap()
+    );
+
+    let message = world.digest();
+    assert!(!message.contains("Pay water"), "{message}");
+}
+
+/// A second line with the same description stands on the same row.
+///
+/// The text key is the description of the line, not the line. This is a known
+/// limit of the read: the import compares the fields of the row with the line
+/// before it trusts the key, and this read does not.
+#[test]
+fn a_second_line_with_the_same_text_stands_on_the_same_row() {
+    let world = World::new();
+    world.write_tasks_data();
+    let imported = "- [ ] Pay water 📅 2026-12-01";
+    world.write("Home.md", &format!("{imported}\n- [ ] Pay water\n"));
+    world.import(&text_row("Home.md", imported, "line-00000001"));
+
+    let message = world.digest();
+    assert_eq!(message.matches("Pay water").count(), 2, "{message}");
+}
+
+/// A done row closes a second line with the same description.
+#[test]
+fn a_done_row_closes_a_second_line_with_the_same_text() {
+    let world = World::new();
+    world.write_tasks_data();
+    let imported = "- [ ] Pay water 📅 2026-12-01";
+    world.write("Home.md", &format!("{imported}\n- [ ] Pay water\n"));
+    let mut row = text_row("Home.md", imported, "line-00000001");
+    row.status = STATUS_DONE.into();
+    world.import(&row);
+
+    let message = world.digest();
+    assert!(!message.contains("Pay water"), "{message}");
 }

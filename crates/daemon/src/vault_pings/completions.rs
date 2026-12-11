@@ -53,7 +53,7 @@ pub(crate) fn record_task_completions(
         return Ok(());
     }
     let config = load_tasks_config(root);
-    let rows = TaskRows::read(Some(outbox))?;
+    let rows = TaskRows::read_or_default(Some(outbox), root);
     let detected = detected_utc(&tick.zone, tick.now);
     for (path, text) in markdown_notes(root) {
         let note = NoteTasks::new(&config, &rows, &path);

@@ -15,8 +15,21 @@
 //! block id of the line, or the text key the import stored for a line that
 //! has no block id. An Obsidian edit that changes the text of such a line
 //! breaks the link. The roadmap defers that rule to a later row.
+//!
+//! Three limits follow from that identity, and each one hides a line:
+//!
+//! - A row is read by the note path the import stored. A note that was
+//!   renamed, moved or deleted leaves its rows behind, and the read logs how
+//!   many rows stand in a note the vault no longer holds.
+//! - The text key is the description of the line, not the line. A second line
+//!   in the same note with the same description stands on the same row, and a
+//!   done row closes it. The import compares the fields of the row with the
+//!   line before it trusts the key; this read does not.
+//! - An archived row is not read, so the line of an archived row is not a
+//!   task.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use liberado_outbox::{Outbox, STATUS_DONE, TaskListQuery, TaskRecord, task_identity_key};
 use turbovault_core::TaskItem;
@@ -67,8 +80,28 @@ impl TaskRows {
     /// Read every task row from the database.
     ///
     /// No database means no rows. The vault walk then decides alone.
-    pub(crate) fn read(outbox: Option<&Outbox>) -> Result<Self, liberado_outbox::Error> {
-        Self::read_up_to(outbox, ROW_LIMIT)
+    pub(crate) fn read(
+        outbox: Option<&Outbox>,
+        root: &Path,
+    ) -> Result<Self, liberado_outbox::Error> {
+        let rows = Self::read_up_to(outbox, ROW_LIMIT)?;
+        rows.warn_about_notes_the_vault_does_not_hold(root);
+        Ok(rows)
+    }
+
+    /// The rows of the database, or no rows when the read fails.
+    ///
+    /// A read that fails leaves the vault walk alone: the surfaces still read
+    /// the notes, and the lines the import took stay out of that pass. The
+    /// digest, the due reminders and the completion log all fail this way.
+    pub(crate) fn read_or_default(outbox: Option<&Outbox>, root: &Path) -> Self {
+        match Self::read(outbox, root) {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(error = %err, "task rows read failed");
+                Self::default()
+            }
+        }
     }
 
     /// Read at most `limit` rows.
@@ -116,6 +149,35 @@ impl TaskRows {
         } else {
             RowState::Open
         })
+    }
+
+    /// Say how many rows stand in a note the vault no longer holds.
+    ///
+    /// A row is read by the note path the import stored. A note that was
+    /// renamed, moved or deleted leaves its rows behind, and the line that
+    /// lost its `#task` tag then leaves the digest, the due reminders and the
+    /// completion log with nothing to show for it. The read says so, once per
+    /// read, with the notes it found.
+    fn warn_about_notes_the_vault_does_not_hold(&self, root: &Path) {
+        let mut paths: Vec<&str> = Vec::new();
+        let mut rows = 0usize;
+        for (path, note) in &self.notes {
+            if root.join(path).is_file() {
+                continue;
+            }
+            paths.push(path.as_str());
+            rows += note.stable.len() + note.by_text.len();
+        }
+        if paths.is_empty() {
+            return;
+        }
+        paths.sort_unstable();
+        tracing::warn!(
+            notes = paths.len(),
+            rows,
+            paths = %paths.join(", "),
+            "task rows stand in notes the vault no longer holds, so those lines are missing from the digest, the due reminders and the completion log"
+        );
     }
 }
 

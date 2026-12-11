@@ -123,16 +123,19 @@ pub(crate) fn execute_on(
         "git-snapshot" => git_snapshot(root, job),
         "task-ping" => JobEffect::Remind(crate::vault_pings::task_ping_message(
             root,
-            &task_rows(outbox),
+            &crate::vault_pings::TaskRows::read_or_default(outbox, root),
             job.task_limit,
             today,
         )),
         "event-ping" => {
             JobEffect::Remind(crate::vault_pings::event_ping_message(root, today, zone))
         }
-        "vault-reminder-tick" => {
-            vault_reminder_tick_effect(root, tick, &task_rows(outbox), durable)
-        }
+        "vault-reminder-tick" => vault_reminder_tick_effect(
+            root,
+            tick,
+            &crate::vault_pings::TaskRows::read_or_default(outbox, root),
+            durable,
+        ),
         "habit-ping" => match job
             .habit_text
             .as_deref()
@@ -151,20 +154,6 @@ pub(crate) fn execute_on(
             }
         }
         other => JobEffect::Remind(format!("{} has unknown job '{other}'", job.name)),
-    }
-}
-
-/// The task rows of the database.
-///
-/// A read that fails leaves the vault walk alone: the surfaces still read
-/// the notes, and the lines the import took stay out of that pass.
-fn task_rows(outbox: Option<&liberado_outbox::Outbox>) -> crate::vault_pings::TaskRows {
-    match crate::vault_pings::TaskRows::read(outbox) {
-        Ok(rows) => rows,
-        Err(err) => {
-            tracing::warn!(error = %err, "task rows read failed");
-            crate::vault_pings::TaskRows::default()
-        }
     }
 }
 
