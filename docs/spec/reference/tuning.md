@@ -284,9 +284,12 @@ log. Turn it on only after `enabled` is already true.
 
 A task or event also needs its own `#remind` tag, or `remind` / `reminder` set to
 `true`, `yes`, `y`, `1`, or `on`, before the tick *sends* it. The completion log does not
-use that marker. It logs every task the Obsidian Tasks global filter accepts, checked in
-Obsidian or marked Done in Liberado. A task the filter rejects is not logged. Notes under
-dot directories, `.trash`, `00 - Meta`, `Legal`, and `proposals` are not read.
+use that marker. It logs every task line, checked in Obsidian or marked Done in Liberado.
+A line is a task when a task row in `liberado.db` stands for it, or when the Obsidian Tasks
+global filter accepts it. The one-time import stores that row and then drops the `#task`
+tag from the line, so the filter no longer sees such a line. A line that is neither is not
+logged. Notes under dot directories, `.trash`, `00 - Meta`, `Legal`, and `proposals` are
+not read.
 
 The clock on a logged row is one of three precisions:
 
@@ -325,9 +328,9 @@ A task or event also needs its own `#remind` tag, or `remind` / `reminder` set t
 `true`, `yes`, `y`, `1`, or `on`. The rightmost marker wins. The tick matches a clock
 time in `topology.timezone`. A date with no time stays on `task-ping`. A habit such as
 tuesday-trash can retire once the vault task carries `#remind`.
-Task reminders use the same TurboVault `parse_tasks` + Obsidian Tasks global filter
-path as `task-ping`, so a remind-marked line without the required global-filter tag
-does not fire.
+Task reminders use the same TurboVault `parse_tasks` path as `task-ping`, and the same rule
+decides what is a task: a task row in `liberado.db` stands for the line, or the Obsidian
+Tasks global filter accepts it. A remind-marked line that is neither does not fire.
 
 `[reminders]` in `tuning.toml` controls the outbox worker: `once_within` (default `6h`) for cron
 catch-up on mechanical jobs, `max_attempts`, `max_catchup_per_boot`, and `channels.telegram.mode`

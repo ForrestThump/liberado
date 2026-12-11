@@ -407,8 +407,11 @@ sits inside another task is a child of it. The rules follow the Obsidian Tasks
 plugin:
 
 - The parent of a task is the closest task that holds it.
-- Plain bullets, and checkboxes the global filter rejects, are skipped on the
-  way up to that parent.
+- Plain bullets, and checkboxes that are not tasks, are skipped on the way up
+  to that parent. A checkbox is a task when a task row in `liberado.db` stands
+  for its line, or when the global filter accepts it. The one-time import
+  stores that row and then drops the `#task` tag from the line, so the filter
+  no longer sees such a line.
 - A heading ends the nesting, at every level, even when the heading is
   indented. So does a line that is not a list item, at an indent of its own or
   less.
@@ -495,8 +498,11 @@ completions = false  # task-completion log; default false
 
 `completions` writes one row to `liberado.db` each time a vault task goes from open to
 done. It stays off until you set it true, and the master switch must also be on. The tick
-logs every task the Obsidian Tasks global filter accepts, not only `#remind` lines. A task
-the filter rejects is ignored. The same folders are skipped as `task-ping`.
+logs every task line, not only `#remind` lines. A line is a task when a task row in
+`liberado.db` stands for it, or when the Obsidian Tasks global filter accepts it. The
+one-time import stores that row and then drops the `#task` tag from the line, so the
+filter no longer sees such a line. A line that is neither is ignored. The same folders are
+skipped as `task-ping`.
 
 The time on a row has three precisions:
 
@@ -535,8 +541,9 @@ the body. A task fires when local time matches the first anchor that is present:
 does not fire in the tick. The morning digest lists those. An event fires when it has
 `startTime` (a recurring note uses the same weekday expansion as `event-ping`) and
 local time matches that clock on the occurrence date. All-day notes do not fire here.
-Task parsing and filtering use the same TurboVault `parse_tasks` + Obsidian Tasks global filter
-path as `task-ping`, so a remind-marked line without the required global-filter tag does not fire.
+Task parsing uses the same TurboVault `parse_tasks` path as `task-ping`, and the same rule
+decides what is a task: a task row in `liberado.db` stands for the line, or the Obsidian
+Tasks global filter accepts it. A remind-marked line that is neither does not fire.
 
 The schedule is one UTC minute, for example `0 * * * * *`, with `deliver = false`.
 The daemon records fired minutes in `vault-reminder-fires.json` under the data dir,

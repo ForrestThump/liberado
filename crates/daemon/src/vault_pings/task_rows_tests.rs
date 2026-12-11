@@ -8,6 +8,7 @@
 use jiff::civil::{Date, DateTime};
 use liberado_common::UtcStamp;
 use liberado_config::VaultRemindersConfig;
+use liberado_notify::log_capture::Capture;
 use liberado_outbox::{
     Outbox, STATUS_DONE, STATUS_OPEN, TaskCompletion, TaskImportOutcome, TaskWrite, content_id,
     strip_task_metadata, task_identity_key, task_key,
@@ -340,4 +341,35 @@ fn a_row_with_another_id_does_not_stand_for_the_line() {
 
     let message = world.digest();
     assert!(!message.contains("Pay water"), "{message}");
+}
+
+/// A read that returns its limit says so. A missing row hides its line from
+/// all three surfaces, so the pass must not be silent about it.
+#[test]
+fn a_read_that_returns_its_limit_logs_that_rows_may_be_missing() {
+    let world = World::new();
+    let one = "- [ ] Pay water 📅 2026-12-01 ^lib-aaaaaaaa";
+    let two = "- [ ] Call dentist 📅 2026-12-01 ^lib-bbbbbbbb";
+    world.import(&stable_row("Home.md", one, "lib-aaaaaaaa"));
+    world.import(&stable_row("Home.md", two, "lib-bbbbbbbb"));
+
+    let logs = Capture::arm();
+    TaskRows::read_up_to(Some(&world.outbox), 2).unwrap();
+
+    let text = logs.text();
+    assert!(text.contains("may be missing"), "{text}");
+}
+
+/// A read that stays under its limit says nothing.
+#[test]
+fn a_read_under_its_limit_does_not_log() {
+    let world = World::new();
+    let one = "- [ ] Pay water 📅 2026-12-01 ^lib-aaaaaaaa";
+    world.import(&stable_row("Home.md", one, "lib-aaaaaaaa"));
+
+    let logs = Capture::arm();
+    TaskRows::read_up_to(Some(&world.outbox), 5).unwrap();
+
+    let text = logs.text();
+    assert!(!text.contains("may be missing"), "{text}");
 }

@@ -23,6 +23,9 @@ use turbovault_core::TaskItem;
 use turbovault_plugin_tasks::TasksConfig;
 
 /// The most rows one read returns.
+///
+/// The read orders rows by due date, so a read that stops here leaves out the
+/// rows with no due date first. The read logs that it stopped.
 const ROW_LIMIT: u32 = 10_000;
 
 /// What the surfaces read for one task line.
@@ -65,14 +68,30 @@ impl TaskRows {
     ///
     /// No database means no rows. The vault walk then decides alone.
     pub(crate) fn read(outbox: Option<&Outbox>) -> Result<Self, liberado_outbox::Error> {
+        Self::read_up_to(outbox, ROW_LIMIT)
+    }
+
+    /// Read at most `limit` rows.
+    ///
+    /// A read that returns its limit may hold fewer rows than the database
+    /// does. A missing row hides its line from the digest, the due reminders
+    /// and the completion log, because the import dropped the `#task` tag
+    /// from that line, so the read says so in the log.
+    fn read_up_to(outbox: Option<&Outbox>, limit: u32) -> Result<Self, liberado_outbox::Error> {
         let Some(outbox) = outbox else {
             return Ok(Self::default());
         };
         let rows = outbox.list_tasks(&TaskListQuery {
             status: None,
             note_path: None,
-            limit: ROW_LIMIT,
+            limit,
         })?;
+        if rows.len() as u64 >= u64::from(limit) {
+            tracing::warn!(
+                limit,
+                "the task row read returned its limit, so some imported task lines may be missing from the digest, the due reminders and the completion log"
+            );
+        }
         Ok(Self::from_rows(rows))
     }
 
