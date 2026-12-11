@@ -1,6 +1,7 @@
 use jiff::civil::Date;
 
 use super::task_ping_message;
+use super::task_rows::TaskRows;
 
 fn day(year: i32, month: u32, date: u32) -> Date {
     Date::new(
@@ -51,7 +52,7 @@ fn task_ping_applies_the_tasks_global_filter_and_open_status() {
 ",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(message.contains("call clinic"), "{message}");
     assert!(message.contains("draft note"), "{message}");
     assert!(message.contains("in progress"), "{message}");
@@ -89,7 +90,7 @@ fn cnh_copies_without_task_tag_do_not_show_in_digest() {
         "- [ ] Pay electric bill #task 📅 2026-10-01\n",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(
         !message.contains("CNH retirement account rollover"),
         "{message}"
@@ -110,7 +111,7 @@ fn missing_tasks_data_json_means_no_global_filter() {
 ",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(message.contains("first open"), "{message}");
     assert!(message.contains("second open"), "{message}");
     assert!(!message.contains("cancelled"), "{message}");
@@ -133,7 +134,7 @@ fn future_start_stays_hidden_and_due_clock_stays_visible() {
 ",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(
         message.contains("due 2026-09-28 at 14:00 (today)"),
         "{message}"
@@ -163,7 +164,7 @@ fn task_ping_applies_the_global_filter_to_the_raw_task_line() {
 ",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(message.contains("Buy new eyeglasses"), "{message}");
     assert!(!message.contains("force copy"), "{message}");
     assert!(!message.contains("plural copy"), "{message}");
@@ -188,7 +189,7 @@ fn task_ping_lists_a_nested_task_on_its_own() {
 ",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(message.contains("1. parent task —"), "{message}");
     assert!(message.contains("2. nested task —"), "{message}");
 }
@@ -213,7 +214,7 @@ fn task_ping_keeps_a_nested_note_out_of_the_task_above_it() {
 ",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(message.contains("1. parent task —"), "{message}");
     assert!(
         !message.contains("prescription is somewhere in the house"),
@@ -240,7 +241,7 @@ fn task_ping_shows_every_time_the_parser_finds() {
 ",
     );
 
-    let message = task_ping_message(root.path(), 10, today());
+    let message = task_ping_message(root.path(), &TaskRows::default(), 10, today());
     assert!(
         message.contains("clinic — due 2026-09-28 at 09:00 (today)"),
         "{message}"

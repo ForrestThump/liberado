@@ -5,6 +5,11 @@
 //! and writes one log row per real checkoff. The first sighting of a note only
 //! seeds the snapshot. Unchanged notes are skipped by content hash.
 //!
+//! A line the task import took is counted too: the import drops the `#task`
+//! tag from that line, so the global filter alone would not see it. The row
+//! in `liberado.db` says the line is a task; the line itself says whether it
+//! is open.
+//!
 //! The log is not the task record. This pass does not write `tasks` or
 //! `task_events`. An edit in Obsidian does not change a task row.
 
@@ -17,7 +22,6 @@ use jiff::tz::TimeZone;
 use turbovault_core::{TaskItem, TaskStatus};
 
 use liberado_common::UtcStamp;
-use turbovault_plugin_tasks::TasksConfig;
 
 use liberado_outbox::{
     CompletionDraft, Outbox, SnapshotChange, TaskCounts, VoidDraft, content_fingerprint,
@@ -26,7 +30,8 @@ use liberado_outbox::{
 
 use super::date::date_from_display;
 use super::local_time::{parse_zone, resolve_local};
-use super::tasks::{load_tasks_config, parse_tasks_for_jobs};
+use super::task_rows::{NoteTasks, TaskRows, TaskState};
+use super::tasks::{load_tasks_config, parse_tasks_for_jobs, source_line};
 use super::tick::ReminderTick;
 use super::walk::markdown_notes;
 
@@ -48,9 +53,11 @@ pub(crate) fn record_task_completions(
         return Ok(());
     }
     let config = load_tasks_config(root);
+    let rows = TaskRows::read(Some(outbox))?;
     let detected = detected_utc(&tick.zone, tick.now);
     for (path, text) in markdown_notes(root) {
-        record_note(outbox, &path, &text, &config, detected, &tick.zone)?;
+        let note = NoteTasks::new(&config, &rows, &path);
+        record_note(outbox, &text, &note, detected, &tick.zone)?;
     }
     Ok(())
 }
@@ -61,17 +68,17 @@ fn logging_enabled(settings: &liberado_config::VaultRemindersConfig) -> bool {
 
 fn record_note(
     outbox: &Outbox,
-    path: &str,
     text: &str,
-    config: &TasksConfig,
+    note: &NoteTasks,
     detected_at: UtcStamp,
     zone: &str,
 ) -> Result<(), liberado_outbox::Error> {
+    let path = note.path();
     let fingerprint = content_fingerprint(text);
     if outbox.same_fingerprint(path, &fingerprint)? {
         return Ok(());
     }
-    let observed = observe_note(text, config);
+    let observed = observe_note(text, note);
     let now = counts_of(&observed);
     let prev = outbox.snapshot_counts(path)?;
     let changes = diff_snapshot(&prev, &now);
@@ -87,12 +94,14 @@ fn record_note(
     })
 }
 
-fn observe_note(text: &str, config: &TasksConfig) -> BTreeMap<String, Observation> {
+fn observe_note(text: &str, note: &NoteTasks) -> BTreeMap<String, Observation> {
     let mut counts = BTreeMap::new();
     for task in parse_tasks_for_jobs(text) {
-        if config.accepts(&task) {
-            note_task(&mut counts, text, &task);
+        let line = source_line(text, task.position.line);
+        if note.state(line, &task) == TaskState::NotATask {
+            continue;
         }
+        note_task(&mut counts, text, &task);
     }
     counts
 }
@@ -147,13 +156,6 @@ fn identity_for(text: &str, task: &TaskItem) -> Option<String> {
     } else {
         Some(collapsed)
     }
-}
-
-fn source_line(text: &str, line_number: usize) -> &str {
-    if line_number == 0 {
-        return "";
-    }
-    text.lines().nth(line_number - 1).unwrap_or("")
 }
 
 fn counts_of(observed: &BTreeMap<String, Observation>) -> BTreeMap<String, TaskCounts> {

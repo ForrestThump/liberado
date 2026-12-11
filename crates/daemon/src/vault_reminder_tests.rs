@@ -9,6 +9,7 @@ use liberado_config::VaultRemindersConfig;
 use liberado_notify::{Notifier, NotifyError};
 
 use super::super::remind::remind_opt_in;
+use super::super::task_rows::TaskRows;
 use super::{ReminderTick, reminder_message};
 use crate::types::{Daemon, ReactionOutcome};
 
@@ -41,6 +42,7 @@ fn run(root: &Path, now: DateTime, settings: VaultRemindersConfig, state: &Path)
             state_path: state.to_path_buf(),
             zone: "UTC".into(),
         },
+        &TaskRows::default(),
     )
 }
 

@@ -9,6 +9,7 @@ use std::path::Path;
 use jiff::civil::Date;
 
 use super::task_ping_message;
+use super::task_rows::{NoteTasks, TaskRows};
 use super::task_tree::build_task_tree;
 use super::tasks::{OpenTask, collect_tasks, parse_tasks_for_jobs};
 use turbovault_plugin_tasks::TasksConfig;
@@ -49,11 +50,16 @@ fn digest_of(body: &str) -> String {
     let root = tempfile::tempdir().unwrap();
     write_tasks_data(root.path(), TASKS_DATA);
     write_note(root.path(), "Tasks/Home.md", body);
-    task_ping_message(root.path(), 10, today())
+    task_ping_message(root.path(), &TaskRows::default(), 10, today())
 }
 
 fn tasks_config() -> TasksConfig {
     TasksConfig::from_obsidian_data(TASKS_DATA.as_bytes()).expect("tasks config")
+}
+
+/// The rule one note is read by, with no task rows.
+fn note_tasks<'a>(config: &'a TasksConfig, rows: &'a TaskRows) -> NoteTasks<'a> {
+    NoteTasks::new(config, rows, "Tasks/Home.md")
 }
 
 /// The open task with that text.
@@ -335,12 +341,15 @@ Reply in Liberado when you want one done."
 /// An open task carries the task that holds it, and the tasks it holds.
 #[test]
 fn an_open_task_carries_its_parent_and_its_children() {
-    let note = "\
+    let note_text = "\
 - [ ] Plan trip #task 📅 2026-12-01
     - [ ] Book flights #task 🕘 09:00 📅 2026-11-30
         - [ ] Pick dates #task
 ";
-    let tasks = collect_tasks("Tasks/Home.md", note, today(), &tasks_config());
+    let config = tasks_config();
+    let rows = TaskRows::default();
+    let note = note_tasks(&config, &rows);
+    let tasks = collect_tasks(note_text, today(), &note);
     let trip = task_named(&tasks, "Plan trip");
     let flights = task_named(&tasks, "Book flights");
     let dates = task_named(&tasks, "Pick dates");
@@ -372,15 +381,18 @@ fn an_open_task_carries_its_parent_and_its_children() {
 /// nothing about subtasks.
 #[test]
 fn a_parent_whose_only_child_is_done_shows_no_subtask_count() {
-    let note = "\
+    let note_text = "\
 - [ ] Parent #task
     - [x] Done child #task
 ";
-    let message = digest_of(note);
+    let message = digest_of(note_text);
     assert!(message.contains("1. Parent — Tasks/Home.md"), "{message}");
     assert!(!message.contains("subtask"), "{message}");
 
-    let tasks = collect_tasks("Tasks/Home.md", note, today(), &tasks_config());
+    let config = tasks_config();
+    let rows = TaskRows::default();
+    let note = note_tasks(&config, &rows);
+    let tasks = collect_tasks(note_text, today(), &note);
     let parent = task_named(&tasks, "Parent");
     assert!(parent.children.is_empty());
     assert_eq!(parent.subtasks, 0);
@@ -389,14 +401,16 @@ fn a_parent_whose_only_child_is_done_shows_no_subtask_count() {
 /// The tree holds the parent, the children and the ancestors of every task.
 #[test]
 fn the_tree_holds_the_parent_the_children_and_the_ancestors() {
-    let note = "\
+    let note_text = "\
 - [ ] Grandparent #task
     - [ ] Parent #task
         - [ ] Child #task
 ";
     let config = tasks_config();
-    let parsed = parse_tasks_for_jobs(note);
-    let tree = build_task_tree(note, &parsed, &config);
+    let rows = TaskRows::default();
+    let note = note_tasks(&config, &rows);
+    let parsed = parse_tasks_for_jobs(note_text);
+    let tree = build_task_tree(note_text, &parsed, &note);
 
     let grandparent = tree.index_at_line(1).expect("grandparent");
     let parent = tree.index_at_line(2).expect("parent");
@@ -416,13 +430,15 @@ fn the_tree_holds_the_parent_the_children_and_the_ancestors() {
 /// it. Its open child still names it.
 #[test]
 fn a_done_task_is_part_of_the_structure() {
-    let note = "\
+    let note_text = "\
 - [x] Done parent #task
     - [ ] Open child #task
 ";
     let config = tasks_config();
-    let parsed = parse_tasks_for_jobs(note);
-    let tree = build_task_tree(note, &parsed, &config);
+    let rows = TaskRows::default();
+    let note = note_tasks(&config, &rows);
+    let parsed = parse_tasks_for_jobs(note_text);
+    let tree = build_task_tree(note_text, &parsed, &note);
 
     let parent = tree.index_at_line(1).expect("parent");
     let child = tree.index_at_line(2).expect("child");
@@ -434,7 +450,7 @@ fn a_done_task_is_part_of_the_structure() {
 /// the nesting.
 #[test]
 fn a_paragraph_line_ends_the_nesting() {
-    let note = "\
+    let note_text = "\
 - [ ] Parent #task
 
 A paragraph line.
@@ -442,8 +458,10 @@ A paragraph line.
     - [ ] Child #task
 ";
     let config = tasks_config();
-    let parsed = parse_tasks_for_jobs(note);
-    let tree = build_task_tree(note, &parsed, &config);
+    let rows = TaskRows::default();
+    let note = note_tasks(&config, &rows);
+    let parsed = parse_tasks_for_jobs(note_text);
+    let tree = build_task_tree(note_text, &parsed, &note);
 
     let parent = tree.index_at_line(1).expect("the parent is a task");
     let child = tree.index_at_line(5).expect("the child is a task");

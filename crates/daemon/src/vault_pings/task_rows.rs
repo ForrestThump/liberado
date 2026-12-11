@@ -1,0 +1,175 @@
+//! The task rows of `liberado.db` for the lines the import took.
+//!
+//! The one-time import stores one row per task line and then drops the
+//! `#task` tag from that line. The three daemon surfaces walk the notes and
+//! keep what the Obsidian Tasks global filter accepts, so a line that lost
+//! its tag left the digest, the due reminders and the completion log. This
+//! module reads the rows and answers the question those surfaces ask: does a
+//! row stand for this line?
+//!
+//! The vault stays the source of the line. A row holds no time of day, no
+//! start date and no list structure, so the surfaces read the schedule from
+//! the note. The row says which lines are tasks and whether they are open.
+//!
+//! A row stands for a line while the line carries its identity: the `^lib-`
+//! block id of the line, or the text key the import stored for a line that
+//! has no block id. An Obsidian edit that changes the text of such a line
+//! breaks the link. The roadmap defers that rule to a later row.
+
+use std::collections::HashMap;
+
+use liberado_outbox::{Outbox, STATUS_DONE, TaskListQuery, TaskRecord, task_identity_key};
+use turbovault_core::TaskItem;
+use turbovault_plugin_tasks::TasksConfig;
+
+/// The most rows one read returns.
+const ROW_LIMIT: u32 = 10_000;
+
+/// What the surfaces read for one task line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskState {
+    /// The line is not a task for these surfaces.
+    NotATask,
+    /// The line is a task and it is open.
+    Open,
+    /// The line is a task and it is closed.
+    Closed,
+}
+
+/// What one task row says about its task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowState {
+    /// The task is still open.
+    Open,
+    /// The task is done.
+    Done,
+}
+
+/// The task rows of every note, grouped by the note they belong to.
+#[derive(Debug, Default)]
+pub(crate) struct TaskRows {
+    notes: HashMap<String, NoteRows>,
+}
+
+/// The rows of one note.
+#[derive(Debug, Default)]
+struct NoteRows {
+    /// Rows whose line carries a `^lib-` block id, by that id.
+    stable: HashMap<String, TaskRecord>,
+    /// Rows whose line carries no block id, by the text key of that line.
+    by_text: HashMap<String, TaskRecord>,
+}
+
+impl TaskRows {
+    /// Read every task row from the database.
+    ///
+    /// No database means no rows. The vault walk then decides alone.
+    pub(crate) fn read(outbox: Option<&Outbox>) -> Result<Self, liberado_outbox::Error> {
+        let Some(outbox) = outbox else {
+            return Ok(Self::default());
+        };
+        let rows = outbox.list_tasks(&TaskListQuery {
+            status: None,
+            note_path: None,
+            limit: ROW_LIMIT,
+        })?;
+        Ok(Self::from_rows(rows))
+    }
+
+    fn from_rows(rows: Vec<TaskRecord>) -> Self {
+        let mut notes: HashMap<String, NoteRows> = HashMap::new();
+        for row in rows {
+            let note = notes.entry(row.source_note_path.clone()).or_default();
+            if row.has_stable_id {
+                note.stable.insert(row.id.clone(), row);
+            } else if let Some(key) = row.legacy_text_key.clone() {
+                note.by_text.insert(key, row);
+            }
+        }
+        Self { notes }
+    }
+
+    /// What the row of that line says, when a row stands for it.
+    fn row_state(&self, path: &str, line: &str) -> Option<RowState> {
+        let row = self.notes.get(path)?.row_for(line)?;
+        Some(if row.status == STATUS_DONE {
+            RowState::Done
+        } else {
+            RowState::Open
+        })
+    }
+}
+
+impl NoteRows {
+    /// The row that stands for this line.
+    fn row_for(&self, line: &str) -> Option<&TaskRecord> {
+        if let Some(row) = stable_id(line).and_then(|id| self.stable.get(id)) {
+            return Some(row);
+        }
+        task_identity_key(line).and_then(|key| self.by_text.get(&key))
+    }
+}
+
+/// The rule one note is read by.
+///
+/// The global filter decides for a line the import has not taken. A task row
+/// decides for a line the import took: the import dropped the `#task` tag,
+/// so the filter no longer sees that line.
+pub(crate) struct NoteTasks<'a> {
+    config: &'a TasksConfig,
+    rows: &'a TaskRows,
+    path: &'a str,
+}
+
+impl<'a> NoteTasks<'a> {
+    /// The rule for the note at `path`.
+    pub(crate) fn new(config: &'a TasksConfig, rows: &'a TaskRows, path: &'a str) -> Self {
+        Self { config, rows, path }
+    }
+
+    /// The note the rule reads.
+    pub(crate) fn path(&self) -> &str {
+        self.path
+    }
+
+    /// The text the digest shows for this task.
+    pub(crate) fn display_text(&self, task: &TaskItem) -> String {
+        self.config.display_text(task)
+    }
+
+    /// What the surfaces read for the task on `line`.
+    ///
+    /// A row stands for the line: the row says whether the task is open, and
+    /// the line says whether the checkbox is open. The task is open when both
+    /// are.
+    pub(crate) fn state(&self, line: &str, task: &TaskItem) -> TaskState {
+        match self.rows.row_state(self.path, line) {
+            Some(RowState::Open) => line_state(task),
+            Some(RowState::Done) => TaskState::Closed,
+            None if self.config.accepts(task) => line_state(task),
+            None => TaskState::NotATask,
+        }
+    }
+}
+
+/// The state of a task whose open or closed state the line decides.
+fn line_state(task: &TaskItem) -> TaskState {
+    if task.status.is_open() {
+        TaskState::Open
+    } else {
+        TaskState::Closed
+    }
+}
+
+/// The `lib-` block id of a task line, when it has one.
+///
+/// The import keeps a `^lib-` id and stores it as the row id. The id is the
+/// last token of the line, the same place the importer reads it.
+fn stable_id(line: &str) -> Option<&str> {
+    let token = line.split_whitespace().last()?;
+    token.strip_prefix('^').filter(|id| id.starts_with("lib-"))
+}
+
+#[cfg(test)]
+#[path = "task_rows_tests.rs"]
+mod task_rows_tests;
