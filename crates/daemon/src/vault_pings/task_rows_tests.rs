@@ -343,10 +343,34 @@ fn a_row_with_another_id_does_not_stand_for_the_line() {
     assert!(!message.contains("Pay water"), "{message}");
 }
 
-/// A read that returns its limit says so. A missing row hides its line from
+/// A read that leaves rows out says so. A missing row hides its line from
 /// all three surfaces, so the pass must not be silent about it.
 #[test]
-fn a_read_that_returns_its_limit_logs_that_rows_may_be_missing() {
+fn a_read_that_leaves_rows_out_logs_that_lines_are_missing() {
+    let world = World::new();
+    let one = "- [ ] Pay water 📅 2026-12-01 ^lib-aaaaaaaa";
+    let two = "- [ ] Call dentist 📅 2026-12-01 ^lib-bbbbbbbb";
+    let three = "- [ ] Book flights 📅 2026-12-01 ^lib-cccccccc";
+    world.import(&stable_row("Home.md", one, "lib-aaaaaaaa"));
+    world.import(&stable_row("Home.md", two, "lib-bbbbbbbb"));
+    world.import(&stable_row("Home.md", three, "lib-cccccccc"));
+
+    let logs = Capture::arm();
+    let rows = TaskRows::read_up_to(Some(&world.outbox), 2).unwrap();
+
+    let text = logs.text();
+    assert!(text.contains("left rows out"), "{text}");
+    assert_eq!(
+        rows.notes.get("Home.md").map(|note| note.stable.len()),
+        Some(2),
+        "the read still returns at most its limit"
+    );
+}
+
+/// A database that holds exactly the limit left nothing out, so the read says
+/// nothing.
+#[test]
+fn a_read_at_its_limit_does_not_log() {
     let world = World::new();
     let one = "- [ ] Pay water 📅 2026-12-01 ^lib-aaaaaaaa";
     let two = "- [ ] Call dentist 📅 2026-12-01 ^lib-bbbbbbbb";
@@ -354,10 +378,15 @@ fn a_read_that_returns_its_limit_logs_that_rows_may_be_missing() {
     world.import(&stable_row("Home.md", two, "lib-bbbbbbbb"));
 
     let logs = Capture::arm();
-    TaskRows::read_up_to(Some(&world.outbox), 2).unwrap();
+    let rows = TaskRows::read_up_to(Some(&world.outbox), 2).unwrap();
 
     let text = logs.text();
-    assert!(text.contains("may be missing"), "{text}");
+    assert!(!text.contains("left rows out"), "{text}");
+    assert_eq!(
+        rows.notes.get("Home.md").map(|note| note.stable.len()),
+        Some(2),
+        "both rows are read"
+    );
 }
 
 /// A read that stays under its limit says nothing.
@@ -371,7 +400,7 @@ fn a_read_under_its_limit_does_not_log() {
     TaskRows::read_up_to(Some(&world.outbox), 5).unwrap();
 
     let text = logs.text();
-    assert!(!text.contains("may be missing"), "{text}");
+    assert!(!text.contains("left rows out"), "{text}");
 }
 
 /// A row that stands in a note the vault no longer holds is reported.
@@ -388,8 +417,105 @@ fn a_row_of_a_note_the_vault_no_longer_holds_is_reported() {
     TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
 
     let text = logs.text();
-    assert!(text.contains("no longer holds"), "{text}");
+    assert!(text.contains("does not read"), "{text}");
     assert!(text.contains("Tasks/Moved.md"), "{text}");
+}
+
+/// A row whose note the daemon walker skips is reported.
+///
+/// The import reads `Legal/`, so it gave the line a row and dropped the
+/// `#task` tag from it. The daemon never opens that note, so the line leaves
+/// the digest, the due reminders and the completion log, and nothing but this
+/// log says so.
+#[test]
+fn a_row_of_a_note_the_daemon_skips_is_reported() {
+    let world = World::new();
+    world.write_tasks_data();
+    world.write("Legal/Case.md", IMPORTED);
+    world.import(&stable_row("Legal/Case.md", IMPORTED, "lib-aabbccdd"));
+
+    let logs = Capture::arm();
+    TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
+    let text = logs.text();
+    drop(logs);
+
+    assert!(text.contains("does not read"), "{text}");
+    assert!(text.contains("Legal/Case.md"), "{text}");
+    assert!(
+        !world.digest().contains("Pay water"),
+        "the digest must not read a note the walker skips"
+    );
+}
+
+/// A row whose note path differs only by letter case is reported.
+///
+/// The walker names the note as the filesystem holds it, and a row is looked
+/// up by that same name, so the check and the lookup agree. A filesystem that
+/// ignores case holds the file under one name only, so the row is reported
+/// instead of lost in silence.
+#[test]
+fn a_row_whose_note_path_differs_only_by_case_is_reported() {
+    let world = World::new();
+    world.write_tasks_data();
+    world.write("Tasks/Home.md", IMPORTED);
+    world.import(&stable_row("tasks/home.md", IMPORTED, "lib-aabbccdd"));
+
+    let logs = Capture::arm();
+    TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
+    let text = logs.text();
+    drop(logs);
+
+    assert!(text.contains("does not read"), "{text}");
+    assert!(text.contains("tasks/home.md"), "{text}");
+    assert!(
+        !world.digest().contains("Pay water"),
+        "a row must not stand for a line under another name"
+    );
+}
+
+/// The second read of the same note does not warn again.
+///
+/// A pass reads the rows on every tick, so a note that stays unread would
+/// otherwise warn twice a minute for as long as it stands.
+#[test]
+fn a_second_read_of_the_same_note_does_not_warn_again() {
+    let world = World::new();
+    world.write("Home.md", IMPORTED);
+    world.import(&stable_row("Tasks/Moved.md", IMPORTED, "lib-aabbccdd"));
+
+    let first = Capture::arm();
+    TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
+    let first_text = first.text();
+    drop(first);
+    assert!(first_text.contains("does not read"), "{first_text}");
+
+    let second = Capture::arm();
+    TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
+    let text = second.text();
+    assert!(!text.contains("does not read"), "{text}");
+}
+
+/// The warning names a sample of the notes and says how many it left out.
+#[test]
+fn the_warning_names_a_sample_of_the_notes() {
+    let world = World::new();
+    world.write("Home.md", IMPORTED);
+    for index in 0..12 {
+        let id = format!("lib-{index:08}");
+        let line = format!("- [ ] Task {index} 📅 2026-12-01 ^{id}");
+        world.import(&stable_row(
+            &format!("Notes/Moved{index:02}.md"),
+            &line,
+            &id,
+        ));
+    }
+
+    let logs = Capture::arm();
+    TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
+    let text = logs.text();
+
+    assert!(text.contains("does not read"), "{text}");
+    assert!(text.contains("and 2 more"), "{text}");
 }
 
 /// A row whose note is in the vault is not reported.
@@ -403,7 +529,7 @@ fn a_row_of_a_note_the_vault_holds_is_not_reported() {
     TaskRows::read(Some(&world.outbox), world.vault.path()).unwrap();
 
     let text = logs.text();
-    assert!(!text.contains("no longer holds"), "{text}");
+    assert!(!text.contains("does not read"), "{text}");
 }
 
 /// An archived row is not read, so its line is not a task.

@@ -19,8 +19,14 @@
 //! Three limits follow from that identity, and each one hides a line:
 //!
 //! - A row is read by the note path the import stored. A note that was
-//!   renamed, moved or deleted leaves its rows behind, and the read logs how
-//!   many rows stand in a note the vault no longer holds.
+//!   renamed, moved or deleted leaves its rows behind, and so does a note the
+//!   daemon walker skips: `00 - Meta`, `Legal`, `.trash`, a dot directory, and
+//!   a `proposals` folder below the vault root. The import reads those notes,
+//!   so it gave those lines a row and dropped the `#task` tag from them, and
+//!   the three surfaces never open the note. The read compares the stored path
+//!   with the paths the walker visits and logs how many rows stand in a note
+//!   the daemon does not read. Because that comparison is by name, a rename
+//!   that changes only letter case is reported too.
 //! - The text key is the description of the line, not the line. A second line
 //!   in the same note with the same description stands on the same row, and a
 //!   done row closes it. The import compares the fields of the row with the
@@ -28,18 +34,26 @@
 //! - An archived row is not read, so the line of an archived row is not a
 //!   task.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use liberado_outbox::{Outbox, STATUS_DONE, TaskListQuery, TaskRecord, task_identity_key};
 use turbovault_core::TaskItem;
 use turbovault_plugin_tasks::TasksConfig;
 
+use super::walk::markdown_note_paths;
+
 /// The most rows one read returns.
 ///
 /// The read orders rows by due date, so a read that stops here leaves out the
-/// rows with no due date first. The read logs that it stopped.
+/// rows with no due date first. The read asks for one row more than this and
+/// logs only when that row came back, so the log means that a row was left out
+/// and not that the database may hold one more.
 const ROW_LIMIT: u32 = 10_000;
+
+/// The most note paths one warning names.
+const ORPHAN_SAMPLE: usize = 10;
 
 /// What the surfaces read for one task line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +99,7 @@ impl TaskRows {
         root: &Path,
     ) -> Result<Self, liberado_outbox::Error> {
         let rows = Self::read_up_to(outbox, ROW_LIMIT)?;
-        rows.warn_about_notes_the_vault_does_not_hold(root);
+        rows.warn_about_notes_the_daemon_does_not_read(root);
         Ok(rows)
     }
 
@@ -109,24 +123,26 @@ impl TaskRows {
 
     /// Read at most `limit` rows.
     ///
-    /// A read that returns its limit may hold fewer rows than the database
-    /// does. A missing row hides its line from the digest, the due reminders
-    /// and the completion log, because the import dropped the `#task` tag
-    /// from that line, so the read says so in the log.
+    /// The read asks for one row more than `limit`. A row was left out only
+    /// when that extra row came back, so a database that holds exactly `limit`
+    /// rows says nothing. A missing row hides its line from the digest, the due
+    /// reminders and the completion log, because the import dropped the
+    /// `#task` tag from that line, so the read says so in the log.
     fn read_up_to(outbox: Option<&Outbox>, limit: u32) -> Result<Self, liberado_outbox::Error> {
         let Some(outbox) = outbox else {
             return Ok(Self::default());
         };
-        let rows = outbox.list_tasks(&TaskListQuery {
+        let mut rows = outbox.list_tasks(&TaskListQuery {
             status: None,
             note_path: None,
-            limit,
+            limit: limit.saturating_add(1),
         })?;
-        if rows.len() as u64 >= u64::from(limit) {
+        if rows.len() as u64 > u64::from(limit) {
             tracing::warn!(
                 limit,
-                "the task row read returned its limit, so some imported task lines may be missing from the digest, the due reminders and the completion log"
+                "the task row read left rows out, so some imported task lines are missing from the digest, the due reminders and the completion log"
             );
+            rows.truncate(limit as usize);
         }
         Ok(Self::from_rows(rows))
     }
@@ -154,33 +170,85 @@ impl TaskRows {
         })
     }
 
-    /// Say how many rows stand in a note the vault no longer holds.
+    /// Say how many rows stand in a note the daemon does not read.
     ///
     /// A row is read by the note path the import stored. A note that was
-    /// renamed, moved or deleted leaves its rows behind, and the line that
-    /// lost its `#task` tag then leaves the digest, the due reminders and the
-    /// completion log with nothing to show for it. The read says so, once per
-    /// read, with the notes it found.
-    fn warn_about_notes_the_vault_does_not_hold(&self, root: &Path) {
-        let mut paths: Vec<&str> = Vec::new();
-        let mut rows = 0usize;
+    /// renamed, moved or deleted leaves its rows behind, and so does a note the
+    /// daemon walker skips. The line that lost its `#task` tag then leaves the
+    /// digest, the due reminders and the completion log with nothing to show
+    /// for it.
+    ///
+    /// The paths the walker visits decide this, and not the filesystem, so the
+    /// check and the lookup of a row agree on the name of a note. A rename
+    /// that changes only letter case therefore reports its row instead of
+    /// losing it in silence, on a filesystem that ignores case too.
+    ///
+    /// A path this process has already reported is left out, so a note that
+    /// stays unread does not warn on every tick. The log names at most
+    /// [`ORPHAN_SAMPLE`] paths and says how many more it left out.
+    fn warn_about_notes_the_daemon_does_not_read(&self, root: &Path) {
+        let read: HashSet<String> = markdown_note_paths(root).into_iter().collect();
+        let mut unread: Vec<(&str, usize)> = Vec::new();
         for (path, note) in &self.notes {
-            if root.join(path).is_file() {
+            if read.contains(path.as_str()) || already_reported(root, path) {
                 continue;
             }
-            paths.push(path.as_str());
-            rows += note.stable.len() + note.by_text.len();
+            unread.push((path.as_str(), note.stable.len() + note.by_text.len()));
         }
-        if paths.is_empty() {
+        if unread.is_empty() {
             return;
         }
-        paths.sort_unstable();
+        unread.sort_unstable();
+        let notes = unread.len();
+        let rows: usize = unread.iter().map(|(_, rows)| *rows).sum();
+        let mut sample = unread
+            .iter()
+            .take(ORPHAN_SAMPLE)
+            .map(|(path, _)| *path)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = notes.saturating_sub(ORPHAN_SAMPLE);
+        if more > 0 {
+            sample.push_str(&format!(" and {more} more"));
+        }
         tracing::warn!(
-            notes = paths.len(),
+            notes,
             rows,
-            paths = %paths.join(", "),
-            "task rows stand in notes the vault no longer holds, so those lines are missing from the digest, the due reminders and the completion log"
+            paths = %sample,
+            "task rows stand in notes the daemon does not read, so those lines are missing from the digest, the due reminders and the completion log"
         );
+        mark_reported(root, &unread);
+    }
+}
+
+/// The note paths this process has already reported, by vault root.
+///
+/// A pass reads the rows on every tick, so a note that stays unread would
+/// otherwise warn twice a minute for as long as it stands. The key holds the
+/// vault root, so a second vault in the same process is reported on its own.
+static REPORTED: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+
+fn reported() -> &'static Mutex<HashSet<(String, String)>> {
+    REPORTED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn already_reported(root: &Path, path: &str) -> bool {
+    let key = (root.to_string_lossy().into_owned(), path.to_string());
+    let set = match reported().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    set.contains(&key)
+}
+
+fn mark_reported(root: &Path, unread: &[(&str, usize)]) {
+    let root = root.to_string_lossy().into_owned();
+    let mut set = match reported().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    for (path, _) in unread {
+        set.insert((root.clone(), (*path).to_string()));
     }
 }
 
