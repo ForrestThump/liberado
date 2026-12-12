@@ -7,11 +7,8 @@
 - Running `cargo mutants` so results land in `code-metrics/mutants-ledger.json`
 - Fixing survivors and documenting what you triaged
 
-**Start here.** The ledger is the machine scoreboard; markdown reports under
-`docs/validation/mutation-testing/` are human triage notes (often historical).
-
-Implementation history:
-[`docs/future-work/archive/mutants-campaign-ledger-plan.md`](../docs/future-work/archive/mutants-campaign-ledger-plan.md).
+**Start here.** The ledger is the machine scoreboard. This skill is the procedure.
+Put the reason you kept or fixed a survivor in the pull request body.
 
 ## Three layers (do not merge)
 
@@ -19,7 +16,7 @@ Implementation history:
 |---|---|---|
 | Ledger | `code-metrics/mutants-ledger.json` | When was the last campaign? At which commit? How many survived? |
 | Raw output | `mutants.out/` (gitignored) | Which mutants survived (file, line, diff)? |
-| Evidence | `docs/validation/mutation-testing/*.md` | Why each survivor was kept or fixed (historical) |
+| Evidence | Pull request body | Why each survivor was kept or fixed |
 
 The ledger stores **counts only**, not per-mutant locations. Read `mutants.out/outcomes.json`
 before deleting it if you need the survivor list.
@@ -332,16 +329,12 @@ Parallel agents appending to one ledger guarantee conflicts:
 
 ## Document survivors (human layer)
 
-When you fix or accept survivors, update or add a report under
-`docs/validation/mutation-testing/`:
+When you fix or accept a survivor, put the triage in the pull request body:
 
-- Name: `mutation-testing-report-<crate-dir>.md` (existing pattern)
-- Header: `status: historical`, `authority: evidence`
-- Table: location, mutant, action (test added / accepted false positive / timeout)
-- Link the ledger row: `recorded_at`, full commit, `survived` count after your run
+- Location, mutant, and action (test added, accepted false positive, or timeout)
+- The ledger row: `recorded_at`, full commit, and the `survived` count after your run
 
-Historical reports describe July 2026 campaigns. The ledger may be newer — treat markdown as
-triage notes, ledger as the scoreboard.
+The ledger is the scoreboard. Do not add a new report under `docs/`.
 
 ## Quick reference
 

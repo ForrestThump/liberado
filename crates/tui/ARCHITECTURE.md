@@ -16,7 +16,7 @@ daemon-first (Decision 2).
 Action→state reducers must live in **shared crates** (`chat-client-contract` and/or a future
 `liberado-client-core`). This crate owns **ratatui paint + terminal I/O only**. Do not grow
 goal/chat business logic only in `tui` — WebUI must import the same brain. See
-[`docs/future-work/tui-maturity-roadmap.md`](../../docs/future-work/tui-maturity-roadmap.md) §1.1.
+[ROADMAP.md](../../ROADMAP.md).
 
 ## Views
 
@@ -155,7 +155,7 @@ This TUI is a **strong chat + daemon client**, not yet peer-class with Claude Co
 OpenCode for **agent/goal UX**. Backend goal sessions exist (`POST /api/goals`, SSE); the TUI does
 not consume them yet.
 
-**Living roadmap:** [`docs/future-work/tui-maturity-roadmap.md`](../../docs/future-work/tui-maturity-roadmap.md)
+**Living roadmap:** [ROADMAP.md](../../ROADMAP.md)
 
 ### Landed (engineering)
 

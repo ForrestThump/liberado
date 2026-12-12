@@ -1,19 +1,14 @@
 # liberado-tui — Roadmap
 
-**Canonical maturity plan (2026-07-10):**  
-[`docs/future-work/tui-maturity-roadmap.md`](../../docs/future-work/tui-maturity-roadmap.md)
-
-That document is the living audit vs Claude Code / Grok Build / OpenCode / KiloCode / VTCode and the
-phased plan (T0–T8): performance, **goal-session mode**, freeze/verifiers UI, coding density, palette,
-multi-session reliability.
+Open product work is in [ROADMAP.md](../../ROADMAP.md).
 
 ---
 
 ## Historical note
 
 Sections below recorded **engineering hardening** completed mid-2026 (mutexes, SSE timeout, mouse,
-themes, etc.). They are **not** a claim of product parity with agentic coding TUIs. Prefer the
-maturity roadmap for all new work.
+themes, etc.). They are **not** a claim of product parity with agentic coding TUIs. Prefer
+[ROADMAP.md](../../ROADMAP.md) for new work.
 
 ---
 

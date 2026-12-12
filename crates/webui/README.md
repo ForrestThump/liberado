@@ -2,7 +2,7 @@
 
 The Dioxus (WASM) web UI for Liberado. Pure frontend: the browser talks to the **daemon's HTTP API on port 4201**, no embedded agent logic.
 
-This README is the iteration handoff for the UI: dev loop, layout, styling system, still-true gotchas. Wire contract: [`docs/spec/reference/api.md`](../../docs/spec/reference/api.md). Crate role and dependencies: [`docs/spec/reference/crate-map.md`](../../docs/spec/reference/crate-map.md). Why the slim build excludes this crate: [`docs/spec/reference/slim-build.md`](../../docs/spec/reference/slim-build.md).
+This README is the iteration handoff for the UI: dev loop, layout, styling system, still-true gotchas. Wire contract: [`docs/spec/reference/api.md`](../../docs/spec/reference/api.md). Crate role and dependencies: [`docs/spec/reference/crate-map.md`](../../docs/spec/reference/crate-map.md). The slim build excludes this crate because it is WASM-only.
 
 ---
 
@@ -21,7 +21,7 @@ The dev server on `:8080` calls the daemon's API on `:4201` (see [`api_base`](#a
 
 ### Build commands
 
-The slim build excludes this crate (WASM-only); see [`docs/spec/reference/slim-build.md`](../../docs/spec/reference/slim-build.md). `dx` must use the rustup `cargo` — the standalone Rust on `PATH` lacks the wasm32 std. Verify with `rustup target list --installed` showing `wasm32-unknown-unknown`.
+The slim build excludes this crate because it is WASM-only. `dx` must use the rustup `cargo` — the standalone Rust on `PATH` lacks the wasm32 std. Verify with `rustup target list --installed` showing `wasm32-unknown-unknown`.
 
 ```bash
 # Release bundle the daemon's ServeDir serves (DIST_DIR in crates/server/src/lib.rs).

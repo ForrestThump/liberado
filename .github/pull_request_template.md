@@ -2,7 +2,7 @@
 
 Row: `<id and name, or "proposed — added in this pull request">`
 
-Advances outcome: `<O1–O8 from docs/roadmap.md>`
+Advances outcome: `<name from GOALS.md, and the open outcome from ROADMAP.md>`
 
 ## Still open
 
