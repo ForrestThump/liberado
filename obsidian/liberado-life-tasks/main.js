@@ -27,7 +27,7 @@ var import_obsidian = require("obsidian");
 
 // view-model.ts
 var COLUMN_LABELS = ["id", "text", "status", "due", "scheduled"];
-var TASKS_URL = "http://100.91.10.65:4201/api/life/tasks?status=all&limit=500";
+var TASKS_URL = "http://127.0.0.1:4201/api/life/tasks?status=all&limit=500";
 var TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
 function taskWriteUrl(id, write) {
   const trimmed = id.trim();

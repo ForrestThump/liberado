@@ -20,7 +20,7 @@ export type SortKey = "due" | "scheduled" | "text";
 export const COLUMN_LABELS = ["id", "text", "status", "due", "scheduled"] as const;
 
 export const TASKS_URL =
-  "http://100.91.10.65:4201/api/life/tasks?status=all&limit=500";
+  "http://127.0.0.1:4201/api/life/tasks?status=all&limit=500";
 
 /** Same characters the life API accepts in a task id path segment. */
 const TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
