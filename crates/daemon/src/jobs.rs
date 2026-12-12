@@ -116,19 +116,26 @@ pub(crate) fn execute_on(
     today: Date,
     zone: &str,
     tick: &crate::vault_pings::ReminderTick,
-    outbox: bool,
+    outbox: Option<&liberado_outbox::Outbox>,
+    durable: bool,
 ) -> JobEffect {
     match job.kind.as_str() {
         "git-snapshot" => git_snapshot(root, job),
         "task-ping" => JobEffect::Remind(crate::vault_pings::task_ping_message(
             root,
+            &crate::vault_pings::TaskRows::read_or_default(outbox, root),
             job.task_limit,
             today,
         )),
         "event-ping" => {
             JobEffect::Remind(crate::vault_pings::event_ping_message(root, today, zone))
         }
-        "vault-reminder-tick" => vault_reminder_tick_effect(root, tick, outbox),
+        "vault-reminder-tick" => vault_reminder_tick_effect(
+            root,
+            tick,
+            &crate::vault_pings::TaskRows::read_or_default(outbox, root),
+            durable,
+        ),
         "habit-ping" => match job
             .habit_text
             .as_deref()
@@ -174,10 +181,11 @@ fn merge_habit_reminders(
 fn vault_reminder_tick_effect(
     root: &Path,
     tick: &crate::vault_pings::ReminderTick,
-    outbox: bool,
+    rows: &crate::vault_pings::TaskRows,
+    durable: bool,
 ) -> JobEffect {
-    if outbox {
-        let rows = crate::vault_pings::due_reminder_rows(root, tick);
+    if durable {
+        let rows = crate::vault_pings::due_reminder_rows(root, tick, rows);
         if rows.is_empty() {
             return JobEffect::Quiet;
         }
@@ -187,7 +195,7 @@ fn vault_reminder_tick_effect(
                 .collect(),
         );
     }
-    match crate::vault_pings::reminder_message(root, tick) {
+    match crate::vault_pings::reminder_message(root, tick, rows) {
         Some(text) => JobEffect::Remind(text),
         None => JobEffect::Quiet,
     }
@@ -228,9 +236,18 @@ impl Daemon {
         }
         let (today, zone) = self.mechanical_clock();
         let tick = self.reminder_tick();
-        let outbox = self.outbox.is_some() && self.outbox_delivery.is_some();
+        let outbox = self.outbox.as_deref();
+        let durable = self.outbox.is_some() && self.outbox_delivery.is_some();
         self.record_tick_completions(&request, &tick);
-        let effect = execute_on(self.vault.root(), &request, today, &zone, &tick, outbox);
+        let effect = execute_on(
+            self.vault.root(),
+            &request,
+            today,
+            &zone,
+            &tick,
+            outbox,
+            durable,
+        );
         let effect = self.attach_due_habits(&request, &tick, effect);
         self.finish_mechanical(&request, event, effect)
     }
@@ -239,10 +256,11 @@ impl Daemon {
         self.catch_up_weekly_spending();
         let (today, zone) = self.mechanical_clock();
         let tick = self.reminder_tick();
-        let outbox = self.outbox.is_some() && self.outbox_delivery.is_some();
+        let outbox = self.outbox.as_deref();
+        let durable = self.outbox.is_some() && self.outbox_delivery.is_some();
         for job in &self.startup_jobs {
             self.record_tick_completions(job, &tick);
-            let effect = execute_on(self.vault.root(), job, today, &zone, &tick, outbox);
+            let effect = execute_on(self.vault.root(), job, today, &zone, &tick, outbox, durable);
             let effect = self.attach_due_habits(job, &tick, effect);
             self.apply_startup_effect(job, effect);
         }

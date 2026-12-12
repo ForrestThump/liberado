@@ -19,7 +19,8 @@
 //!
 //! The parser stays the authority on what a task is. A list item becomes a
 //! task here only when TurboVault parsed a task on the same line and the
-//! Obsidian Tasks global filter accepts that task.
+//! Obsidian Tasks global filter accepts that task, or a task row in
+//! `liberado.db` stands for that line.
 //!
 //! Indent is counted in columns. A tab counts as four columns, which is one
 //! indent level, so a tab and four spaces name the same depth.
@@ -27,7 +28,9 @@
 use std::collections::{HashMap, HashSet};
 
 use turbovault_core::TaskItem;
-use turbovault_plugin_tasks::TasksConfig;
+
+use super::task_rows::{NoteTasks, TaskState};
+use super::tasks::source_line;
 
 /// The columns a tab is worth when the indent of a line is counted.
 const TAB_COLUMNS: usize = 4;
@@ -96,10 +99,10 @@ impl TaskTree {
 ///
 /// `tasks` are the tasks TurboVault parsed from the same note. A list item
 /// is a task here when the parser found a task on its line and the Obsidian
-/// Tasks global filter accepts it. A task that is done is still a task here:
-/// the hierarchy is structural, and a done parent is the parent of its open
-/// child.
-pub(crate) fn build_task_tree(text: &str, tasks: &[TaskItem], config: &TasksConfig) -> TaskTree {
+/// Tasks global filter accepts it, or a task row stands for that line. A
+/// task that is done is still a task here: the hierarchy is structural, and a
+/// done parent is the parent of its open child.
+pub(crate) fn build_task_tree(text: &str, tasks: &[TaskItem], note: &NoteTasks) -> TaskTree {
     let items = scan_list_items(text);
     let parsed: HashMap<usize, &TaskItem> = tasks
         .iter()
@@ -110,13 +113,13 @@ pub(crate) fn build_task_tree(text: &str, tasks: &[TaskItem], config: &TasksConf
         let Some(task) = parsed.get(&item.line) else {
             continue;
         };
-        if !item.is_task || !config.accepts(task) {
+        if !item.is_task || note.state(source_line(text, item.line), task) == TaskState::NotATask {
             continue;
         }
         let parent = nearest_task_ancestor(&items, index, &tree);
         let node = TaskNode {
             line: item.line,
-            text: config.display_text(task),
+            text: note.display_text(task),
             parent,
             children: Vec::new(),
             ancestors: ancestor_chain(&tree, parent),

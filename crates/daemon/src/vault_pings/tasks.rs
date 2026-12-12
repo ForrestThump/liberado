@@ -3,6 +3,10 @@
 //! This is a view of Markdown lines for reminder copy. It is not the task
 //! record. Task rows live in `liberado.db`. A checkbox edit does not change
 //! those rows.
+//!
+//! A line the task import took is read from its row: the import drops the
+//! `#task` tag from that line, so the global filter alone would not see it.
+//! The note still holds the schedule, because a row has no time of day.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -12,6 +16,7 @@ use std::path::Path;
 use jiff::civil::{Date, Time};
 
 use super::date::{date_from_display, format_hhmm, parse_ymd, time_hms};
+use super::task_rows::{NoteTasks, TaskRows, TaskState};
 use super::task_tree::{TaskRef, TaskTree, build_task_tree};
 use super::walk::markdown_notes;
 use turbovault_core::{TaskItem, TaskPriority, TaskStatus};
@@ -52,11 +57,12 @@ pub(crate) struct OpenTask {
     pub(crate) subtasks: usize,
 }
 
-pub(crate) fn task_ping_message(root: &Path, limit: u32, today: Date) -> String {
+pub(crate) fn task_ping_message(root: &Path, rows: &TaskRows, limit: u32, today: Date) -> String {
     let config = load_tasks_config(root);
     let mut tasks = Vec::new();
     for (rel, text) in markdown_notes(root) {
-        tasks.extend(collect_tasks(&rel, &text, today, &config));
+        let note = NoteTasks::new(&config, rows, &rel);
+        tasks.extend(collect_tasks(&text, today, &note));
     }
     tasks.sort_by(task_rank);
     render_tasks(&tasks, limit, today)
@@ -66,20 +72,15 @@ pub(crate) fn task_ping_message(root: &Path, limit: u32, today: Date) -> String 
 ///
 /// The list is the one the digest reads: an open task carries the task that
 /// holds it, the tasks that hold it, and the open tasks it holds.
-pub(crate) fn collect_tasks(
-    rel: &str,
-    text: &str,
-    today: Date,
-    config: &TasksConfig,
-) -> Vec<OpenTask> {
+pub(crate) fn collect_tasks(text: &str, today: Date, note: &NoteTasks) -> Vec<OpenTask> {
     let parsed = parse_tasks_for_jobs(text);
     let mut open = Vec::new();
     for task in &parsed {
-        if let Some(open_task) = open_task_from_parsed(rel, today, config, task) {
+        if let Some(open_task) = open_task_from_parsed(today, note, text, task) {
             open.push(open_task);
         }
     }
-    let tree = build_task_tree(text, &parsed, config);
+    let tree = build_task_tree(text, &parsed, note);
     let listed: HashSet<usize> = open.iter().map(|task| task.line).collect();
     for task in &mut open {
         add_hierarchy(task, &tree, &listed);
@@ -98,6 +99,17 @@ pub(super) fn load_tasks_config(root: &Path) -> TasksConfig {
 pub(super) fn parse_tasks_for_jobs(text: &str) -> Vec<TaskItem> {
     let normalized = normalize_task_lines_for_parser(text);
     parse_tasks(&normalized)
+}
+
+/// The source line of a task, counted from 1.
+///
+/// The parser reports the line a task is on. That line holds the text of the
+/// task, its markers and the block id the import kept.
+pub(super) fn source_line(text: &str, line_number: usize) -> &str {
+    if line_number == 0 {
+        return "";
+    }
+    text.lines().nth(line_number - 1).unwrap_or("")
 }
 
 /// Rewrite the task lines the parser cannot read as they are.
@@ -225,15 +237,16 @@ fn task_priority(priority: TaskPriority) -> u8 {
 }
 
 fn open_task_from_parsed(
-    rel: &str,
     today: Date,
-    config: &TasksConfig,
+    note: &NoteTasks,
+    text: &str,
     task: &TaskItem,
 ) -> Option<OpenTask> {
-    if !config.accepts(task) || !task.status.is_open() {
+    let line = source_line(text, task.position.line);
+    if note.state(line, task) != TaskState::Open {
         return None;
     }
-    let text = config.display_text(task);
+    let text = note.display_text(task);
     if text.trim().is_empty() {
         return None;
     }
@@ -251,7 +264,7 @@ fn open_task_from_parsed(
         recurrence: task.recurrence.clone(),
         in_progress: task.status == TaskStatus::InProgress,
         text,
-        path: rel.to_string(),
+        path: note.path().to_string(),
         line: task.position.line,
         parent: None,
         ancestors: Vec::new(),
