@@ -10,6 +10,11 @@
 //! in `liberado.db` says the line is a task; the line itself says whether it
 //! is open.
 //!
+//! A pass that cannot read the task rows applies no note. This pass keeps a
+//! fingerprint and a snapshot per note, so a pass that ran on no rows would
+//! store both, and the next tick would then skip the note as unchanged. A
+//! checkoff made while the read failed would never reach the log.
+//!
 //! The log is not the task record. This pass does not write `tasks` or
 //! `task_events`. An edit in Obsidian does not change a task row.
 
@@ -52,8 +57,35 @@ pub(crate) fn record_task_completions(
     if !logging_enabled(&tick.settings) {
         return Ok(());
     }
+    record_with_rows(root, tick, outbox, TaskRows::read(Some(outbox), root))
+}
+
+/// The pass itself, with the rows the caller read.
+///
+/// A read that fails ends the pass before it writes. The other two surfaces
+/// fall back to the vault walk when the read fails, because they hold no state
+/// that a pass on no rows would advance. This one does: it stores the
+/// fingerprint of the text it applied and the counts it saw then, and the next
+/// tick skips a note whose fingerprint has not moved. A checkoff made while the
+/// read failed would be lost for good. The pass therefore applies no note and
+/// says so, and the next tick reads the rows again.
+fn record_with_rows(
+    root: &Path,
+    tick: &ReminderTick,
+    outbox: &Outbox,
+    rows: Result<TaskRows, liberado_outbox::Error>,
+) -> Result<(), liberado_outbox::Error> {
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "the task row read failed, so this completion pass applied no note and the next tick reads the rows again"
+            );
+            return Ok(());
+        }
+    };
     let config = load_tasks_config(root);
-    let rows = TaskRows::read_or_default(Some(outbox), root);
     let detected = detected_utc(&tick.zone, tick.now);
     for (path, text) in markdown_notes(root) {
         let note = NoteTasks::new(&config, &rows, &path);

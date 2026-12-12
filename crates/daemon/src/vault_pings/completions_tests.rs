@@ -12,7 +12,7 @@ use liberado_outbox::{
 };
 
 use super::super::ReminderTick;
-use super::record_task_completions;
+use super::{record_task_completions, record_with_rows};
 
 struct World {
     _db: tempfile::TempDir,
@@ -44,7 +44,21 @@ impl World {
     }
 
     fn run_with(&self, now: DateTime, enabled: bool, completions: bool) {
-        let tick = ReminderTick {
+        let tick = self.tick_with(now, enabled, completions);
+        record_task_completions(self.vault.path(), &tick, &self.outbox).unwrap();
+    }
+
+    /// The pass when the task row read failed.
+    fn run_failed_read(&self, now: DateTime) {
+        let tick = self.tick_with(now, true, true);
+        let rows = Err(liberado_outbox::Error::Invalid(
+            "task row read failed".into(),
+        ));
+        record_with_rows(self.vault.path(), &tick, &self.outbox, rows).unwrap();
+    }
+
+    fn tick_with(&self, now: DateTime, enabled: bool, completions: bool) -> ReminderTick {
+        ReminderTick {
             now,
             settings: VaultRemindersConfig {
                 enabled,
@@ -53,8 +67,7 @@ impl World {
             },
             state_path: self.vault.path().join("fires.json"),
             zone: "UTC".into(),
-        };
-        record_task_completions(self.vault.path(), &tick, &self.outbox).unwrap();
+        }
     }
 
     fn rows(&self) -> Vec<TaskCompletion> {
@@ -75,6 +88,24 @@ fn noon() -> DateTime {
 
 fn detected(now: DateTime) -> UtcStamp {
     UtcStamp::from(now.to_zoned(TimeZone::UTC).unwrap().timestamp())
+}
+
+/// The row the import stores for a line that carries a `^lib-` id.
+fn imported_row(path: &str, text: &str, id: &str) -> liberado_outbox::TaskWrite {
+    liberado_outbox::TaskWrite {
+        id: id.into(),
+        text: text.into(),
+        status: liberado_outbox::STATUS_OPEN.into(),
+        due_date: None,
+        scheduled_date: None,
+        done_date: None,
+        priority: None,
+        recurrence: None,
+        source_note_path: path.into(),
+        provenance: "test".into(),
+        legacy_text_key: None,
+        has_stable_id: true,
+    }
 }
 
 fn resolve(outbox: &Outbox, when: UtcStamp, path: &str, text: &str) -> i64 {
@@ -427,6 +458,60 @@ fn a_recurring_tap_row_is_not_logged_again_while_the_line_stays_open() {
     assert_eq!(world.rows()[0].outbox_id, Some(9));
     let text = std::fs::read_to_string(world.vault.path().join("Home.md")).unwrap();
     assert_eq!(text, original);
+}
+
+/// A failed row read applies no note, so the next tick still logs the checkoff.
+///
+/// The pass stores the fingerprint of the text it applied and the counts it saw
+/// then. A pass that ran on no rows would store both, and the next tick would
+/// skip the note as unchanged, so a checkoff made while the read failed would
+/// never reach the log.
+#[test]
+fn a_failed_row_read_applies_no_note_and_the_next_tick_logs_the_checkoff() {
+    let world = World::new();
+    world.write(
+        ".obsidian/plugins/obsidian-tasks-plugin/data.json",
+        "{\"globalFilter\":\"#task\"}",
+    );
+    world.write("Home.md", "- [ ] Call dentist ^lib-aabbccdd\n");
+    let at = UtcStamp::from_civil_utc(2026, 12, 2, 18, 0, 0).unwrap();
+    assert!(
+        world
+            .outbox
+            .insert_task(&imported_row("Home.md", "Call dentist", "lib-aabbccdd"), at)
+            .unwrap()
+    );
+
+    world.run(noon());
+    assert_eq!(
+        world
+            .outbox
+            .snapshot_counts("Home.md")
+            .unwrap()
+            .get("^lib-aabbccdd")
+            .map(|row| row.open),
+        Some(1)
+    );
+
+    world.write("Home.md", "- [x] Call dentist ^lib-aabbccdd\n");
+    world.run_failed_read(noon());
+
+    assert!(world.rows().is_empty());
+    assert_eq!(
+        world
+            .outbox
+            .snapshot_counts("Home.md")
+            .unwrap()
+            .get("^lib-aabbccdd")
+            .map(|row| row.open),
+        Some(1)
+    );
+
+    world.run(noon());
+    let rows = world.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].task_text, "^lib-aabbccdd");
+    assert_eq!(rows[0].path, "Home.md");
 }
 
 fn tick(now: DateTime) -> ReminderTick {

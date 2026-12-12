@@ -93,7 +93,10 @@ impl TaskRows {
     ///
     /// A read that fails leaves the vault walk alone: the surfaces still read
     /// the notes, and the lines the import took stay out of that pass. The
-    /// digest, the due reminders and the completion log all fail this way.
+    /// digest and the due reminders fail this way. The completion log does not
+    /// use this: it applies no note when the read fails, because it keeps a
+    /// fingerprint and a snapshot per note and a pass on no rows would advance
+    /// both.
     pub(crate) fn read_or_default(outbox: Option<&Outbox>, root: &Path) -> Self {
         match Self::read(outbox, root) {
             Ok(rows) => rows,
