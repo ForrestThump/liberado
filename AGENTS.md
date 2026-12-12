@@ -132,7 +132,7 @@ Mutation campaigns follow [`skills/mutants-campaign.md`](skills/mutants-campaign
 
 The agent documents are the four root files. Do not add a new tree of plans.
 
-A few paths under `docs/` remain because a test or a CI check requires the path. Those files are not the queue. The pull request body lists them.
+A few paths under `docs/` remain because a test or a CI check requires the path. Those files are not the queue. The files on disk are the list.
 
 ## Writing
 
