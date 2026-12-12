@@ -68,6 +68,12 @@ purpose = "WebAuthn create/get helpers for passkey sign-in and registration (was
 justification = "WebAuthn requires browser credential APIs and manual base64url handling; Rust/WASM calls these through catch bindings."
 
 [[tool]]
+path = "obsidian/liberado-life-tasks/main.js"
+owner = "Obsidian plugin"
+purpose = "The bundle Obsidian loads for the liberado-life-tasks plugin, built from main.ts by `npm run build`."
+justification = "Obsidian loads a plugin's built bundle and never its TypeScript, so the bundle is the shipped boundary file; the plugin's own .gitignore keeps it in version control and no Rust crate can produce it."
+
+[[tool]]
 path = "crates/webui/public/sw.js"
 owner = "web UI"
 purpose = "Origin-root service worker for the PWA shell: show a Web Push and focus the app on click, without caching or intercepting /api/."

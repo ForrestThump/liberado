@@ -1,0 +1,512 @@
+/** Fields returned by GET /api/life/tasks. Dates use the API names. */
+export interface LifeTaskJson {
+  id?: unknown;
+  text?: unknown;
+  status?: unknown;
+  due_date?: unknown;
+  scheduled_date?: unknown;
+}
+
+export interface TaskRow {
+  id: string;
+  text: string;
+  status: string;
+  due: string;
+  scheduled: string;
+}
+
+export type SortKey = "due" | "scheduled" | "text";
+
+export const COLUMN_LABELS = ["id", "text", "status", "due", "scheduled"] as const;
+
+export const TASKS_URL =
+  "http://100.91.10.65:4201/api/life/tasks?status=all&limit=500";
+
+/** Same characters the life API accepts in a task id path segment. */
+const TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
+
+export type TaskWrite = "complete" | "reopen" | "archive";
+
+/** POST target for Done, Reopen, or Archive. Null when the id is empty or not safe in a path. */
+export function taskWriteUrl(id: string, write: TaskWrite): string | null {
+  const trimmed = id.trim();
+  if (!TASK_ID_PATTERN.test(trimmed)) return null;
+  const origin = new URL(TASKS_URL).origin;
+  return `${origin}/api/life/tasks/${trimmed}/${write}`;
+}
+
+/** POST target for Done. Null when the id is empty or not safe in a path. */
+export function completeTaskUrl(id: string): string | null {
+  return taskWriteUrl(id, "complete");
+}
+
+/** POST target for Mark as not done. Null when the id is empty or not safe in a path. */
+export function reopenTaskUrl(id: string): string | null {
+  return taskWriteUrl(id, "reopen");
+}
+
+/** Open completes. Done reopens. Any other status has no write button. */
+export function dialogAction(status: string): TaskWrite | null {
+  if (status === "open") return "complete";
+  if (status === "done") return "reopen";
+  return null;
+}
+
+export function dialogActionLabel(action: TaskWrite): string {
+  if (action === "complete") return "Done";
+  if (action === "reopen") return "Mark as not done";
+  return "Archive";
+}
+
+/** Archive sits beside Done or Mark as not done. Other statuses have neither. */
+export function showArchive(status: string): boolean {
+  return dialogAction(status) !== null;
+}
+
+function asString(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+export function tasksFromApi(body: unknown): TaskRow[] {
+  if (!Array.isArray(body)) {
+    throw new Error("unexpected response");
+  }
+  return body.map((item) => {
+    if (!item || typeof item !== "object") {
+      throw new Error("unexpected response");
+    }
+    const row = item as LifeTaskJson;
+    return {
+      id: asString(row.id),
+      text: asString(row.text),
+      status: asString(row.status),
+      due: asString(row.due_date),
+      scheduled: asString(row.scheduled_date),
+    };
+  }).filter((task) => task.status !== "archived");
+}
+
+export function cellsFor(task: TaskRow): string[] {
+  return [task.id, task.text, task.status, task.due, task.scheduled];
+}
+
+/** Compact list below this viewport width. Obsidian mobile always uses it. */
+export const COMPACT_VIEWPORT_PX = 600;
+
+export function useCompactLayout(viewportWidthPx: number, obsidianMobile: boolean): boolean {
+  return obsidianMobile || viewportWidthPx < COMPACT_VIEWPORT_PX;
+}
+
+export type StatusColor = "open" | "done" | "other";
+
+export function statusColorKey(status: string): StatusColor {
+  if (status === "open" || status === "done") return status;
+  return "other";
+}
+
+export interface DetailField {
+  label: string;
+  value: string;
+}
+
+/** Fields the compact row hides. The row already shows the task text. */
+export function detailFields(task: TaskRow): DetailField[] {
+  return [
+    { label: "id", value: task.id },
+    { label: "status", value: task.status },
+    { label: "due", value: task.due },
+    { label: "scheduled", value: task.scheduled },
+  ];
+}
+
+export function statusOptions(tasks: TaskRow[]): string[] {
+  const found = new Set<string>();
+  for (const task of tasks) {
+    if (task.status) found.add(task.status);
+  }
+  return ["all", ...Array.from(found).sort((a, b) => a.localeCompare(b))];
+}
+
+function compareText(a: TaskRow, b: TaskRow): number {
+  const byText = a.text.localeCompare(b.text, undefined, { sensitivity: "base" });
+  if (byText !== 0) return byText;
+  return a.id.localeCompare(b.id);
+}
+
+function compareDate(a: string, b: string, idA: string, idB: string): number {
+  if (a === b) return idA.localeCompare(idB);
+  if (!a) return 1;
+  if (!b) return -1;
+  return a.localeCompare(b) || idA.localeCompare(idB);
+}
+
+export interface HabitRow {
+  habit: string;
+  currentStreak: number;
+  longestStreak: number;
+  checkedInToday: boolean;
+  totalCheckins: number;
+  recentDates: string[];
+  reminderTimes: string[];
+  recurrence: HabitRecurrence | null;
+}
+
+export interface HabitCompletion {
+  date: string;
+  recordedAt: string;
+}
+
+export interface HabitHistory {
+  habit: string;
+  completions: HabitCompletion[];
+}
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TIME_WITH_ZERO_SECONDS = /^([01]\d|2[0-3]):[0-5]\d:00$/;
+
+function lifeOrigin(): string {
+  return new URL(TASKS_URL).origin;
+}
+
+/** GET /api/life/habits. The daemon picks the local day when `date` is omitted. */
+export function habitsUrl(): string {
+  return `${lifeOrigin()}/api/life/habits`;
+}
+
+/** GET history for one display name. Null when the name is blank. */
+export function habitHistoryUrl(habit: string): string | null {
+  const trimmed = habit.trim();
+  if (!trimmed) return null;
+  return `${lifeOrigin()}/api/life/habits/history?habit=${encodeURIComponent(trimmed)}`;
+}
+
+/** POST /api/life/habits/checkin. The body omits `date`, so the daemon uses today. */
+export function habitCheckinUrl(): string {
+  return `${lifeOrigin()}/api/life/habits/checkin`;
+}
+
+/** `{habit}` for today's check-in. Null when the name is blank. */
+export function habitCheckinBody(habit: string): string | null {
+  const trimmed = habit.trim();
+  if (!trimmed) return null;
+  return JSON.stringify({ habit: trimmed });
+}
+
+/** A route the running daemon does not have answers 404 or 405. */
+export function historyRouteMissing(status: number): boolean {
+  return status === 404 || status === 405;
+}
+
+/** POST /api/life/habits/archive. */
+export function habitArchiveUrl(): string {
+  return `${lifeOrigin()}/api/life/habits/archive`;
+}
+
+/** `{habit}` for archive. Null when the name is blank. */
+export function habitArchiveBody(habit: string): string | null {
+  return habitCheckinBody(habit);
+}
+
+/** PUT /api/life/habits/reminders. */
+export function habitRemindersUrl(): string {
+  return `${lifeOrigin()}/api/life/habits/reminders`;
+}
+
+/** Local HH:MM, or HH:MM:00 from a time control. Anything else is unusable. */
+export function normalizeReminderTime(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (TIME_PATTERN.test(trimmed)) return trimmed;
+  if (TIME_WITH_ZERO_SECONDS.test(trimmed)) return trimmed.slice(0, 5);
+  return null;
+}
+
+/** Why a reminder draft must not be sent. An empty list is ready to clear. */
+export function reminderTimesIssue(times: string[]): "blank" | "invalid" | "duplicate" | null {
+  const seen = new Set<string>();
+  for (const time of times) {
+    if (time.trim() === "") return "blank";
+    const normalized = normalizeReminderTime(time);
+    if (!normalized) return "invalid";
+    if (seen.has(normalized)) return "duplicate";
+    seen.add(normalized);
+  }
+  return null;
+}
+
+/** Replacement set. Null when the name is blank or a time is blank, invalid, or repeated. */
+export function habitRemindersBody(habit: string, times: string[]): string | null {
+  const name = habit.trim();
+  if (!name || reminderTimesIssue(times)) return null;
+  const normalized = times.map((time) => normalizeReminderTime(time) ?? "");
+  return JSON.stringify({ habit: name, times: normalized });
+}
+
+export type RecurrenceUnit = "day" | "week" | "month" | "year";
+
+export const WEEKDAYS = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
+
+export type Weekday = (typeof WEEKDAYS)[number];
+
+export type RecurrenceEnd =
+  | { type: "never" }
+  | { type: "on"; date: string }
+  | { type: "after"; count: number };
+
+export interface HabitRecurrence {
+  interval: number;
+  unit: RecurrenceUnit;
+  weekdays: Weekday[];
+  end: RecurrenceEnd;
+}
+
+const UNIT_SINGULAR: Record<RecurrenceUnit, string> = {
+  day: "day",
+  week: "week",
+  month: "month",
+  year: "year",
+};
+
+const UNIT_PLURAL: Record<RecurrenceUnit, string> = {
+  day: "days",
+  week: "weeks",
+  month: "months",
+  year: "years",
+};
+
+const WEEKDAY_SHORT: Record<Weekday, string> = {
+  sunday: "Sun",
+  monday: "Mon",
+  tuesday: "Tue",
+  wednesday: "Wed",
+  thursday: "Thu",
+  friday: "Fri",
+  saturday: "Sat",
+};
+
+/** PUT /api/life/habits/recurrence. The same path clears a rule. */
+export function habitRecurrenceUrl(): string {
+  return `${lifeOrigin()}/api/life/habits/recurrence`;
+}
+
+function isUnit(value: string): value is RecurrenceUnit {
+  return value === "day" || value === "week" || value === "month" || value === "year";
+}
+
+function isWeekday(value: string): value is Weekday {
+  return (WEEKDAYS as readonly string[]).includes(value);
+}
+
+/** Why a repeat draft must not be sent. */
+export function recurrenceIssue(
+  rule: HabitRecurrence,
+): "interval" | "weekdays" | "date" | "count" | null {
+  if (!Number.isInteger(rule.interval) || rule.interval < 1) return "interval";
+  if (!isUnit(rule.unit)) return "interval";
+  if (rule.unit === "week") {
+    if (rule.weekdays.length === 0) return "weekdays";
+    if (rule.weekdays.some((day) => !isWeekday(day))) return "weekdays";
+    if (new Set(rule.weekdays).size !== rule.weekdays.length) return "weekdays";
+  }
+  if (rule.end.type === "on" && !DAY_PATTERN.test(rule.end.date)) return "date";
+  if (rule.end.type === "after" && (!Number.isInteger(rule.end.count) || rule.end.count < 1)) {
+    return "count";
+  }
+  return null;
+}
+
+function orderedWeekdays(days: readonly Weekday[]): Weekday[] {
+  return WEEKDAYS.filter((day) => days.includes(day));
+}
+
+function recurrencePayload(rule: HabitRecurrence): Record<string, unknown> {
+  const end =
+    rule.end.type === "on"
+      ? { type: "on", date: rule.end.date }
+      : rule.end.type === "after"
+        ? { type: "after", count: rule.end.count }
+        : { type: "never" };
+  const payload: Record<string, unknown> = {
+    interval: rule.interval,
+    unit: rule.unit,
+    end,
+  };
+  if (rule.unit === "week") payload.weekdays = orderedWeekdays(rule.weekdays);
+  return payload;
+}
+
+/** Replacement rule. Null when the name is blank or the rule is not sendable. */
+export function habitRecurrenceBody(habit: string, rule: HabitRecurrence): string | null {
+  const name = habit.trim();
+  if (!name || recurrenceIssue(rule)) return null;
+  return JSON.stringify({ habit: name, recurrence: recurrencePayload(rule) });
+}
+
+/** Clear. The body includes `recurrence: null`, which the route requires. */
+export function habitRecurrenceClearBody(habit: string): string | null {
+  const name = habit.trim();
+  if (!name) return null;
+  return JSON.stringify({ habit: name, recurrence: null });
+}
+
+export function recurrenceLabel(rule: HabitRecurrence | null): string {
+  if (!rule) return "—";
+  const every =
+    rule.interval === 1
+      ? `Every ${UNIT_SINGULAR[rule.unit]}`
+      : `Every ${rule.interval} ${UNIT_PLURAL[rule.unit]}`;
+  const days =
+    rule.unit === "week"
+      ? `: ${orderedWeekdays(rule.weekdays).map((day) => WEEKDAY_SHORT[day]).join(", ")}`
+      : "";
+  const tail =
+    rule.end.type === "on"
+      ? `, until ${rule.end.date}`
+      : rule.end.type === "after"
+        ? `, ${rule.end.count} times`
+        : "";
+  return `${every}${days}${tail}`;
+}
+
+export function habitTodayLabel(checkedInToday: boolean): string {
+  return checkedInToday ? "Checked in" : "Not today";
+}
+
+function asCount(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return Math.trunc(value);
+  return 0;
+}
+
+function asDayList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && DAY_PATTERN.test(item));
+}
+
+function asWeekdays(value: unknown): Weekday[] {
+  if (!Array.isArray(value)) return [];
+  const found: Weekday[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const day = item.trim().toLowerCase();
+    if (!isWeekday(day) || found.includes(day)) continue;
+    found.push(day);
+  }
+  return orderedWeekdays(found);
+}
+
+function asEnd(value: unknown): RecurrenceEnd | null {
+  if (!value || typeof value !== "object") return null;
+  const end = value as Record<string, unknown>;
+  if (end.type === "never") return { type: "never" };
+  if (end.type === "on") {
+    const date = asString(end.date);
+    return DAY_PATTERN.test(date) ? { type: "on", date } : null;
+  }
+  if (end.type === "after") {
+    const count = asCount(end.count);
+    return count >= 1 ? { type: "after", count } : null;
+  }
+  return null;
+}
+
+function asRecurrence(value: unknown): HabitRecurrence | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const interval = asCount(row.interval);
+  const unit = asString(row.unit);
+  if (interval < 1 || !isUnit(unit)) return null;
+  const weekdays = unit === "week" ? asWeekdays(row.weekdays) : [];
+  if (unit === "week" && weekdays.length === 0) return null;
+  const end = asEnd(row.end);
+  if (!end) return null;
+  return { interval, unit, weekdays, end };
+}
+
+/** The rule on a replace response. Null when the body clears it or omits a usable rule. */
+export function habitRecurrenceFromApi(body: unknown): HabitRecurrence | null {
+  if (!body || typeof body !== "object" || !("recurrence" in body)) return null;
+  return asRecurrence((body as { recurrence: unknown }).recurrence);
+}
+
+function asTimeList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const times: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const normalized = normalizeReminderTime(item);
+    if (!normalized || times.includes(normalized)) continue;
+    times.push(normalized);
+  }
+  return times;
+}
+
+/** List rows. A blank name is dropped. Names stay in API order after that. */
+export function habitsFromApi(body: unknown): HabitRow[] {
+  if (!Array.isArray(body)) throw new Error("unexpected response");
+  const rows: HabitRow[] = [];
+  for (const item of body) {
+    if (!item || typeof item !== "object") throw new Error("unexpected response");
+    const row = item as Record<string, unknown>;
+    const habit = asString(row.habit).trim();
+    if (!habit) continue;
+    rows.push({
+      habit,
+      currentStreak: asCount(row.current_streak),
+      longestStreak: asCount(row.longest_streak),
+      checkedInToday: row.checked_in_today === true,
+      totalCheckins: asCount(row.total_checkins),
+      recentDates: asDayList(row.recent_dates),
+      reminderTimes: asTimeList(row.reminder_times),
+      recurrence: asRecurrence(row.recurrence),
+    });
+  }
+  return rows;
+}
+
+/** One habit's completion days. Notes on a completion are not kept. */
+export function habitHistoryFromApi(body: unknown): HabitHistory {
+  if (!body || typeof body !== "object") throw new Error("unexpected response");
+  const row = body as Record<string, unknown>;
+  const raw = row.completions;
+  if (!Array.isArray(raw)) throw new Error("unexpected response");
+  const completions: HabitCompletion[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const day = item as Record<string, unknown>;
+    const date = asString(day.date);
+    if (!DAY_PATTERN.test(date)) continue;
+    completions.push({ date, recordedAt: asString(day.recorded_at) });
+  }
+  return { habit: asString(row.habit).trim(), completions };
+}
+
+export function visibleTasks(
+  tasks: TaskRow[],
+  status: string,
+  text: string,
+  sort: SortKey,
+): TaskRow[] {
+  const needle = text.trim().toLowerCase();
+  const filtered = tasks.filter((task) => {
+    if (status !== "all" && task.status !== status) return false;
+    if (needle && !task.text.toLowerCase().includes(needle)) return false;
+    return true;
+  });
+  const rows = [...filtered];
+  rows.sort((a, b) => {
+    if (sort === "text") return compareText(a, b);
+    if (sort === "scheduled") return compareDate(a.scheduled, b.scheduled, a.id, b.id);
+    return compareDate(a.due, b.due, a.id, b.id);
+  });
+  return rows;
+}

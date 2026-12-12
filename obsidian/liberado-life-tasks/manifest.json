@@ -1,0 +1,9 @@
+{
+  "id": "liberado-life-tasks",
+  "name": "Liberado Life Tasks",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "List Liberado life tasks and habits from the life API.",
+  "author": "Liberado",
+  "isDesktopOnly": false
+}
