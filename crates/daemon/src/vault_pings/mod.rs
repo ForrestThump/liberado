@@ -1,7 +1,8 @@
 //! Vault notes that mechanical reminders read. No model, no second task store.
 //!
 //! Tasks are Obsidian Tasks lines in any note the walker is allowed to open.
-//! Events are [Full Calendar](https://github.com/obsidian-community/obsidian-full-calendar)
+//! A line the task import took is read from its row in `liberado.db`, because
+//! that import drops the `#task` tag from the line. Events are [Full Calendar](https://github.com/obsidian-community/obsidian-full-calendar)
 //! frontmatter, plus a titled note under a `calendar/` folder (the vault layout in
 //! `docs/spec/liberado-architecture.md`). Dates are calendar dates in the operator zone.
 //! `cron_expr` stays UTC.
@@ -12,6 +13,7 @@ mod events;
 mod habits;
 mod local_time;
 mod remind;
+mod task_rows;
 mod task_tree;
 mod tasks;
 mod tick;
@@ -20,6 +22,7 @@ mod walk;
 pub(crate) use completions::record_task_completions;
 pub(crate) use events::event_ping_message;
 pub(crate) use habits::due_habit_reminders;
+pub(crate) use task_rows::TaskRows;
 pub(crate) use tasks::task_ping_message;
 pub(crate) use tick::{DueReminderRow, ReminderTick, due_reminder_rows, reminder_message};
 

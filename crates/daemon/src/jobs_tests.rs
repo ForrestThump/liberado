@@ -50,6 +50,7 @@ fn execute(dir: &std::path::Path, request: &JobRequest) -> JobEffect {
         zone.now().date(),
         zone.iana_name(),
         &idle_tick(),
+        None,
         false,
     )
 }
@@ -271,6 +272,7 @@ fn event_ping_message_names_the_zone_for_a_fixed_day() {
         today,
         "America/Chicago",
         &idle_tick(),
+        None,
         false,
     ) {
         JobEffect::Remind(text) => text,

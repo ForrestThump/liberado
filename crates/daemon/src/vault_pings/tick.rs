@@ -5,6 +5,10 @@
 //! start. That anchor needs a clock time (`YYYY-MM-DD HH:MM` or `YYYY-MM-DDTHH:MM`,
 //! seconds ignored). The operator zone supplies "now".
 //!
+//! A line the task import took is read from its row in `liberado.db`, because
+//! that import drops the `#task` tag from the line. The note still holds the
+//! time of day, because a row has none.
+//!
 //! Fired keys live in one JSON file outside the vault. The same local minute does not
 //! send twice.
 
@@ -15,7 +19,6 @@ use std::path::{Path, PathBuf};
 use jiff::SignedDuration;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
-use turbovault_plugin_tasks::TasksConfig;
 
 use super::date::{format_hhmm, parse_ymd, time_hms};
 use liberado_common::UtcStamp;
@@ -24,7 +27,8 @@ use liberado_outbox::{EVENT_START, OutboxSource, TASK_DUE, content_id, copy, tas
 use super::events::events_in_note;
 use super::local_time;
 use super::remind::remind_opt_in;
-use super::tasks::{load_tasks_config, parse_tasks_for_jobs};
+use super::task_rows::{NoteTasks, TaskRows, TaskState};
+use super::tasks::{load_tasks_config, parse_tasks_for_jobs, source_line};
 use super::walk::markdown_notes;
 use liberado_config::VaultRemindersConfig;
 
@@ -69,12 +73,16 @@ struct Stamp {
 }
 
 /// Rows for the outbox. Idempotency replaces the JSON minute file on this path.
-pub(crate) fn due_reminder_rows(root: &Path, tick: &ReminderTick) -> Vec<DueReminderRow> {
+pub(crate) fn due_reminder_rows(
+    root: &Path,
+    tick: &ReminderTick,
+    rows: &TaskRows,
+) -> Vec<DueReminderRow> {
     if !tick.settings.enabled {
         return Vec::new();
     }
     let zone = local_time::parse_zone(&tick.zone);
-    collect(root, tick, &zone)
+    collect(root, tick, &zone, rows)
         .into_iter()
         .map(|item| {
             let zone_tz = local_time::parse_zone(&tick.zone);
@@ -107,12 +115,16 @@ pub(crate) fn due_reminder_rows(root: &Path, tick: &ReminderTick) -> Vec<DueRemi
 }
 
 /// `None` when there is nothing to send (legacy path without outbox).
-pub(crate) fn reminder_message(root: &Path, tick: &ReminderTick) -> Option<String> {
+pub(crate) fn reminder_message(
+    root: &Path,
+    tick: &ReminderTick,
+    rows: &TaskRows,
+) -> Option<String> {
     if !tick.settings.enabled {
         return None;
     }
     let zone = local_time::parse_zone(&tick.zone);
-    let items = collect(root, tick, &zone);
+    let items = collect(root, tick, &zone, rows);
     let fired = load_fires(&tick.state_path);
     let fresh: Vec<&DueItem> = items
         .iter()
@@ -129,12 +141,13 @@ pub(crate) fn reminder_message(root: &Path, tick: &ReminderTick) -> Option<Strin
     Some(render(&fresh))
 }
 
-fn collect(root: &Path, tick: &ReminderTick, zone: &TimeZone) -> Vec<DueItem> {
+fn collect(root: &Path, tick: &ReminderTick, zone: &TimeZone, rows: &TaskRows) -> Vec<DueItem> {
     let tasks_config = load_tasks_config(root);
     let mut items = Vec::new();
     for (rel, text) in markdown_notes(root) {
         if tick.settings.tasks {
-            items.extend(tasks_due(&rel, &text, tick.now, zone, &tasks_config));
+            let note = NoteTasks::new(&tasks_config, rows, &rel);
+            items.extend(tasks_due(&text, tick.now, zone, &note));
         }
         if tick.settings.events {
             items.extend(events_due(&rel, &text, tick.now, zone));
@@ -143,18 +156,10 @@ fn collect(root: &Path, tick: &ReminderTick, zone: &TimeZone) -> Vec<DueItem> {
     items
 }
 
-fn tasks_due(
-    rel: &str,
-    text: &str,
-    now: DateTime,
-    zone: &TimeZone,
-    config: &TasksConfig,
-) -> Vec<DueItem> {
-    let lines = task_source_lines(text);
+fn tasks_due(text: &str, now: DateTime, zone: &TimeZone, note: &NoteTasks) -> Vec<DueItem> {
     parse_tasks_for_jobs(text)
         .into_iter()
-        .enumerate()
-        .filter_map(|(index, task)| due_item_for_task(rel, now, zone, config, &lines, index, task))
+        .filter_map(|task| due_item_for_task(now, zone, note, text, task))
         .collect()
 }
 
@@ -195,47 +200,17 @@ fn task_due(
 }
 
 fn due_item_for_task(
-    rel: &str,
     now: DateTime,
     zone: &TimeZone,
-    config: &TasksConfig,
-    lines: &[&str],
-    index: usize,
+    note: &NoteTasks,
+    text: &str,
     task: turbovault_core::TaskItem,
 ) -> Option<DueItem> {
-    if !config.accepts(&task) || !task.status.is_open() {
+    let line = source_line(text, task.position.line);
+    if note.state(line, &task) != TaskState::Open {
         return None;
     }
-    let line = lines.get(index).copied().unwrap_or_default();
-    task_due(rel, &task.content, line, now, zone)
-}
-
-fn task_source_lines(text: &str) -> Vec<&str> {
-    text.lines()
-        .filter(|line| is_task_line(line.trim_start()))
-        .collect()
-}
-
-fn is_task_line(line: &str) -> bool {
-    line.starts_with("- [")
-        || line.starts_with("* [")
-        || line.starts_with("+ [")
-        || starts_with_ordered_task(line)
-}
-
-fn starts_with_ordered_task(line: &str) -> bool {
-    let mut chars = line.chars().peekable();
-    let mut saw_digit = false;
-    while matches!(chars.peek(), Some(ch) if ch.is_ascii_digit()) {
-        saw_digit = true;
-        chars.next();
-    }
-    if !saw_digit {
-        return false;
-    }
-    matches!(chars.next(), Some('.') | Some(')'))
-        && matches!(chars.next(), Some(' '))
-        && matches!(chars.next(), Some('['))
+    task_due(note.path(), &task.content, line, now, zone)
 }
 
 fn anchor_stamp(line: &str) -> Option<Stamp> {

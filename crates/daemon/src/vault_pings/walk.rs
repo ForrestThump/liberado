@@ -12,13 +12,25 @@ const SKIP_DIRS: &[&str] = &[
 
 pub(super) fn markdown_notes(root: &Path) -> Vec<(String, String)> {
     let mut notes = Vec::new();
-    walk_dir(root, &mut |path, text| {
-        notes.push((rel_path(root, path), text.to_string()));
+    walk_dir(root, &mut |path| {
+        if let Ok(text) = fs::read_to_string(path) {
+            notes.push((rel_path(root, path), text));
+        }
     });
     notes
 }
 
-fn walk_dir(dir: &Path, visit: &mut impl FnMut(&Path, &str)) {
+/// The vault-relative paths of the notes the walker visits, without the text.
+///
+/// The same walk and the same skip rules as [`markdown_notes`], so a caller
+/// that needs to know which notes the surfaces open does not read them.
+pub(super) fn markdown_note_paths(root: &Path) -> Vec<String> {
+    let mut paths = Vec::new();
+    walk_dir(root, &mut |path| paths.push(rel_path(root, path)));
+    paths
+}
+
+fn walk_dir(dir: &Path, visit: &mut impl FnMut(&Path)) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -36,9 +48,7 @@ fn walk_dir(dir: &Path, visit: &mut impl FnMut(&Path, &str)) {
         if !name.ends_with(".md") {
             continue;
         }
-        if let Ok(text) = fs::read_to_string(&path) {
-            visit(&path, &text);
-        }
+        visit(&path);
     }
 }
 
