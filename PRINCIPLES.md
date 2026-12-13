@@ -6,7 +6,7 @@ These rules stay in force. Ask for human approval before any changes to this fil
 2. The Liberado daemon is the only writer of that database. Client programs and agents do not edit the db directly.
 3. Obsidian is the view. It shows the data. It also keeps the journal and the notes.
 4. Keep one record for each fact. Do not add a second database. Single source of truth for everything. For example, do not keep or create a second task record in the vault in addition to the task record in the sqlite db.
-5. An agent may deploy to the homelab without a fresh ask. A deploy anywhere else stops and asks a human.
+5. An agent may deploy to the homelab without a fresh ask. The homelab is the `[homelab]` host in the ops config. `config.example/ops.toml` shows the shape, and `deploy/homelab/` is the deploy path. A deploy anywhere else stops and asks a human.
 6. Promote `develop` into `main` only when a human says to.
 7. Keep security. A consequential action needs an approval that code enforces. The API needs a credential. The default bind stays on loopback.
 8. Keep data integrity. A write to `liberado.db` is a transaction. A failed run must not drop a record in silence. Backup and restore stay available.

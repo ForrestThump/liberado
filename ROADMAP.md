@@ -4,7 +4,7 @@ These are the open outcomes. This file is not a task recipe. Work on the current
 
 Search for an open pull request on the same outcome before you start. Continue that pull request when one is open.
 
-`PRINCIPLES.md` wins when an outcome conflicts with it. A deploy to the homelab does not need a fresh ask. Ask a human before a deploy anywhere else, a merge to `main`, or a change to these principles.
+`PRINCIPLES.md` wins when an outcome conflicts with it. A deploy to the homelab does not need a fresh ask. Ask a human before a deploy anywhere else, a merge to `main`, or a change to `PRINCIPLES.md`.
 
 You may propose a missing outcome in the pull request that proves the smallest slice. Name the goal in `GOALS.md` that it advances.
 
