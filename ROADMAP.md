@@ -4,7 +4,7 @@ These are the open outcomes. This file is not a task recipe. Choose one outcome.
 
 Search for an open pull request on the same outcome before you start. Continue that pull request when one is open.
 
-`PRINCIPLES.md` wins when an outcome conflicts with it. Ask Forrest before a deploy or a merge to `main`.
+`PRINCIPLES.md` wins when an outcome conflicts with it. Ask a human before a deploy or a merge to `main`.
 
 You may propose a missing outcome in the pull request that proves the smallest slice. Name the goal in `GOALS.md` that it advances.
 
@@ -35,4 +35,4 @@ You may propose a missing outcome in the pull request that proves the smallest s
 
 ## Parked
 
-Do not start Jev. Do not start group rooms. Ask Forrest before you open either one.
+Do not start Jev. Do not start group rooms. Ask a human before you open either one.
