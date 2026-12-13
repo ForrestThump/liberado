@@ -1,0 +1,55 @@
+name: Obsidian plugin
+
+# The plugin ships a committed bundle, and nothing else in CI builds it, so the
+# bundle can drift from the TypeScript source in silence. This workflow rebuilds
+# the bundle from source and fails when the result differs from the committed one.
+# It runs only when the plugin or this file changes, so the rest of CI is not slowed.
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - "obsidian/liberado-life-tasks/**"
+      - ".github/workflows/obsidian-plugin.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - "obsidian/liberado-life-tasks/**"
+      - ".github/workflows/obsidian-plugin.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: obsidian-plugin-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# The job runs the plugin's own build. It never needs repository write access.
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: obsidian plugin bundle matches source (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout liberado without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the plugin's locked dependencies
+        working-directory: obsidian/liberado-life-tasks
+        # Install scripts are disabled, so no dependency runs code while it is
+        # installed. The pinned esbuild binary still builds the bundle.
+        run: npm ci --ignore-scripts
+
+      - name: Rebuild the bundle from source
+        working-directory: obsidian/liberado-life-tasks
+        # The committed bundle is removed first, so a build that writes nothing
+        # fails here instead of passing a diff against the file it started with.
+        run: |
+          rm -f main.js
+          npm run build
+          test -f main.js
+
+      - name: Fail when the committed bundle differs from the rebuild
+        run: git diff --exit-code -- obsidian/liberado-life-tasks/main.js
