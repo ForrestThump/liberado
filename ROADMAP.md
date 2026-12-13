@@ -1,17 +1,23 @@
 # Roadmap
 
-These are the open outcomes. This file is not a task recipe. Choose one outcome. Choose the slice. One slice is one pull request.
+These are the open outcomes. This file is not a task recipe. Work on the current focus. Choose the slice. One slice is one pull request.
 
 Search for an open pull request on the same outcome before you start. Continue that pull request when one is open.
 
-`PRINCIPLES.md` wins when an outcome conflicts with it. Ask a human before a deploy or a merge to `main`.
+`PRINCIPLES.md` wins when an outcome conflicts with it. A deploy to the homelab does not need a fresh ask. Ask a human before a deploy anywhere else, a merge to `main`, or a change to these principles.
 
 You may propose a missing outcome in the pull request that proves the smallest slice. Name the goal in `GOALS.md` that it advances.
 
+## Current focus
+
+**Daily use drives the changes.** Fourteen mornings of real use are complete, and each pull request in that period maps to a gripe from that use.
+
 ## Open outcomes
 
+Outcome 2 is the current focus. The other outcomes stay open. This list is not an order.
+
 1. **Obsidian shows the task rows.** On the phone and on the desktop, the open tasks are listed, a checked box calls Liberado, Liberado stores the completion and the time, and the plugin does not open `liberado.db`.
-2. **Daily use drives the changes.** Fourteen mornings of real use are complete, and each pull request in that period maps to a gripe from that use.
+2. **Daily use drives the changes.** Current focus. Fourteen mornings of real use are complete, and each pull request in that period maps to a gripe from that use.
 3. **A real restore is timed.** One backup restores onto a clean machine, the daemon boots, and the elapsed time is written down.
 4. **The phone and the WebUI finish a task.** You create, complete, and snooze a task from Telegram and from the WebUI, and the row is in `liberado.db`.
 5. **An outside client stays in scope.** A client on the tailnet lists tasks and proposes one write, you approve it on the phone, a revoked token gets 401, and the audit log shows the calls.

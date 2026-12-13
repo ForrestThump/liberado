@@ -1,8 +1,8 @@
-## Row and outcome
+## Outcome
 
-Row: `<id and name, or "proposed — added in this pull request">`
+Outcome: `<the open outcome from ROADMAP.md, or "proposed — added in this pull request">`
 
-Advances outcome: `<name from GOALS.md, and the open outcome from ROADMAP.md>`
+Goal: `<name from GOALS.md>`
 
 ## Still open
 
@@ -34,9 +34,9 @@ Restored result: `<passing command and result>`
 
 - Base: `<develop | main | predecessor>`
 - Base SHA: `<sha>`
-- Predecessor: `<row or none>`
+- Predecessor: `<outcome or none>`
 - Shared files: `<paths or none>`
-- Merge order: `<after row, or directly after the base>`
+- Merge order: `<after outcome, or directly after the base>`
 
 ## Independent review
 

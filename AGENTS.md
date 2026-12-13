@@ -13,7 +13,7 @@ Read these files before you change the product:
 1. Search for an open pull request on the same outcome. Continue that pull request when one is open.
 2. Choose one slice of one open outcome in [ROADMAP.md](ROADMAP.md). You choose the slice.
 3. Verify the slice with tests. Break the behavior, watch the test fail, restore the code, and watch the test pass. Confirm the mutation is in the source before you run the test.
-4. Stop and ask the developer before you change [PRINCIPLES.md](PRINCIPLES.md), deploy, or merge to `main`.
+4. Stop and ask the developer before you change [PRINCIPLES.md](PRINCIPLES.md), merge to `main`, or deploy anywhere other than the homelab. A deploy to the homelab does not need a fresh ask.
 
 ## Where work lands
 

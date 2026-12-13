@@ -9,7 +9,7 @@ The agent documents are the four root files:
 
 Do not add a new document tree. Fold a rule an agent must obey into one of those four files.
 
-A path under `docs/` remains only when a test or a CI check requires it. The pull request body lists every path you keep. Do not treat those files as the queue.
+A path under `docs/` remains only when a test or a CI check requires it. The files on disk are the list. Do not treat those files as the queue.
 
 When you touch a kept path, run:
 
