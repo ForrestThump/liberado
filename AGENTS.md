@@ -13,7 +13,7 @@ Read these files before you change the product:
 1. Search for an open pull request on the same outcome. Continue that pull request when one is open.
 2. Choose one slice of one open outcome in [ROADMAP.md](ROADMAP.md). You choose the slice.
 3. Verify the slice with tests. Break the behavior, watch the test fail, restore the code, and watch the test pass. Confirm the mutation is in the source before you run the test.
-4. Stop and ask Forrest before you change [PRINCIPLES.md](PRINCIPLES.md), deploy, or merge to `main`.
+4. Stop and ask the developer before you change [PRINCIPLES.md](PRINCIPLES.md), deploy, or merge to `main`.
 
 ## Where work lands
 
@@ -23,7 +23,7 @@ The gates score the change against the branch it descends from. That base is `or
 
 A merge into `develop` needs green required checks and one formal GitHub review from a reviewer who is not the author. Do not approve your own pull request.
 
-Do not force-push a shared branch. Do not touch production data unless Forrest says so.
+Do not force-push a shared branch. Do not touch production data unless the human says so.
 
 Record live branch dependencies in `current_unmerged_work.md` at the repo root. Do not commit that file.
 
