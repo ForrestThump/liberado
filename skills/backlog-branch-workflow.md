@@ -10,9 +10,9 @@ Follow [AGENTS.md](../AGENTS.md), [GOALS.md](../GOALS.md), [PRINCIPLES.md](../PR
 ## Rules
 
 1. Search for an open pull request on the same row or gripe. Continue that pull request when one is open.
-2. Choose one slice of one open row or gripe. You choose the slice.
+2. Work [GRIPES.md](../GRIPES.md) while it has an open line. When it has none, work the open row in [ROADMAP.md](../ROADMAP.md) with the lowest approved priority number. Choose one slice. You choose the slice.
 3. Verify the slice with tests. Break the behavior, confirm the mutation is in the source, watch the test fail, and restore it.
-4. Stop and ask Forrest before you change [PRINCIPLES.md](../PRINCIPLES.md), deploy, or merge to `main`.
+4. Stop and ask a human before you change [PRINCIPLES.md](../PRINCIPLES.md), merge to `main`, or deploy anywhere other than the homelab. A deploy to the homelab does not need a fresh ask.
 5. Record the base SHA, predecessor, shared files, and merge order in `current_unmerged_work.md`. That file is local. Do not commit it.
 6. Target `develop`. Do not approve your own pull request.
 
