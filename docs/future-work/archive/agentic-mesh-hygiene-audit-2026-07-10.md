@@ -2,5 +2,5 @@
 
 This path remains because a test or a CI check requires it.
 
-The open outcomes are in [ROADMAP.md](../../../ROADMAP.md).
-Agent rules are in AGENTS.md, GOALS.md, and PRINCIPLES.md at the repository root.
+The parity ledger is in [ROADMAP.md](../../../ROADMAP.md).
+Agent rules are in AGENTS.md, GOALS.md, PRINCIPLES.md, and GRIPES.md at the repository root.

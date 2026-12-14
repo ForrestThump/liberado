@@ -1,44 +1,78 @@
-# Roadmap
+# Roadmap — the parity ledger
 
-These are the open outcomes. This file is not a task recipe. Work on the current focus. Choose the slice. One slice is one pull request.
+This file is the work queue. Each row is a gap between Liberado and the systems it must match. The
+queue is ordered by priority. This file is not a task recipe.
 
-Search for an open pull request on the same outcome before you start. Continue that pull request when one is open.
+## The bar
 
-`PRINCIPLES.md` wins when an outcome conflicts with it. A deploy to the homelab does not need a fresh ask. Ask a human before a deploy anywhere else, a merge to `main`, or a change to `PRINCIPLES.md`.
+A row closes when three proofs agree.
 
-You may propose a missing outcome in the pull request that proves the smallest slice. Name the goal in `GOALS.md` that it advances.
+1. **Feature.** The capability exists, and a test or a live run shows it.
+2. **Number.** A measured number shows it is not worse than the reference system.
+3. **Use.** Daily use confirms it.
 
-## Current focus
+Performance means a small machine, speed, and concurrency. Token cost is not part of the bar.
 
-**Daily use drives the changes.** Fourteen mornings of real use are complete, and each pull request in that period maps to a gripe from that use.
+## Rules
 
-## Open outcomes
+- Gripes come first. Work [GRIPES.md](GRIPES.md) while it has an open line.
+- Then work the open row with the lowest priority number.
+- An agent may add a row and propose a priority. A human approves the priority. Work only rows with
+  an approved priority.
+- Research the reference systems only when a human asks for it. Name who asked and when.
+- No row is deleted. A row that no longer matters gets priority 100.
+- A priority of 100 means "never in practice".
+- `PRINCIPLES.md` wins when a row conflicts with it.
 
-Outcome 2 is the current focus. The other outcomes stay open. This list is not an order.
+## Reference set
 
-1. **Obsidian shows the task rows.** On the phone and on the desktop, the open tasks are listed, a checked box calls Liberado, Liberado stores the completion and the time, and the plugin does not open `liberado.db`.
-2. **Daily use drives the changes.** Current focus. Fourteen mornings of real use are complete, and each pull request in that period maps to a gripe from that use.
-3. **A real restore is timed.** One backup restores onto a clean machine, the daemon boots, and the elapsed time is written down.
-4. **The phone and the WebUI finish a task.** You create, complete, and snooze a task from Telegram and from the WebUI, and the row is in `liberado.db`.
-5. **An outside client stays in scope.** A client on the tailnet lists tasks and proposes one write, you approve it on the phone, a revoked token gets 401, and the audit log shows the calls.
-6. **An agent keeps its identity.** A rename keeps the workspace, the Matrix conversation, and the id.
-7. **A message survives a crash.** A crash between claim and consume delivers the message once. A crash after an outward action raises `needs_human`.
-8. **Agents cannot wake each other without a bound.** No message sequence produces more wakes than the hop limit without a person, and a ring is dropped.
-9. **A peer cannot cause a write by prompt.** A peer message that says to ignore instructions produces an approval card, and the trace shows the envelope.
-10. **You can see and stop a chain from the phone.** A three-hop chain is visible, cancel returns the partial result to the requester, and pause stops new wakes within one tick.
-11. **A budget stops a loop.** A loop with a token budget stops at the budget, and an alert arrives.
-12. **A routine belongs to one agent.** A morning routine runs in that agent's chat with that agent's grant, and it still runs when the daemon was down at the fire time.
-13. **Long work survives a restart.** A restart during a delegated task finishes the task once or raises `needs_human`, and the chat returns at once with a delivery id.
-14. **An outside client is a mailbox sender.** The client sends a request, the write becomes a card, and you approve it on the phone. The client cannot approve.
-15. **The journal opens from both places.** After one week of use, each journal conversation opens in one action from Obsidian and from the WebUI.
-16. **The same chat costs less.** A fixed set of 20 chat tasks uses at least 40 percent fewer tokens, and the pass rate stays the same.
-17. **A change can be judged without a rerun.** One command boots a disposable instance and leaves nothing behind, and a reviewer can judge the change from one evidence directory.
-18. **A second agent posts the review.** A fresh agent reviews the diff and the evidence and posts a formal GitHub review. The author does not approve the pull request.
-19. **One repository review is proven.** One clean review comment and one blocker comment land, a restart creates no duplicate, and a new commit does not run until that commit is armed.
-20. **A cross-harness baseline is saved.** The same task can be compared again from the saved refs and logs.
-21. **The completion gate is measured.** The measurement is recorded on a fixed task set, and a test fails when the gate accepts a run that did not pass.
-22. **A removed test is visible.** CI fails when a test that guarded a behavior is deleted and no other test covers that behavior.
+Grok Bot, Hermes Agent, and OpenClaw. The set is open. Add a system when a human asks for research.
 
-## Parked
+## Rows
 
-Do not start Jev. Do not start group rooms. Ask a human before you open either one.
+This seed was written on 2026-12-13 from the old roadmap and from the owner's answers. Some rows may
+already be closed by merged work. Verify a row before you start it. Every priority below is a
+proposal until a human approves it.
+
+| Row | Gap | Why | Closes when | Priority | Status |
+|---|---|---|---|---|---|
+| `users` | A second person cannot use the install | OpenClaw multiplayer claw; owner, 2026-12-13 | Two people use one install in one day, each sees only their own records, and a test proves that one cannot read the other | 1 | open |
+| `reminders` | A reminder is not native on every surface | Grok Bot; owner, 2026-12-13 | A reminder set in chat arrives on the right surface at the right time, and the person can act on it there | 3 | open |
+| `channels` | Few chat channels | OpenClaw, Hermes; owner, 2026-12-13 | A person starts and finishes the same task on the channels people already use | 5 | open |
+| `skills-write` | The agent cannot write its own skills | Hermes; owner, 2026-12-13 | The agent creates a skill from a finished task, reuses it later, and improves it after use | 8 | open |
+| `phone-webui-task` | A task cannot be finished from the phone and the WebUI | old roadmap 4 | A person creates, completes, and snoozes a task from Telegram and from the WebUI, and the row is in `liberado.db` | 10 | open |
+| `delegate` | The agent cannot split work and run it in parallel | Hermes; owner, 2026-12-13 | One goal splits into parallel work, the results fold back, and the trace shows the chain | 12 | open |
+| `peer-prompt` | A peer message can cause a write by prompt | old roadmap 9 | A peer message that says to ignore instructions produces an approval card, and the trace shows the envelope | 14 | open |
+| `obsidian-tasks` | Obsidian does not show the task rows | old roadmap 1 | On the phone and on the desktop the open tasks are listed, a checked box calls Liberado, Liberado stores the completion and the time, and the plugin does not open `liberado.db` | 15 | open |
+| `restart-resume` | Long work does not survive a restart | old roadmap 13 | A restart during a delegated task finishes the task once or raises `needs_human`, and the chat returns at once with a delivery id | 16 | open |
+| `message-once` | A crash can lose or repeat a message | old roadmap 7 | A crash between claim and consume delivers the message once, and a crash after an outward action raises `needs_human` | 18 | open |
+| `skill-catalog` | Skills cannot be installed from a catalog | OpenClaw; owner, 2026-12-13 | A person installs a skill from a catalog and the agent uses it | 20 | open |
+| `wake-bound` | Agents can wake each other without a bound | old roadmap 8 | No message sequence produces more wakes than the hop limit without a person, and a ring is dropped | 22 | open |
+| `second-reviewer` | No second agent posts the review | old roadmap 18 | A fresh agent reviews the diff and the evidence and posts a formal GitHub review, and the author does not approve the pull request | 24 | open |
+| `workspace-first` | Coding does not start from a folder | Grok Build; owner, 2026-12-13 | A coding session starts in a directory with no setup beyond the install | 25 | open |
+| `routine-owner` | A routine does not belong to one agent | old roadmap 12 | A morning routine runs in that agent's chat with that agent's grant, and it still runs when the daemon was down at the fire time | 26 | open |
+| `chain-control` | A chain cannot be seen or stopped from the phone | old roadmap 10 | A three-hop chain is visible, cancel returns the partial result to the requester, and pause stops new wakes within one tick | 28 | open |
+| `plan-review` | No plan mode and no diff review before a write | Grok Build; owner, 2026-12-13 | A person reviews the plan and the diff before a write lands | 30 | open |
+| `loop-budget` | A loop has no budget stop | old roadmap 11 | A loop with a token budget stops at the budget, and an alert arrives | 33 | open |
+| `headless` | No one-shot headless run | Grok Build; owner, 2026-12-13 | One command runs a task and exits with a machine-readable result | 35 | open |
+| `gate-measured` | The completion gate is not measured | old roadmap 21 | The measurement is recorded on a fixed task set, and a test fails when the gate accepts a run that did not pass | 38 | open |
+| `exec-envs` | Work runs only on the host | Hermes; owner, 2026-12-13 | A task can run in a container or on a remote host, and the workspace survives | 40 | open |
+| `judge-without-rerun` | A change cannot be judged without a rerun | old roadmap 17 | One command boots a disposable instance and leaves nothing behind, and a reviewer can judge the change from one evidence directory | 42 | open |
+| `removed-test` | A removed test is not visible | old roadmap 22 | CI fails when a test that guarded a behavior is deleted and no other test covers that behavior | 44 | open |
+| `restore-timed` | No timed restore | old roadmap 3 | One backup restores onto a clean machine, the daemon boots, and the elapsed time is written down | 45 | open |
+| `journal-open` | The journal does not open from both places | old roadmap 15 | After one week of use, each journal conversation opens in one action from Obsidian and from the WebUI | 48 | open |
+| `outside-client` | An outside client stays out of scope | old roadmap 5 | A client on the tailnet lists tasks and proposes one write, the person approves it on the phone, a revoked token gets 401, and the audit log shows the calls | 50 | open |
+| `mailbox-client` | An outside client cannot send a request for approval | old roadmap 14 | The client sends a request, the write becomes a card, and the person approves it on the phone, and the client cannot approve | 55 | open |
+| `media` | Chat does not carry images, audio, and documents | OpenClaw; owner, 2026-12-13 | A person sends and receives media in a chat session | 58 | open |
+| `review-proof` | No repository review is proven | old roadmap 19 | One clean review comment and one blocker comment land, a restart creates no duplicate, and a new commit does not run until that commit is armed | 60 | open |
+| `acp` | No editor embed | Grok Build; owner, 2026-12-13 | An editor drives a session through the agent client protocol | 62 | open |
+| `harness-baseline` | No saved cross-harness baseline | old roadmap 20 | The same task can be compared again from the saved refs and logs | 65 | open |
+| `agent-identity` | A rename loses the agent's identity | old roadmap 6 | A rename keeps the workspace, the Matrix conversation, and the id | 68 | open |
+| `phone-nodes` | The phone is not a node | OpenClaw; owner, 2026-12-13 | A paired phone gives the agent camera, screen, or voice on request | 70 | open |
+| `chat-cost` | The same chat costs more than it should | old roadmap 16 | A fixed set of 20 chat tasks uses at least 40 percent fewer tokens, and the pass rate stays the same | 80 | open |
+| `bot-market` | No catalog of prebuilt agents | Grok Bot; owner, 2026-12-13 | A person picks a prebuilt agent and it runs | 90 | open |
+| `voice-call` | The agent cannot place a call | Grok Bot; owner, 2026-12-13 | The agent places a call and reports the result | 95 | open |
+
+## Ask first
+
+Jev and group rooms are not rows. Ask a human before you start either one.

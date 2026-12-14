@@ -6,14 +6,23 @@ Read these files before you change the product:
 
 - [PRINCIPLES.md](PRINCIPLES.md) — rules you do not change
 - [GOALS.md](GOALS.md) — what success looks like
-- [ROADMAP.md](ROADMAP.md) — open outcomes
+- [ROADMAP.md](ROADMAP.md) — the parity ledger, ordered by priority
+- [GRIPES.md](GRIPES.md) — what the owner found in daily use
 
 ## Before you start
 
-1. Search for an open pull request on the same outcome. Continue that pull request when one is open.
-2. Work on the current focus in [ROADMAP.md](ROADMAP.md). Choose one slice. You choose the slice.
+1. Search for an open pull request on the same row or gripe. Continue that pull request when one is open.
+2. Work [GRIPES.md](GRIPES.md) while it has an open line. When it has none, work the open row in [ROADMAP.md](ROADMAP.md) with the lowest priority number. Choose one slice. You choose the slice.
 3. Verify the slice with tests. Break the behavior, watch the test fail, restore the code, and watch the test pass. Confirm the mutation is in the source before you run the test.
 4. Stop and ask the developer before you change [PRINCIPLES.md](PRINCIPLES.md), merge to `main`, or deploy anywhere other than the homelab. A deploy to the homelab does not need a fresh ask.
+
+## What an agent may change
+
+An agent may change anything inside a pull request. The merge gate is the control: green required checks and one review from a reviewer who is not the author.
+
+An agent may add a row to the ledger and propose a priority. A human approves the priority. Work only rows with an approved priority.
+
+Research the reference systems only when a human asks for it. Name who asked and when.
 
 ## Where work lands
 
@@ -130,7 +139,7 @@ Mutation campaigns follow [`skills/mutants-campaign.md`](skills/mutants-campaign
 
 ## Documents
 
-The agent documents are the four root files. Do not add a new tree of plans.
+The agent documents are the five root files. Do not add a new tree of plans.
 
 A few paths under `docs/` remain because a test or a CI check requires the path. Those files are not the queue. The files on disk are the list.
 

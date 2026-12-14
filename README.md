@@ -1,6 +1,6 @@
 # Liberado
 
-Rust-native personal AI system. One daemon watches a vault, reasons with a model, and acts through tools under capability limits. Surfaces (TUI, WebUI, CLI, Telegram, Matrix) are clients. They do not own the loop.
+Rust-native, self-hosted AI agent orchestrator and life integration system. One daemon serves several people, reasons with a model, and acts through tools under capability limits. Surfaces (TUI, WebUI, CLI, Telegram, Matrix, phone) are clients. They do not own the loop.
 
 ## Start here
 
@@ -9,10 +9,11 @@ Rust-native personal AI system. One daemon watches a vault, reasons with a model
 | How an agent works | [AGENTS.md](AGENTS.md) |
 | What success looks like | [GOALS.md](GOALS.md) |
 | Rules that stay in force | [PRINCIPLES.md](PRINCIPLES.md) |
-| Open outcomes | [ROADMAP.md](ROADMAP.md) |
+| The work queue | [ROADMAP.md](ROADMAP.md) |
+| What the owner found in use | [GRIPES.md](GRIPES.md) |
 | Crate inventory | [docs/spec/reference/crate-map.md](docs/spec/reference/crate-map.md) |
 
-`liberado.db` is the database. Liberado is the only writer. Obsidian is the view.
+`liberado.db` is the database and the source of truth. The daemon is the only writer. Obsidian and the other surfaces are views.
 
 ## Development
 
