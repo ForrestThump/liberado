@@ -18,7 +18,7 @@ Read these files before you change the product:
 
 ## What an agent may change
 
-An agent may change anything inside a pull request. The merge gate is the control: green required checks and one review from a reviewer who is not the author.
+An agent may change the product inside a pull request. A change to [PRINCIPLES.md](PRINCIPLES.md), a merge to `main`, or a deploy anywhere other than the homelab still stops and asks the developer. The merge gate is the control: green required checks and one review from a reviewer who is not the author.
 
 An agent may add a row to the ledger and propose a priority. A human approves the priority. Work only rows with an approved priority.
 
