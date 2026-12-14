@@ -12,7 +12,7 @@ Read these files before you change the product:
 ## Before you start
 
 1. Search for an open pull request on the same row or gripe. Continue that pull request when one is open.
-2. Work [GRIPES.md](GRIPES.md) while it has an open line. When it has none, work the open row in [ROADMAP.md](ROADMAP.md) with the lowest priority number. Choose one slice. You choose the slice.
+2. Work [GRIPES.md](GRIPES.md) while it has an open line. When it has none, work the open row in [ROADMAP.md](ROADMAP.md) with the lowest approved priority number. Choose one slice. You choose the slice.
 3. Verify the slice with tests. Break the behavior, watch the test fail, restore the code, and watch the test pass. Confirm the mutation is in the source before you run the test.
 4. Stop and ask the developer before you change [PRINCIPLES.md](PRINCIPLES.md), merge to `main`, or deploy anywhere other than the homelab. A deploy to the homelab does not need a fresh ask.
 

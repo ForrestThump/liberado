@@ -16,7 +16,7 @@ Performance means a small machine, speed, and concurrency. Token cost is not par
 ## Rules
 
 - Gripes come first. Work [GRIPES.md](GRIPES.md) while it has an open line.
-- Then work the open row with the lowest priority number.
+- Then work the open row with the lowest approved priority number.
 - An agent may add a row and propose a priority. A human approves the priority. Work only rows with
   an approved priority.
 - Research the reference systems only when a human asks for it. Name who asked and when.
