@@ -1,8 +1,10 @@
-## Row and outcome
+## Outcome
 
-Row: `<id and name, or "proposed — added in this pull request">`
+Row or gripe: `<the row from ROADMAP.md, the line from GRIPES.md, or "proposed — added in this pull request">`
 
-Advances outcome: `<O1–O8 from docs/roadmap.md>`
+Goal: `<name from GOALS.md>`
+
+Priority: `<approved, or proposed for approval>`
 
 ## Still open
 
@@ -34,9 +36,9 @@ Restored result: `<passing command and result>`
 
 - Base: `<develop | main | predecessor>`
 - Base SHA: `<sha>`
-- Predecessor: `<row or none>`
+- Predecessor: `<row, gripe, or none>`
 - Shared files: `<paths or none>`
-- Merge order: `<after row, or directly after the base>`
+- Merge order: `<after the row or gripe, or directly after the base>`
 
 ## Independent review
 
