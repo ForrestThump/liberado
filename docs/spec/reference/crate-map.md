@@ -2,8 +2,8 @@
 
 > **Generated file - do not edit.** Regenerate with `liberado docs crate-map`.
 > Source of truth: each crate's `Cargo.toml` (`description` + `[package.metadata.liberado] role`).
-> Layer semantics and dependency rules: [contracts.md](../architecture/contracts.md) and
-> `crates/test-support/tests/layer_rules.rs` (the same role tags, mechanically enforced).
+> Layer semantics and dependency rules: `crates/test-support/tests/layer_rules.rs`
+> (the same role tags, mechanically enforced).
 
 60 workspace crates.
 

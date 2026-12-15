@@ -1,11 +1,10 @@
 //! Soft Chats | Agents shelf partition for the WebUI sidebar.
 //!
-//! Client-side only — see `docs/spec/architecture/chat-agent-surface-mode.md` §4 S2.
+//! Client-side only.
 
 use chat_client_contract::{ConvHeader, ConversationSearchResult, SurfaceMode};
 
-/// Which shelf the sidebar list is showing. Soft client-side taxonomy only —
-/// see `docs/spec/architecture/chat-agent-surface-mode.md` §4 S2.
+/// Which shelf the sidebar list is showing. Soft client-side taxonomy only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Shelf {
     #[default]

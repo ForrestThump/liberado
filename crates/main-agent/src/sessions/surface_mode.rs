@@ -1,7 +1,6 @@
 //! Create-time `surface_mode` stamp + conversation create (Reading B / Slice 1).
 //!
 //! Kept off `sessions.rs` so that file stays at its cyclomatic / ploc baseline.
-//! Spec: `docs/spec/architecture/chat-agent-surface-mode.md`.
 
 use liberado_conversation_store::{
     AgentProfiles, Author, NewConversation, NewNode, SurfaceMode, Ulid,

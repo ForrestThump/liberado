@@ -7,8 +7,8 @@
 //! status-code mapping quirks (e.g. OpenRouter's extra `402` for insufficient credits).
 //!
 //! Before this was extracted, `liberado-provider-deepseek` and `liberado-provider-openrouter` had
-//! byte-for-byte identical copies of everything in this module (found via `cargo dupes`,
-//! `docs/future-work/archive/hygiene-audit-2026-07-04.md`) — a bug in this translation logic needed fixing
+//! byte-for-byte identical copies of everything in this module (found via `cargo dupes`) — a bug in
+//! this translation logic needed fixing
 //! twice, and a third OpenAI-compatible backend would have been a third copy.
 
 use std::collections::{HashMap, HashSet};
@@ -346,8 +346,7 @@ fn parse_usage(u: &Value) -> Option<Usage> {
 /// `extra_client_error_status` folds in a backend's own client-error codes beyond the common set
 /// (e.g. OpenRouter's `402` for insufficient account credits) into the same `InvalidRequest`
 /// bucket — the last per-backend difference between what used to be two separate `map_status`
-/// copies in `liberado-provider-deepseek`/`liberado-provider-openrouter`
-/// (`docs/future-work/archive/hygiene-audit-2026-07-05.md`), now just a data parameter.
+/// copies in `liberado-provider-deepseek`/`liberado-provider-openrouter`, now just a data parameter.
 pub fn map_status(status: u16, body: String, extra_client_error_status: &[u16]) -> ProviderError {
     match status {
         429 => ProviderError::RateLimited,

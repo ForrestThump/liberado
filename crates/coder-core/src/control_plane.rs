@@ -3,8 +3,6 @@
 //! Liberado operates coding agents as interchangeable workers across task lifetimes.
 //! The control plane owns the durable append-only task ledger, orthogonal evidence
 //! dimensions, worker port interface, and context synthesis engine.
-//!
-//! See `docs/future-work/coding-worker-control-plane.md` for the architectural specification.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

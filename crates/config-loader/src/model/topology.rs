@@ -43,7 +43,7 @@ pub struct Topology {
     /// Declared inference backends — base URL, default model, and env var names for each. Adding
     /// a new OpenAI-compatible backend (OpenAI direct, Groq, Together, ...) is a new entry here,
     /// not a new crate: every backend is built by the single, generic
-    /// `liberado-provider-openai-compat` (`docs/future-work/archive/hygiene-audit-2026-07-05.md`'s follow-up).
+    /// `liberado-provider-openai-compat`.
     /// Seeded with `deepseek`/`openrouter` by default so an empty/absent config still boots exactly
     /// as before this field existed.
     pub providers: Vec<ProviderProfile>,
@@ -110,7 +110,7 @@ pub struct Topology {
     /// worker). Each field is optional and falls back to [`Self::provider`] + that provider's
     /// model/defaults, so an empty table is exactly today's single-model behavior. Lets the operator
     /// tier models (fast/cheap router, strong worker) and dial thinking/temperature per role from
-    /// config — no rebuild. See `docs/future-work/latency-and-routing-observability-plan.md` §3.
+    /// config — no rebuild.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub roles: HashMap<ModelRole, RoleOverride>,
 
@@ -569,9 +569,8 @@ fn default_fallback_status_codes() -> Vec<u16> {
 }
 
 /// A named dispatcher/executor pool (Decision 18 checkpoint #3): authority segregation only, not
-/// coordination — pools never communicate with each other (see
-/// `docs/future-work/ideas/a2a-protocol-idea.md`'s research note on why cross-pool/agent coordination is
-/// explicitly out of scope). A pool's authority is just `Policy::capabilities_for(name)` — no new
+/// coordination — pools never communicate with each other, because cross-pool/agent coordination is
+/// explicitly out of scope. A pool's authority is just `Policy::capabilities_for(name)` — no new
 /// capability mechanism, the name *is* the component. v1 shares the same provider/tuning as every
 /// other pool; only the capability grant differs (see this crate's `CronSchedule`/`HookConfig`
 /// `pool` fields for how an event gets routed to one).
@@ -601,7 +600,7 @@ pub struct ProjectConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// Ship / fast / deep preflight profiles (language-agnostic ordered commands).
-    /// See `config.example/topology.toml` and `docs/spec/architecture/verifiers.md`.
+    /// See `config.example/topology.toml`.
     #[serde(default)]
     pub preflight: ProjectPreflightConfig,
 }

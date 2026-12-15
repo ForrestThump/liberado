@@ -220,7 +220,7 @@ pub const CONVERSATION_WRAP_UP_TURNS: u32 = 1;
 /// real live finding from `liberado-heuristics-tuner`'s executor-layer tuning (a scenario needing
 /// two distinct tool calls scored 0/6 across two independent runs, even under system prompts that
 /// explicitly instructed both calls — the nudge's own wording was working against the prompt at
-/// exactly the moment it mattered, docs/future-work/heuristics-tuning-engine-plan.md).
+/// exactly the moment it mattered).
 /// How many times a run will hand a malformed `submit_report` back to the model before giving up.
 ///
 /// Two, because the failure it guards is a schema slip the model corrects on being told (a missing

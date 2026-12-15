@@ -129,8 +129,10 @@ fn generate(root: &Path) -> std::io::Result<(String, usize)> {
         "> **Generated file - do not edit.** Regenerate with `liberado docs crate-map`.\n",
     );
     out.push_str("> Source of truth: each crate's `Cargo.toml` (`description` + `[package.metadata.liberado] role`).\n");
-    out.push_str("> Layer semantics and dependency rules: [contracts.md](../architecture/contracts.md) and\n");
-    out.push_str("> `crates/test-support/tests/layer_rules.rs` (the same role tags, mechanically enforced).\n\n");
+    out.push_str(
+        "> Layer semantics and dependency rules: `crates/test-support/tests/layer_rules.rs`\n",
+    );
+    out.push_str("> (the same role tags, mechanically enforced).\n\n");
     out.push_str(&format!("{} workspace crates.\n", crates.len()));
 
     for role in ROLE_ORDER {

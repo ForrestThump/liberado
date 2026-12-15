@@ -3,8 +3,7 @@
 //! Tasks are Obsidian Tasks lines in any note the walker is allowed to open.
 //! A line the task import took is read from its row in `liberado.db`, because
 //! that import drops the `#task` tag from the line. Events are [Full Calendar](https://github.com/obsidian-community/obsidian-full-calendar)
-//! frontmatter, plus a titled note under a `calendar/` folder (the vault layout in
-//! `docs/spec/liberado-architecture.md`). Dates are calendar dates in the operator zone.
+//! frontmatter, plus a titled note under a `calendar/` folder. Dates are calendar dates in the operator zone.
 //! `cron_expr` stays UTC.
 
 mod completions;

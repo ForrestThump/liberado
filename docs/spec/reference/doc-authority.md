@@ -1,6 +1,6 @@
 # doc-authority.md
 
-This path remains because a test or a CI check requires it.
+This path remains because `docs-audit.toml` names it in a contract and in an impact rule.
 
 The metadata field is canonical_for.
 The generated index is rebuilt by `liberado docs metadata generate`.

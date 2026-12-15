@@ -338,7 +338,7 @@ pub enum Capability {
     /// hopeful prompt is not a boundary.
     ExecuteTool(String),
     /// Permission to **interrupt a human for guidance** — the human-input channel
-    /// (`docs/spec/architecture/channels-and-interactivity.md`, Decision A: interactivity is a
+    /// (Decision A: interactivity is a
     /// capability, not a session subtype).
     ///
     /// A session whose grant omits this may not await human input: the kernel hands its pack a

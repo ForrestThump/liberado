@@ -311,8 +311,7 @@ pub struct ConvHeader {
     pub spawned_by: Option<String>,
     /// Which chat-surface shelf this conversation lives on. `#[serde(default)]`
     /// so a row missing the field (any pre-stamp log, any older client) reads
-    /// as `Chat`. Stamped at create; see
-    /// `docs/spec/architecture/chat-agent-surface-mode.md` for the rule.
+    /// as `Chat`. Stamped at create.
     #[serde(default)]
     pub surface_mode: SurfaceMode,
     /// Coding project attached to this chat. Absent when none is attached.

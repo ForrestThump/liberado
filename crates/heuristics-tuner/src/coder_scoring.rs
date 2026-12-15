@@ -5,7 +5,7 @@
 //! scoring (scripted MCP tools) with coding-domain gates that PR dispatch actually cares about.
 //!
 //! The scored-scenario type is an alias to [`crate::scored_scenario::ScoredScenario<O, E>`]
-//! (item #3 of `docs/future-work/research/archive/minimax_m3_suggested_simplifications.md`);
+//! (item #3 of the shared scored-scenario extraction);
 //! per-layer
 //! extras (`outcome_match_rate`, `nonempty_diff_rate`, the diagnostic breakdown dimensions,
 //! `aggregate` → [`CoderFitness`]) live here. Workspace plumbing (`score_one`, `build_request`,

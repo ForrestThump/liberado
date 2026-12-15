@@ -74,7 +74,7 @@ pub struct SessionHeader {
     /// Which chat-surface shelf this session lives on. Parallel to
     /// `chat_client_contract::SurfaceMode`; same wire spelling, same
     /// `Chat` default. `#[serde(default)]` so pre-stamp logs read as
-    /// `Chat`. Spec: `docs/spec/architecture/chat-agent-surface-mode.md`.
+    /// `Chat`.
     ///
     /// Reading B (locked in the plan): the stamp is create-time +
     /// profile-class, **not** `goal.is_some()`. A goal session with no
@@ -248,8 +248,7 @@ pub struct NewSession {
     /// Which chat-surface shelf this session lives on. `Default = Chat` so
     /// every existing call site (which constructs via `..Default::default()`)
     /// stays chat unless it opts in. The chat-client-contract stamp flows
-    /// through here. Spec:
-    /// `docs/spec/architecture/chat-agent-surface-mode.md`.
+    /// through here.
     pub surface_mode: SurfaceMode,
     /// Singleton Agent Creator marker. Default false. Forks pass false even
     /// when the source is the creator — a branch is not a second creator.

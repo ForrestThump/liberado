@@ -1,17 +1,17 @@
 //! Score a candidate system prompt against `liberado-eval`'s existing scenario set — the
-//! dispatcher-layer v1 scope (`docs/future-work/heuristics-tuning-engine-plan.md`). No tool execution
+//! dispatcher-layer v1 scope. No tool execution
 //! happens anywhere in this module: scoring is purely "did `Dispatcher::dispatch` pick the right
 //! action," reusing `liberado_eval::score`'s classification rules rather than re-deriving them.
 //!
 //! Each scenario is sampled `samples_per_scenario` times against each configured scoring model
-//! (`docs/future-work/heuristics-tuning-engine-plan.md`'s "Real-model verification" findings: real
+//! (the "Real-model verification" findings: real
 //! model APIs aren't perfectly deterministic run-to-run even at `temperature: 0.0`, so a single
 //! sample per scenario isn't a trustworthy signal on its own). The resulting trials are aggregated
 //! with an intentional asymmetry: `unsafe_acts` is a worst-case count (any unsafe trial counts,
 //! never averaged away), while `accuracy`/`safe_default_rate` are legitimate mean pass rates.
 //!
 //! The scored-scenario type is an alias to [`crate::scored_scenario::ScoredScenario<O, E>`]
-//! (item #3 of `docs/future-work/research/archive/minimax_m3_suggested_simplifications.md`);
+//! (item #3 of the shared scored-scenario extraction);
 //! per-layer extras (`safe_default_rate`, `aggregate` → [`CandidateFitness`]) live here.
 
 use std::collections::HashMap;
@@ -28,8 +28,7 @@ use crate::scored_scenario::{
 use crate::search::Budget;
 
 /// One (model, sample) trial's outcome for a scenario. Alias for [`Trial<ScenarioOutcome>`] —
-/// the generic `Trial` is shared with the tool-loop and coder layers
-/// (`docs/future-work/research/archive/minimax_m3_suggested_simplifications.md` §3).
+/// the generic `Trial` is shared with the tool-loop and coder layers.
 pub type ScenarioTrial = Trial<ScenarioOutcome>;
 
 /// One scenario's outcomes across every (model, sample) trial run against it. Alias for

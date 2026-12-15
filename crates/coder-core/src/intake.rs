@@ -1,6 +1,6 @@
 //! Criteria intake DTOs — thinking model turns a human writeup into a draft contract.
 //!
-//! See `docs/spec/architecture/verifiers.md` §3. Freeze is a product/UI step; these types are the
+//! Freeze is a product/UI step; these types are the
 //! structured output surface for `complete_json`.
 
 use liberado_common::UtcStamp;

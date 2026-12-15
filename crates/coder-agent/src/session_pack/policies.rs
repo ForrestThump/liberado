@@ -2,7 +2,7 @@
 //!
 //! Same layering as [`super::intake::IntakeSettings`]: payload wins, then overrides, then defaults.
 //! Plan and explore are **not** a parallel permission system — they are presets of the existing
-//! [`PathPolicy`] / [`CommandPolicy`] values (`docs/future-work/coding-tui-plan.md`: modes are
+//! [`PathPolicy`] / [`CommandPolicy`] values (modes are
 //! capability/path tiers, not different agents), selected by a single [`CodingMode`].
 
 use liberado_coder_core::{

@@ -148,7 +148,6 @@ fn generate_future_work_readme(docs: &[Document]) -> String {
         "| Doc | Role |", "|-----|------|",
         "| **[GRIPES.md](../../GRIPES.md)** | What the owner found in daily use. Start here. |",
         "| **[ROADMAP.md](../../ROADMAP.md)** | The parity ledger. The stub docs/roadmap.md is not the queue. |",
-        "| [archive/](archive/README.md) | Finished plans, closed audits — **not current truth** |",
         "| [CATALOG.md](../CATALOG.md) | Repository-wide document catalog |", "", "## Active documents", "",
         "Only root documents with `status: active` appear here. Active means current",
         "evidence later work has to read. Draft plans are not selectable. Work",
@@ -647,7 +646,7 @@ fn assert_decision_status_vocabulary() -> Result<(), Box<dyn std::error::Error>>
 /// A normative document must not link to an archive path as content.
 fn assert_normative_archive_link() -> Result<(), Box<dyn std::error::Error>> {
     let archive = lint_documents_for_test(vec![test_document(
-        "docs/spec/architecture/contracts.md",
+        "docs/spec/reference/doc-authority.md",
         "kind: architecture\nstatus: active\nauthority: normative",
         "See [old](../future-work/archive/old.md).",
     )])?;
@@ -689,14 +688,17 @@ fn assert_exact_case() -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     fs::create_dir_all(root.join("docs/spec/reference"))?;
-    fs::write(root.join("docs/spec/reference/api.md"), "# api\n")?;
+    fs::write(
+        root.join("docs/spec/reference/doc-authority.md"),
+        "# authority\n",
+    )?;
     assert_rule(
         "exact case rejects wrong case",
-        !exact_file(root, &format!("docs/spec/reference/{}", "API.md")),
+        !exact_file(root, &format!("docs/spec/reference/{}", "DOC-AUTHORITY.md")),
     )?;
     assert_rule(
         "exact case accepts matching path",
-        exact_file(root, "docs/spec/reference/api.md"),
+        exact_file(root, "docs/spec/reference/doc-authority.md"),
     )
 }
 

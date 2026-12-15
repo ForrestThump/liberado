@@ -77,8 +77,7 @@ impl Author {
 /// Which **chat-surface shelf** a conversation belongs to. Parallel to
 /// `chat_client_contract::SurfaceMode`; the two share a wire and disk
 /// representation but live in separate crates because the layer rules forbid
-/// stores from depending on the client crate. Spec:
-/// `docs/spec/architecture/chat-agent-surface-mode.md`.
+/// stores from depending on the client crate.
 ///
 /// `#[serde(rename_all = "lowercase")]` so the wire is the human-readable
 /// string (`"chat"`, `"agent"`); `Default = Chat` is the honest missing-field
@@ -92,8 +91,7 @@ pub enum SurfaceMode {
 }
 
 /// The chat-surface shelf a named profile falls into. Small conservative set
-/// matching specialist hats in example `policy.toml` / topology. Spec:
-/// `docs/spec/architecture/chat-agent-surface-mode.md`.
+/// matching specialist hats in example `policy.toml` / topology.
 ///
 /// New code should hold an [`AgentProfiles`] and call [`AgentProfiles::is_agent`]
 /// — this free function is kept as a zero-config shortcut and is exactly
@@ -294,8 +292,7 @@ pub struct ConversationHeader {
     pub grant: SessionGrant,
     /// Which chat-surface shelf this conversation lives on. `#[serde(default)]`
     /// so a row missing the field (any pre-stamp log) reads as `Chat`. Stamped
-    /// at create; see `docs/spec/architecture/chat-agent-surface-mode.md` for
-    /// the rule. The on-disk value is honored as written; the chat-lens
+    /// at create. The on-disk value is honored as written; the chat-lens
     /// projection (`SessionHeader::to_conversation_header`) **upgrades** a
     /// defaulted `Chat` row to `Agent` when the row's `grant.profile` is in
     /// `agent_profiles`, so a 2026-09 chat under the `coding` profile reads
@@ -369,8 +366,7 @@ pub struct NewConversation {
     /// so the create path has one authority and a deployment's
     /// `[chat] agent_profiles` config flows through the call, not around it.
     /// Passing `surface_mode: SurfaceMode::default()` explicitly is fine in
-    /// tests; production call sites compute it. See
-    /// `docs/spec/architecture/chat-agent-surface-mode.md`.
+    /// tests; production call sites compute it.
     pub surface_mode: SurfaceMode,
     /// Stamp the singleton Agent Creator marker. Default false. See
     /// [`ConversationHeader::agent_creator`](ConversationHeader::agent_creator).

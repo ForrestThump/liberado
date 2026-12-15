@@ -1,6 +1,6 @@
 //! Chat-aware cron delivery: fold a finished cron brief into the bound channel conversation, held
 //! until the human is between messages, so a reply carries the brief in context and a brief never
-//! barges into an active chat. Design: `docs/future-work/ideas/cron-delivery-timing-idea.md`.
+//! barges into an active chat.
 //!
 //! Telegram is one binding. The brief lands in that binding's session.
 
