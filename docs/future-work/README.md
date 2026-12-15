@@ -14,7 +14,6 @@ Do not edit the tables by hand — update document frontmatter and re-run genera
 |-----|------|
 | **[GRIPES.md](../../GRIPES.md)** | What the owner found in daily use. Start here. |
 | **[ROADMAP.md](../../ROADMAP.md)** | The parity ledger. The stub docs/roadmap.md is not the queue. |
-| [archive/](archive/README.md) | Finished plans, closed audits — **not current truth** |
 | [CATALOG.md](../CATALOG.md) | Repository-wide document catalog |
 
 ## Active documents
@@ -35,10 +34,6 @@ archive/ only after its useful facts live in spec, Rustdoc, or an ADR.
 
 | Doc | Status | Kind |
 |-----|--------|------|
-| [coding-tui-plan.md](coding-tui-plan.md) | historical | plan |
-| [coding-worker-control-plane.md](coding-worker-control-plane.md) | historical | plan |
-| [context-compaction-viewport-rearchitecture.md](context-compaction-viewport-rearchitecture.md) | historical | plan |
-| [heuristics-tuning-engine-plan.md](heuristics-tuning-engine-plan.md) | historical | plan |
-| [latency-and-routing-observability-plan.md](latency-and-routing-observability-plan.md) | historical | plan |
+| *(none)* | | |
 
 Start every planning session at [GRIPES.md](../../GRIPES.md). When it has no open line, work [ROADMAP.md](../../ROADMAP.md). The stub docs/roadmap.md is not the queue.

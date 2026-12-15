@@ -54,7 +54,6 @@
 //! `get_agent_grants` is `GET /api/conversations/{id}/grant`: the grant stored
 //! on the current session header for a conversation or an Agents-shelf agent.
 //! Neither tool decides a request. There is no approve tool and no resolve tool.
-//! Spec: `docs/spec/reference/operator-dogfood-mcp.md`.
 
 mod base_url;
 mod client;

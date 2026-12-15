@@ -43,7 +43,7 @@ pub use sessions::{
 };
 // Re-exported so a daemon wiring `tuning.toml [chat] agent_profiles` can
 // build an `AgentProfiles` without depending on `liberado-conversation-store`
-// directly. Spec: `docs/spec/architecture/chat-agent-surface-mode.md`.
+// directly.
 pub use liberado_agent_workspace::{WORKSPACE_TOOL_NAMES, WorkspaceSettings};
 pub use liberado_conversation_store::AgentProfiles;
 

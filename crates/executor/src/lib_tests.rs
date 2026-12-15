@@ -1638,7 +1638,7 @@ async fn short_cycle_tool_removal_lets_the_task_actually_succeed() {
 
 #[tokio::test]
 async fn a_doom_loop_gets_its_own_nudge_even_after_the_cycle_guard_already_struck_once() {
-    // Regression for the shared-counter bug (`docs/future-work/archive/hygiene-audit-2026-07-05.md` P2.1):
+    // Regression for the shared-counter bug (hygiene audit P2.1):
     // the short-cycle guard strikes first (tool-a/tool-b alternating), then, entirely
     // unrelated, `search` repeats 3x in a row for the FIRST time. With one counter shared
     // between both mechanisms, doom-loop's first-ever detection would have inherited the

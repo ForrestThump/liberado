@@ -15,8 +15,7 @@
 //! The typed *model* (`Config`/`Topology`/`Policy`/`Tuning`/…) and its model-level
 //! [`Config::validate`] live in `liberado-config-loader`, not here — that crate's own cross-cutting
 //! validation needs the model, and this crate already depends on it, so putting the model here
-//! instead would create a cycle (moved from `liberado-common` 2026-07-04,
-//! `docs/future-work/archive/hygiene-audit-2026-07-04.md`). Re-exported below so callers still reach it as
+//! instead would create a cycle (moved from `liberado-common` 2026-07-04). Re-exported below so callers still reach it as
 //! `liberado_config::Config` et al. — "the config crate" stays the natural place to import it from.
 //!
 //! Deliberately dependency-light: `liberado-common`, `liberado-config-loader`, and `toml_edit`

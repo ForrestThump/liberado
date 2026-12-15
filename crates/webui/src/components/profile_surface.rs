@@ -1,7 +1,7 @@
 //! Profile chip and `/profile` are chat-surface controls.
 //!
 //! An Agent conversation keeps the profile it was created with. The header chip hides, and
-//! `/profile` does not open the picker. Spec: `docs/spec/architecture/chat-agent-surface-mode.md` §6e.
+//! `/profile` does not open the picker.
 
 use chat_client_contract::SurfaceMode;
 use dioxus::prelude::*;

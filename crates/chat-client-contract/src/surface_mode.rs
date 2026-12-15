@@ -1,7 +1,7 @@
 //! Chat-surface shelf stamp shared by every chat client.
 //!
 //! Soft client-side taxonomy (`chat` vs `agent`); the kernel does not branch on
-//! it. Spec: `docs/spec/architecture/chat-agent-surface-mode.md`.
+//! it.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +12,7 @@ use serde::{Deserialize, Serialize};
 /// - `Agent` — a long-lived specialist chat, Grok-Bot-style: a curated-hat
 ///   context with named tools, never terminal. The stamp is create-time
 ///   (explicit `surface_mode`, or `grant.profile` in a small `agent_profiles`
-///   set) — **not** `goal.is_some()`. Spec:
-///   `docs/spec/architecture/chat-agent-surface-mode.md`.
+///   set) — **not** `goal.is_some()`.
 ///
 /// `#[serde(rename_all = "lowercase")]` so the wire is the human-readable
 /// string (`"chat"`, `"agent"`); `Default = Chat` is the honest missing-field

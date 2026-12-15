@@ -3,8 +3,6 @@
 //! Talks HTTP only to a running daemon. Assertion logic lives here so unit tests can exercise
 //! pure decisions without a box. The binary (`main.rs`) loads config, runs paths, prints JSON,
 //! writes the vault report, and sets the exit code.
-//!
-//! Operational commands and safety rules are in `docs/impl/live-conformance.md`.
 
 pub mod client;
 pub mod config;

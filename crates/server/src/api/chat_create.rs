@@ -19,8 +19,7 @@ use super::chat::{CHAT_DISABLED_HINT, chat_error, resolve_chat_grant};
 /// Absent profile → default-grant Chat (same as New Chat's eventual first-message path).
 ///
 /// `agent_creator: true` ignores `profile` and `title` and find-or-creates the singleton Agent
-/// Creator session (201 the first time, 200 after that). See
-/// `docs/spec/architecture/chat-agent-surface-mode.md` §6e.
+/// Creator session (201 the first time, 200 after that).
 ///
 /// `automation_editor: true` opens a new Automation Editor chat (§6f). `profile` and
 /// `title` on that body are ignored. Optional `target` is hidden prompt context for

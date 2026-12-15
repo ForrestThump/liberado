@@ -155,7 +155,7 @@ impl GoalSessionHub {
     /// config. It is recorded on the session and never widened afterwards.
     ///
     /// **Interactivity is a capability**, not a session subtype
-    /// (`docs/spec/architecture/channels-and-interactivity.md`, Decision A): a grant without
+    /// (Decision A): a grant without
     /// `Capability::AskHuman` gets no inbound input sender at all, so its pack receives an
     /// already-closed [`InputChannel`] and *cannot* block on a human who may not be there. This is
     /// the structural difference between an attended `/spawn` and an unattended cron.

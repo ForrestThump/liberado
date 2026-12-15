@@ -1,4 +1,4 @@
-//! Tier-1 live conformance suite (docs/impl/live-conformance.md).
+//! Tier-1 live conformance suite.
 //!
 //! In-process, production-shaped goals HTTP surface over a **durable** `SessionStore`
 //! (the same store type production boots) + `MockProvider` where a model is required.

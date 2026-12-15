@@ -1,7 +1,7 @@
 //! # liberado-server
 //!
 //! The Liberado daemon process, as a library: it assembles the provider/chat/daemon (via
-//! `liberado_bootstrap`), spawns the vault watch loop, and serves the HTTP/SSE API (`docs/spec/reference/api.md`)
+//! `liberado_bootstrap`), spawns the vault watch loop, and serves the HTTP/SSE API
 //! plus the built web frontend. The `liberado serve` subcommand calls [`run`]; this crate ships no
 //! binary and does not init the global tracing subscriber (the CLI owns that, so a library embedding
 //! us doesn't fight over it).
@@ -888,7 +888,7 @@ async fn build_chat(
 
     // Chat-surface shelf (CAS1): the `[chat] agent_profiles` config is the
     // deploy-tunable source of which named profiles stamp `Agent` on the
-    // chat lens — see `docs/spec/architecture/chat-agent-surface-mode.md`.
+    // chat lens.
     // Without this thread, a deployment adding `designer` would compile but
     // not see `designer` chats shelved under `agent` until a code change.
     let chat_agent_profiles =

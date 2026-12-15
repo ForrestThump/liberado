@@ -11,8 +11,6 @@
 //! config carry it), so it needs no plumbing. The **correlation id** rides on a tokio task-local set
 //! at the hop seams ([`with_correlation`]) — the chat turn keys the session id, the dispatch pack
 //! keys the dispatch `correlation_id` — so face turns and the work they trigger can be joined.
-//!
-//! See `docs/future-work/latency-and-routing-observability-plan.md` (§4).
 
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};

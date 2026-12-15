@@ -103,7 +103,7 @@ async fn build_task_context_separates_workspace_summary_from_session_history() {
     );
 }
 
-/// Mutation-survivor kills (see `docs/validation/mutation-testing/mutation-testing-report-coder-runner.md`).
+/// Mutation-survivor kills.
 /// These live here rather than in a new file so `main.rs` stays under the module-health
 /// ratchet — every line added to `main.rs` regresses its Ploc baseline.
 /// A temp repo with one committed file, a bare `origin` remote, and a branch ready to push.

@@ -6,7 +6,7 @@
 //! Liberado loop backend.
 //!
 //! Also hosts **verifier** and **criteria-intake** DTOs (`verify`, `intake`) — domain-agnostic shapes
-//! first consumed by the coding pack; see `docs/spec/architecture/verifiers.md`.
+//! first consumed by the coding pack.
 
 mod coherence;
 pub mod control_plane;
@@ -532,7 +532,7 @@ pub struct CoderRoleConfig {
     pub reasoning: Option<String>,
 }
 
-/// Completion-gate settings for a coder run (S1 of `docs/future-work/coding-tui-plan.md`).
+/// Completion-gate settings for a coder run (slice S1).
 ///
 /// The gate replaces the single-critic check with a remembered gatekeeper plus a quorum of cold
 /// reviewers, adjudicated by `liberado_session::CompletionGate`. Every reviewer reuses the
@@ -833,7 +833,7 @@ pub struct CoderRunConfig {
     pub command_policy: CommandPolicy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validation_command: Option<CoderCommandConfig>,
-    /// Ordered harness checks (see `docs/spec/architecture/verifiers.md`). When empty, a single
+    /// Ordered harness checks. When empty, a single
     /// `validation_command` is still honored as a legacy one-entry pipeline.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verifiers: Vec<VerifierSpec>,

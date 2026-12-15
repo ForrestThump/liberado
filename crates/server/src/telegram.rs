@@ -21,7 +21,7 @@ use crate::state::AppState;
 /// Bound conversation + slash-command adapter over the same face agent as HTTP chat.
 ///
 /// `bindings` is shared with the chat-delivering notifier so a cron brief appends into the
-/// *same* conversation a reply continues (see `docs/future-work/ideas/cron-delivery-timing-idea.md`).
+/// *same* conversation a reply continues.
 #[derive(Clone)]
 pub struct TextChatBridge {
     pub state: Arc<AppState>,

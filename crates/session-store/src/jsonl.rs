@@ -108,8 +108,7 @@ pub struct SessionStore {
     /// The chat-surface `agent_profiles` set used by the chat-lens projection
     /// on every read. Defaults to the conservative built-in set; deployments
     /// that have a `[chat] agent_profiles` override wire it via
-    /// [`with_agent_profiles`](Self::with_agent_profiles). Spec:
-    /// `docs/spec/architecture/chat-agent-surface-mode.md`.
+    /// [`with_agent_profiles`](Self::with_agent_profiles).
     agent_profiles: AgentProfiles,
     /// User-created chat projects. Not a coding root.
     projects: Arc<tokio::sync::Mutex<user_projects::UserCatalog>>,

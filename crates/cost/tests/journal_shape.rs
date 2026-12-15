@@ -9,7 +9,7 @@
 //! keeps printing money, and reports `cache_hit_rate: n/a` — with every cached token repriced at
 //! the full input rate. The total goes *up* and nothing looks broken.
 //!
-//! §6 of `docs/spec/architecture/failure-modes.md`: two things that should agree, and nothing
+//! Failure class §6: two things that should agree, and nothing
 //! checks that they do. This is the check.
 
 use liberado_cost::{JournalEvent, load_latency_events_from_str};

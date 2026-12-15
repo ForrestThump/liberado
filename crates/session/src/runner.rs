@@ -100,8 +100,7 @@ impl InputChannel {
 ///
 ///   The zone-write-class guard would be the other half of that defence, but it is **inert in
 ///   practice**: no MCP in `topology.toml` declares zones, so `resolve_zone` returns `None` for
-///   every tool and the guard never fires. See `docs/future-work/archive/one-execution-engine-live-test.md`
-///   § "Control F".
+///   every tool and the guard never fires.
 /// * `grant.overrides` — the pack's own **opaque** config (role, model, prompt path). The kernel
 ///   never interprets it; only this pack does.
 pub struct PackContext<'a> {

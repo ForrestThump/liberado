@@ -1,7 +1,6 @@
 //! Chat-surface `agent_profiles` field + builder on [`ChatSessions`].
 //!
 //! Kept off `sessions.rs` so that file stays at its cyclomatic / ploc baseline.
-//! Spec: `docs/spec/architecture/chat-agent-surface-mode.md`.
 
 use liberado_conversation_store::AgentProfiles;
 
