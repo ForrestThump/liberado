@@ -34,7 +34,8 @@ pub fn tool_schemas() -> Vec<Value> {
                 "properties": {
                     "status": { "type": "string", "enum": ["open", "done", "all"] },
                     "note_path": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "offset": { "type": "integer", "minimum": 0 }
                 }
             }),
         ),

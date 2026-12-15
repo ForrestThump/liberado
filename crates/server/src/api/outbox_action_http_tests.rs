@@ -742,6 +742,7 @@ async fn tray_done_with_life_and_no_stored_task_still_checks_the_note() {
                 status: None,
                 note_path: None,
                 limit: 10,
+                offset: 0,
             })
             .unwrap()
             .is_empty()

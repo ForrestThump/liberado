@@ -136,6 +136,7 @@ impl TaskRows {
             status: None,
             note_path: None,
             limit: limit.saturating_add(1),
+            offset: 0,
         })?;
         if rows.len() as u64 > u64::from(limit) {
             tracing::warn!(

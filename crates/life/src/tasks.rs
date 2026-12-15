@@ -45,6 +45,8 @@ pub struct ListTasksQuery {
     /// Optional vault-relative note path to restrict the scan.
     pub note_path: Option<String>,
     pub limit: Option<usize>,
+    /// Rows to skip before the first returned row. Omitted means zero.
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,6 +122,7 @@ impl LifeService {
     pub async fn list_tasks(&self, query: &ListTasksQuery) -> LifeResult<Vec<LifeTask>> {
         let filter = parse_status_filter(query.status.as_deref())?;
         let limit = query.limit.unwrap_or(100).clamp(1, 500);
+        let offset = u32::try_from(query.offset.unwrap_or(0)).unwrap_or(u32::MAX);
         let note_path = match query.note_path.as_deref() {
             Some(rel) => Some(normalize_rel_path(rel)?),
             None => None,
@@ -128,6 +131,7 @@ impl LifeService {
             status: status_param(filter),
             note_path: note_path.as_deref(),
             limit: u32::try_from(limit).unwrap_or(500),
+            offset,
         })?;
         Ok(rows.into_iter().map(to_life_task).collect())
     }
@@ -293,6 +297,7 @@ impl LifeService {
             status: None,
             note_path: Some(&path),
             limit: 10_000,
+            offset: 0,
         })?;
         let hits = rows
             .into_iter()

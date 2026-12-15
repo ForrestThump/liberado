@@ -4,9 +4,12 @@
   "private": true,
   "scripts": {
     "build": "node esbuild.config.mjs",
-    "check": "node --experimental-strip-types render-check.ts"
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test",
+    "test": "node esbuild.config.mjs --tests && node node_modules/.cache/liberado-life-tasks-tests/view-model.test.js && node node_modules/.cache/liberado-life-tasks-tests/render-check.js"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "esbuild": "^0.25.11",
     "obsidian": "^1.8.7",
     "typescript": "^5.9.2"

@@ -92,6 +92,8 @@ pub struct TaskListQuery<'a> {
     pub status: Option<&'a str>,
     pub note_path: Option<&'a str>,
     pub limit: u32,
+    /// Rows to skip before the first returned row. Zero starts at the first row.
+    pub offset: u32,
 }
 
 impl Outbox {
@@ -144,10 +146,16 @@ impl Outbox {
                AND (?1 IS NULL OR status = ?1)
                AND (?2 IS NULL OR source_note_path = ?2)
              ORDER BY COALESCE(due_date, '9999-99-99'), source_note_path, text
-             LIMIT ?3"
+             LIMIT ?3 OFFSET ?5"
         ))?;
         let rows = stmt.query_map(
-            params![query.status, query.note_path, query.limit, STATUS_ARCHIVED],
+            params![
+                query.status,
+                query.note_path,
+                query.limit,
+                STATUS_ARCHIVED,
+                query.offset
+            ],
             read_task,
         )?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -658,6 +666,7 @@ mod tests {
                     status: None,
                     note_path: None,
                     limit: 10,
+                    offset: 0,
                 })
                 .unwrap()
                 .len(),
@@ -714,6 +723,7 @@ mod tests {
                 status,
                 note_path: None,
                 limit: 10,
+                offset: 0,
             })
             .unwrap()
     }

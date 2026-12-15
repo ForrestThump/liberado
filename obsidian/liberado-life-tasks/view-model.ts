@@ -5,6 +5,7 @@ export interface LifeTaskJson {
   status?: unknown;
   due_date?: unknown;
   scheduled_date?: unknown;
+  done_date?: unknown;
 }
 
 export interface TaskRow {
@@ -13,14 +14,66 @@ export interface TaskRow {
   status: string;
   due: string;
   scheduled: string;
+  done: string;
 }
 
 export type SortKey = "due" | "scheduled" | "text";
 
 export const COLUMN_LABELS = ["id", "text", "status", "due", "scheduled"] as const;
 
-export const TASKS_URL =
-  "http://127.0.0.1:4201/api/life/tasks?status=all&limit=500";
+/** The loopback daemon default. Each device may store its own base URL in plugin settings. */
+export const DEFAULT_BASE_URL = "http://127.0.0.1:4201";
+
+/** Largest task page the daemon returns for one request. */
+export const TASK_PAGE_SIZE = 500;
+
+/** Validate one base URL. Only an http(s) origin is accepted, without a path or query. */
+export function normalizeBaseUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  if (url.pathname !== "/" || url.search || url.hash) return null;
+  return url.origin;
+}
+
+/** The stored base URL for this device. Blank means the loopback default. Null means invalid. */
+export function apiBaseUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_BASE_URL;
+  return normalizeBaseUrl(trimmed);
+}
+
+function baseOrigin(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "");
+}
+
+function clampInteger(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(Math.max(Math.trunc(value), min), max);
+}
+
+export type TaskStatusFilter = "all" | "open" | "done";
+
+export interface TasksQuery {
+  status?: TaskStatusFilter;
+  limit?: number;
+  offset?: number;
+}
+
+/** GET /api/life/tasks for one page. The daemon clamps limit to 1..=500. */
+export function tasksUrl(baseUrl: string, query: TasksQuery = {}): string {
+  const status = query.status ?? "open";
+  const limit = clampInteger(query.limit ?? TASK_PAGE_SIZE, 1, 500);
+  const offset = clampInteger(query.offset ?? 0, 0, Number.MAX_SAFE_INTEGER);
+  return `${baseOrigin(baseUrl)}/api/life/tasks?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`;
+}
 
 /** Same characters the life API accepts in a task id path segment. */
 const TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
@@ -28,21 +81,20 @@ const TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
 export type TaskWrite = "complete" | "reopen" | "archive";
 
 /** POST target for Done, Reopen, or Archive. Null when the id is empty or not safe in a path. */
-export function taskWriteUrl(id: string, write: TaskWrite): string | null {
+export function taskWriteUrl(baseUrl: string, id: string, write: TaskWrite): string | null {
   const trimmed = id.trim();
   if (!TASK_ID_PATTERN.test(trimmed)) return null;
-  const origin = new URL(TASKS_URL).origin;
-  return `${origin}/api/life/tasks/${trimmed}/${write}`;
+  return `${baseOrigin(baseUrl)}/api/life/tasks/${trimmed}/${write}`;
 }
 
 /** POST target for Done. Null when the id is empty or not safe in a path. */
-export function completeTaskUrl(id: string): string | null {
-  return taskWriteUrl(id, "complete");
+export function completeTaskUrl(baseUrl: string, id: string): string | null {
+  return taskWriteUrl(baseUrl, id, "complete");
 }
 
 /** POST target for Mark as not done. Null when the id is empty or not safe in a path. */
-export function reopenTaskUrl(id: string): string | null {
-  return taskWriteUrl(id, "reopen");
+export function reopenTaskUrl(baseUrl: string, id: string): string | null {
+  return taskWriteUrl(baseUrl, id, "reopen");
 }
 
 /** Open completes. Done reopens. Any other status has no write button. */
@@ -84,8 +136,110 @@ export function tasksFromApi(body: unknown): TaskRow[] {
       status: asString(row.status),
       due: asString(row.due_date),
       scheduled: asString(row.scheduled_date),
+      done: asString(row.done_date),
     };
   }).filter((task) => task.status !== "archived");
+}
+
+export interface TaskPage {
+  tasks: TaskRow[];
+  /** Row count the server returned, before archived rows are hidden. */
+  received: number;
+}
+
+/** One list response. Callers page until the server returns a shorter page. */
+export function taskPageFromApi(body: unknown): TaskPage {
+  if (!Array.isArray(body)) {
+    throw new Error("unexpected response");
+  }
+  return { tasks: tasksFromApi(body), received: body.length };
+}
+
+export interface TaskCompletion {
+  id: string;
+  notePath: string;
+  alreadyCompleted: boolean;
+  recurring: boolean;
+  doneDate: string;
+}
+
+/** Response from POST /api/life/tasks/{id}/complete. */
+export function completionFromApi(body: unknown): TaskCompletion {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = body as Record<string, unknown>;
+  const id = asString(row.id).trim();
+  const doneDate = asString(row.done_date).trim();
+  if (!id || !doneDate) {
+    throw new Error("unexpected response");
+  }
+  return {
+    id,
+    notePath: asString(row.note_path),
+    alreadyCompleted: row.already_completed === true,
+    recurring: row.recurring === true,
+    doneDate,
+  };
+}
+
+/** Apply the daemon's completion response. A recurring task stays open and is unchanged. */
+export function applyTaskCompletion(tasks: TaskRow[], completion: TaskCompletion): TaskRow[] {
+  if (completion.recurring) return tasks;
+  if (!tasks.some((task) => task.id === completion.id)) return tasks;
+  return tasks.map((task) =>
+    task.id === completion.id
+      ? { ...task, status: "done", done: completion.doneDate }
+      : task,
+  );
+}
+
+export interface TaskReopen {
+  id: string;
+  notePath: string;
+  alreadyOpen: boolean;
+}
+
+/** Response from POST /api/life/tasks/{id}/reopen. */
+export function reopenFromApi(body: unknown): TaskReopen {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = body as Record<string, unknown>;
+  const id = asString(row.id).trim();
+  if (!id) {
+    throw new Error("unexpected response");
+  }
+  return {
+    id,
+    notePath: asString(row.note_path),
+    alreadyOpen: row.already_open === true,
+  };
+}
+
+/** Apply the daemon's reopen response. */
+export function applyTaskReopen(tasks: TaskRow[], reopened: TaskReopen): TaskRow[] {
+  if (!tasks.some((task) => task.id === reopened.id)) return tasks;
+  return tasks.map((task) =>
+    task.id === reopened.id ? { ...task, status: "open", done: "" } : task,
+  );
+}
+
+export interface TaskCheckboxState {
+  checked: boolean;
+  disabled: boolean;
+  label: string;
+}
+
+/** Open rows complete when checked. Done rows reopen when unchecked. Other rows do not write. */
+export function taskCheckboxState(task: TaskRow): TaskCheckboxState {
+  if (task.status === "open") {
+    return { checked: false, disabled: false, label: `Complete task: ${task.text}` };
+  }
+  if (task.status === "done") {
+    return { checked: true, disabled: false, label: `Mark task not done: ${task.text}` };
+  }
+  return { checked: false, disabled: true, label: `Task: ${task.text}` };
 }
 
 export function cellsFor(task: TaskRow): string[] {
@@ -118,6 +272,7 @@ export function detailFields(task: TaskRow): DetailField[] {
     { label: "status", value: task.status },
     { label: "due", value: task.due },
     { label: "scheduled", value: task.scheduled },
+    { label: "done", value: task.done },
   ];
 }
 
@@ -167,25 +322,21 @@ const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TIME_WITH_ZERO_SECONDS = /^([01]\d|2[0-3]):[0-5]\d:00$/;
 
-function lifeOrigin(): string {
-  return new URL(TASKS_URL).origin;
-}
-
 /** GET /api/life/habits. The daemon picks the local day when `date` is omitted. */
-export function habitsUrl(): string {
-  return `${lifeOrigin()}/api/life/habits`;
+export function habitsUrl(baseUrl: string): string {
+  return `${baseOrigin(baseUrl)}/api/life/habits`;
 }
 
 /** GET history for one display name. Null when the name is blank. */
-export function habitHistoryUrl(habit: string): string | null {
+export function habitHistoryUrl(baseUrl: string, habit: string): string | null {
   const trimmed = habit.trim();
   if (!trimmed) return null;
-  return `${lifeOrigin()}/api/life/habits/history?habit=${encodeURIComponent(trimmed)}`;
+  return `${baseOrigin(baseUrl)}/api/life/habits/history?habit=${encodeURIComponent(trimmed)}`;
 }
 
 /** POST /api/life/habits/checkin. The body omits `date`, so the daemon uses today. */
-export function habitCheckinUrl(): string {
-  return `${lifeOrigin()}/api/life/habits/checkin`;
+export function habitCheckinUrl(baseUrl: string): string {
+  return `${baseOrigin(baseUrl)}/api/life/habits/checkin`;
 }
 
 /** `{habit}` for today's check-in. Null when the name is blank. */
@@ -201,8 +352,8 @@ export function historyRouteMissing(status: number): boolean {
 }
 
 /** POST /api/life/habits/archive. */
-export function habitArchiveUrl(): string {
-  return `${lifeOrigin()}/api/life/habits/archive`;
+export function habitArchiveUrl(baseUrl: string): string {
+  return `${baseOrigin(baseUrl)}/api/life/habits/archive`;
 }
 
 /** `{habit}` for archive. Null when the name is blank. */
@@ -211,8 +362,8 @@ export function habitArchiveBody(habit: string): string | null {
 }
 
 /** PUT /api/life/habits/reminders. */
-export function habitRemindersUrl(): string {
-  return `${lifeOrigin()}/api/life/habits/reminders`;
+export function habitRemindersUrl(baseUrl: string): string {
+  return `${baseOrigin(baseUrl)}/api/life/habits/reminders`;
 }
 
 /** Local HH:MM, or HH:MM:00 from a time control. Anything else is unusable. */
@@ -295,8 +446,8 @@ const WEEKDAY_SHORT: Record<Weekday, string> = {
 };
 
 /** PUT /api/life/habits/recurrence. The same path clears a rule. */
-export function habitRecurrenceUrl(): string {
-  return `${lifeOrigin()}/api/life/habits/recurrence`;
+export function habitRecurrenceUrl(baseUrl: string): string {
+  return `${baseOrigin(baseUrl)}/api/life/habits/recurrence`;
 }
 
 function isUnit(value: string): value is RecurrenceUnit {
