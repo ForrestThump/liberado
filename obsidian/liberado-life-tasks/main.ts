@@ -27,6 +27,7 @@ import {
   applyTaskCompletion,
   applyTaskReopen,
   cellsFor,
+  collectTaskPages,
   completeTaskUrl,
   completionFromApi,
   detailFields,
@@ -256,11 +257,7 @@ class LifeTasksView extends ItemView {
     token: string,
     generation: number,
   ): Promise<{ tasks: TaskRow[]; message: string } | null> {
-    const tasks: TaskRow[] = [];
-    const seen = new Set<string>();
-    let offset = 0;
-    let message = "";
-    for (;;) {
+    return collectTaskPages(async (offset) => {
       const response = await withTimeout(
         requestUrl({
           url: tasksUrl(base, { status: "all", limit: TASK_PAGE_SIZE, offset }),
@@ -274,22 +271,8 @@ class LifeTasksView extends ItemView {
       if (response.status < 200 || response.status >= 300) {
         throw new LifeRequestError("http", response.status);
       }
-      const page = taskPageFromApi(response.json);
-      let added = 0;
-      for (const task of page.tasks) {
-        if (seen.has(task.id)) continue;
-        seen.add(task.id);
-        tasks.push(task);
-        added += 1;
-      }
-      if (page.received < TASK_PAGE_SIZE) break;
-      if (added === 0) {
-        message = "The life API repeated a task page; the list may be incomplete.";
-        break;
-      }
-      offset += page.received;
-    }
-    return { tasks, message };
+      return taskPageFromApi(response.json);
+    });
   }
 
   private renderFrame(): void {
@@ -473,7 +456,7 @@ class LifeTasksView extends ItemView {
       }
       let completion: TaskCompletion;
       try {
-        completion = completionFromApi(response.json);
+        completion = completionFromApi(response.json, task.id);
       } catch {
         throw new LifeRequestError("bad-response");
       }
@@ -517,7 +500,7 @@ class LifeTasksView extends ItemView {
       }
       let reopened: TaskReopen;
       try {
-        reopened = reopenFromApi(response.json);
+        reopened = reopenFromApi(response.json, task.id);
       } catch {
         throw new LifeRequestError("bad-response");
       }
@@ -1554,7 +1537,7 @@ class LiberadoTasksSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Daemon base URL")
       .setDesc(
-        `Address of the Liberado daemon on this device. The default is ${DEFAULT_BASE_URL}. Stored in this vault's plugin data.`,
+        `Address of the Liberado daemon. The default is ${DEFAULT_BASE_URL}. Stored in this vault's plugin data, so a synced vault can share it across devices.`,
       )
       .addText((text) => {
         text

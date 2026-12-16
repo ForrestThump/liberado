@@ -4,11 +4,15 @@ import { test } from "node:test";
 import {
   COLUMN_LABELS,
   DEFAULT_BASE_URL,
+  MAX_TASK_PAGES,
   TASK_PAGE_SIZE,
+  TASK_LIST_REPEATED_MESSAGE,
+  TASK_LIST_TOO_LONG_MESSAGE,
   apiBaseUrl,
   applyTaskCompletion,
   applyTaskReopen,
   cellsFor,
+  collectTaskPages,
   completeTaskUrl,
   completionFromApi,
   detailFields,
@@ -21,6 +25,7 @@ import {
   tasksFromApi,
   tasksUrl,
   visibleTasks,
+  type TaskPage,
   type TaskRow,
 } from "./view-model.ts";
 
@@ -145,10 +150,59 @@ test("completion responses are validated before the view shows success", () => {
     }).alreadyCompleted,
     true,
   );
+  assert.equal(
+    completionFromApi({ id: "lib-a", done_date: "2026-12-15" }, "lib-a").id,
+    "lib-a",
+  );
+  assert.throws(() =>
+    completionFromApi({ id: "lib-b", done_date: "2026-12-15" }, "lib-a"),
+  );
   assert.throws(() => completionFromApi(null));
   assert.throws(() => completionFromApi({ id: "lib-a" }));
   assert.throws(() => completionFromApi({ id: "", done_date: "2026-12-15" }));
   assert.throws(() => completionFromApi({ id: "lib-a", done_date: "  " }));
+});
+
+test("task paging stops at a short page, a repeated page, or the page cap", async () => {
+  const page = (start: number, count: number, received = count): TaskPage => ({
+    tasks: Array.from({ length: count }, (_, index) =>
+      task({ id: `lib-${start + index}`, text: `Task ${start + index}` }),
+    ),
+    received,
+  });
+
+  const offsets: number[] = [];
+  const loaded = await collectTaskPages(async (offset) => {
+    offsets.push(offset);
+    if (offset === 0) return page(0, 500);
+    return page(500, 3);
+  });
+  assert.deepEqual(offsets, [0, 500]);
+  assert.equal(loaded?.tasks.length, 503);
+  assert.equal(loaded?.message, "");
+
+  const repeated = await collectTaskPages(async (offset) =>
+    offset === 0 ? page(0, 500) : page(0, 500),
+  );
+  assert.equal(repeated?.tasks.length, 500);
+  assert.equal(repeated?.message, TASK_LIST_REPEATED_MESSAGE);
+
+  const cappedOffsets: number[] = [];
+  const capped = await collectTaskPages(async (offset) => {
+    cappedOffsets.push(offset);
+    return page(offset, 500);
+  });
+  assert.equal(cappedOffsets.length, MAX_TASK_PAGES);
+  assert.equal(capped?.tasks.length, MAX_TASK_PAGES * 500);
+  assert.equal(capped?.message, TASK_LIST_TOO_LONG_MESSAGE);
+
+  let calls = 0;
+  const stopped = await collectTaskPages(async () => {
+    calls += 1;
+    return null;
+  });
+  assert.equal(stopped, null);
+  assert.equal(calls, 1);
 });
 
 test("completion updates the row from the daemon date and keeps recurring rows open", () => {
@@ -200,6 +254,8 @@ test("reopen responses are validated before the view changes a done row", () => 
     alreadyOpen: false,
   });
   assert.equal(reopenFromApi({ id: "lib-a", already_open: true }).alreadyOpen, true);
+  assert.equal(reopenFromApi({ id: "lib-a", already_open: false }, "lib-a").id, "lib-a");
+  assert.throws(() => reopenFromApi({ id: "lib-b", already_open: false }, "lib-a"));
   assert.throws(() => reopenFromApi(null));
   assert.throws(() => reopenFromApi({ id: "" }));
   assert.throws(() => reopenFromApi({ already_open: true }));

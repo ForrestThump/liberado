@@ -21,11 +21,22 @@ export type SortKey = "due" | "scheduled" | "text";
 
 export const COLUMN_LABELS = ["id", "text", "status", "due", "scheduled"] as const;
 
-/** The loopback daemon default. Each device may store its own base URL in plugin settings. */
+/**
+ * The loopback daemon default. The stored base URL lives in this vault's plugin data.json
+ * alongside the token, so a synced vault shares both across devices.
+ */
 export const DEFAULT_BASE_URL = "http://127.0.0.1:4201";
 
 /** Largest task page the daemon returns for one request. */
 export const TASK_PAGE_SIZE = 500;
+
+/** Upper bound on pages fetched in one reload. 200 pages is 100,000 rows. */
+export const MAX_TASK_PAGES = 200;
+
+export const TASK_LIST_REPEATED_MESSAGE =
+  "The life API repeated a task page; the list may be incomplete.";
+export const TASK_LIST_TOO_LONG_MESSAGE =
+  "The life API returned the maximum number of task pages; the list may be incomplete.";
 
 /** Validate one base URL. Only an http(s) origin is accepted, without a path or query. */
 export function normalizeBaseUrl(raw: string): string | null {
@@ -43,7 +54,7 @@ export function normalizeBaseUrl(raw: string): string | null {
   return url.origin;
 }
 
-/** The stored base URL for this device. Blank means the loopback default. Null means invalid. */
+/** The stored base URL. Blank means the loopback default. Null means invalid. */
 export function apiBaseUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return DEFAULT_BASE_URL;
@@ -155,6 +166,41 @@ export function taskPageFromApi(body: unknown): TaskPage {
   return { tasks: tasksFromApi(body), received: body.length };
 }
 
+/**
+ * Fetch task pages until a short page, a repeated page, or the page cap.
+ * A fetch callback that returns null stops the load and returns null.
+ */
+export async function collectTaskPages(
+  fetchPage: (offset: number) => Promise<TaskPage | null>,
+): Promise<{ tasks: TaskRow[]; message: string } | null> {
+  const tasks: TaskRow[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  let message = "";
+  for (let pages = 0; ; pages += 1) {
+    if (pages >= MAX_TASK_PAGES) {
+      message = TASK_LIST_TOO_LONG_MESSAGE;
+      break;
+    }
+    const page = await fetchPage(offset);
+    if (page === null) return null;
+    let added = 0;
+    for (const task of page.tasks) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      tasks.push(task);
+      added += 1;
+    }
+    if (page.received < TASK_PAGE_SIZE) break;
+    if (added === 0) {
+      message = TASK_LIST_REPEATED_MESSAGE;
+      break;
+    }
+    offset += page.received;
+  }
+  return { tasks, message };
+}
+
 export interface TaskCompletion {
   id: string;
   notePath: string;
@@ -163,8 +209,8 @@ export interface TaskCompletion {
   doneDate: string;
 }
 
-/** Response from POST /api/life/tasks/{id}/complete. */
-export function completionFromApi(body: unknown): TaskCompletion {
+/** Response from POST /api/life/tasks/{id}/complete. The id must match the requested task. */
+export function completionFromApi(body: unknown, taskId?: string): TaskCompletion {
   if (!body || typeof body !== "object") {
     throw new Error("unexpected response");
   }
@@ -172,6 +218,9 @@ export function completionFromApi(body: unknown): TaskCompletion {
   const id = asString(row.id).trim();
   const doneDate = asString(row.done_date).trim();
   if (!id || !doneDate) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== undefined && id !== taskId.trim()) {
     throw new Error("unexpected response");
   }
   return {
@@ -200,14 +249,17 @@ export interface TaskReopen {
   alreadyOpen: boolean;
 }
 
-/** Response from POST /api/life/tasks/{id}/reopen. */
-export function reopenFromApi(body: unknown): TaskReopen {
+/** Response from POST /api/life/tasks/{id}/reopen. The id must match the requested task. */
+export function reopenFromApi(body: unknown, taskId?: string): TaskReopen {
   if (!body || typeof body !== "object") {
     throw new Error("unexpected response");
   }
   const row = body as Record<string, unknown>;
   const id = asString(row.id).trim();
   if (!id) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== undefined && id !== taskId.trim()) {
     throw new Error("unexpected response");
   }
   return {

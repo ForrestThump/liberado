@@ -29,6 +29,9 @@ var import_obsidian = require("obsidian");
 var COLUMN_LABELS = ["id", "text", "status", "due", "scheduled"];
 var DEFAULT_BASE_URL = "http://127.0.0.1:4201";
 var TASK_PAGE_SIZE = 500;
+var MAX_TASK_PAGES = 200;
+var TASK_LIST_REPEATED_MESSAGE = "The life API repeated a task page; the list may be incomplete.";
+var TASK_LIST_TOO_LONG_MESSAGE = "The life API returned the maximum number of task pages; the list may be incomplete.";
 function normalizeBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -116,7 +119,35 @@ function taskPageFromApi(body) {
   }
   return { tasks: tasksFromApi(body), received: body.length };
 }
-function completionFromApi(body) {
+async function collectTaskPages(fetchPage) {
+  const tasks = [];
+  const seen = /* @__PURE__ */ new Set();
+  let offset = 0;
+  let message = "";
+  for (let pages = 0; ; pages += 1) {
+    if (pages >= MAX_TASK_PAGES) {
+      message = TASK_LIST_TOO_LONG_MESSAGE;
+      break;
+    }
+    const page = await fetchPage(offset);
+    if (page === null) return null;
+    let added = 0;
+    for (const task of page.tasks) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      tasks.push(task);
+      added += 1;
+    }
+    if (page.received < TASK_PAGE_SIZE) break;
+    if (added === 0) {
+      message = TASK_LIST_REPEATED_MESSAGE;
+      break;
+    }
+    offset += page.received;
+  }
+  return { tasks, message };
+}
+function completionFromApi(body, taskId) {
   if (!body || typeof body !== "object") {
     throw new Error("unexpected response");
   }
@@ -124,6 +155,9 @@ function completionFromApi(body) {
   const id = asString(row.id).trim();
   const doneDate = asString(row.done_date).trim();
   if (!id || !doneDate) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== void 0 && id !== taskId.trim()) {
     throw new Error("unexpected response");
   }
   return {
@@ -141,13 +175,16 @@ function applyTaskCompletion(tasks, completion) {
     (task) => task.id === completion.id ? { ...task, status: "done", done: completion.doneDate } : task
   );
 }
-function reopenFromApi(body) {
+function reopenFromApi(body, taskId) {
   if (!body || typeof body !== "object") {
     throw new Error("unexpected response");
   }
   const row = body;
   const id = asString(row.id).trim();
   if (!id) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== void 0 && id !== taskId.trim()) {
     throw new Error("unexpected response");
   }
   return {
@@ -623,11 +660,7 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     }
   }
   async fetchAllTasks(base, token, generation) {
-    const tasks = [];
-    const seen = /* @__PURE__ */ new Set();
-    let offset = 0;
-    let message = "";
-    for (; ; ) {
+    return collectTaskPages(async (offset) => {
       const response = await withTimeout(
         (0, import_obsidian.requestUrl)({
           url: tasksUrl(base, { status: "all", limit: TASK_PAGE_SIZE, offset }),
@@ -641,22 +674,8 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       if (response.status < 200 || response.status >= 300) {
         throw new LifeRequestError("http", response.status);
       }
-      const page = taskPageFromApi(response.json);
-      let added = 0;
-      for (const task of page.tasks) {
-        if (seen.has(task.id)) continue;
-        seen.add(task.id);
-        tasks.push(task);
-        added += 1;
-      }
-      if (page.received < TASK_PAGE_SIZE) break;
-      if (added === 0) {
-        message = "The life API repeated a task page; the list may be incomplete.";
-        break;
-      }
-      offset += page.received;
-    }
-    return { tasks, message };
+      return taskPageFromApi(response.json);
+    });
   }
   renderFrame() {
     const root = this.contentEl;
@@ -825,7 +844,7 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       }
       let completion;
       try {
-        completion = completionFromApi(response.json);
+        completion = completionFromApi(response.json, task.id);
       } catch {
         throw new LifeRequestError("bad-response");
       }
@@ -866,7 +885,7 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       }
       let reopened;
       try {
-        reopened = reopenFromApi(response.json);
+        reopened = reopenFromApi(response.json, task.id);
       } catch {
         throw new LifeRequestError("bad-response");
       }
@@ -1794,7 +1813,7 @@ var LiberadoTasksSettingTab = class extends import_obsidian.PluginSettingTab {
     containerEl.empty();
     containerEl.createEl("h2", { text: "Liberado life tasks" });
     new import_obsidian.Setting(containerEl).setName("Daemon base URL").setDesc(
-      `Address of the Liberado daemon on this device. The default is ${DEFAULT_BASE_URL}. Stored in this vault's plugin data.`
+      `Address of the Liberado daemon. The default is ${DEFAULT_BASE_URL}. Stored in this vault's plugin data, so a synced vault can share it across devices.`
     ).addText((text) => {
       text.setPlaceholder(DEFAULT_BASE_URL).setValue(this.plugin.settings.apiBaseUrl).onChange(async (value) => {
         this.plugin.settings.apiBaseUrl = value.trim() || DEFAULT_BASE_URL;

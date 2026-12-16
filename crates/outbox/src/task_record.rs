@@ -135,8 +135,9 @@ impl Outbox {
         get_on(&conn, id)
     }
 
-    /// Tasks in due-date order, then note path, then text.
+    /// Tasks in due-date order, then note path, then text, then id.
     ///
+    /// The id tiebreaker keeps offset pages deterministic when rows tie on the sort fields.
     /// Archived rows are left out of every filter.
     pub fn list_tasks(&self, query: &TaskListQuery<'_>) -> Result<Vec<TaskRecord>> {
         let conn = self.lock();
@@ -145,7 +146,7 @@ impl Outbox {
              WHERE status != ?4
                AND (?1 IS NULL OR status = ?1)
                AND (?2 IS NULL OR source_note_path = ?2)
-             ORDER BY COALESCE(due_date, '9999-99-99'), source_note_path, text
+             ORDER BY COALESCE(due_date, '9999-99-99'), source_note_path, text, id
              LIMIT ?3 OFFSET ?5"
         ))?;
         let rows = stmt.query_map(
@@ -726,6 +727,31 @@ mod tests {
                 offset: 0,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn task_list_orders_ties_by_id_across_pages() {
+        let (_dir, outbox) = open_db();
+        for id in ["lib-tie-d", "lib-tie-b", "lib-tie-a", "lib-tie-c"] {
+            let mut task = sample(id, "Tasks/Inbox.md");
+            task.text = "Same task".into();
+            assert!(outbox.insert_task(&task, at()).unwrap());
+        }
+        let page = |offset| {
+            outbox
+                .list_tasks(&TaskListQuery {
+                    status: None,
+                    note_path: None,
+                    limit: 2,
+                    offset,
+                })
+                .unwrap()
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(page(0), vec!["lib-tie-a", "lib-tie-b"]);
+        assert_eq!(page(2), vec!["lib-tie-c", "lib-tie-d"]);
     }
 
     #[test]
