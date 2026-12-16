@@ -27,13 +27,54 @@ var import_obsidian = require("obsidian");
 
 // view-model.ts
 var COLUMN_LABELS = ["id", "text", "status", "due", "scheduled"];
-var TASKS_URL = "http://127.0.0.1:4201/api/life/tasks?status=all&limit=500";
+var DEFAULT_BASE_URL = "http://127.0.0.1:4201";
+var TASK_PAGE_SIZE = 500;
+var MAX_TASK_PAGES = 200;
+var TASK_LIST_REPEATED_MESSAGE = "The life API repeated a task page; the list may be incomplete.";
+var TASK_LIST_TOO_LONG_MESSAGE = "The life API returned the maximum number of task pages; the list may be incomplete.";
+function normalizeBaseUrl(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  if (url.pathname !== "/" || url.search || url.hash) return null;
+  return url.origin;
+}
+function apiBaseUrl(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_BASE_URL;
+  return normalizeBaseUrl(trimmed);
+}
+function baseOrigin(baseUrl) {
+  return baseUrl.trim().replace(/\/+$/, "");
+}
+function clampInteger(value, min, max) {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(Math.max(Math.trunc(value), min), max);
+}
+function tasksUrl(baseUrl, query = {}) {
+  const status = query.status ?? "open";
+  const limit = clampInteger(query.limit ?? TASK_PAGE_SIZE, 1, 500);
+  const offset = clampInteger(query.offset ?? 0, 0, Number.MAX_SAFE_INTEGER);
+  return `${baseOrigin(baseUrl)}/api/life/tasks?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`;
+}
 var TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
-function taskWriteUrl(id, write) {
+function taskWriteUrl(baseUrl, id, write) {
   const trimmed = id.trim();
   if (!TASK_ID_PATTERN.test(trimmed)) return null;
-  const origin = new URL(TASKS_URL).origin;
-  return `${origin}/api/life/tasks/${trimmed}/${write}`;
+  return `${baseOrigin(baseUrl)}/api/life/tasks/${trimmed}/${write}`;
+}
+function completeTaskUrl(baseUrl, id) {
+  return taskWriteUrl(baseUrl, id, "complete");
+}
+function reopenTaskUrl(baseUrl, id) {
+  return taskWriteUrl(baseUrl, id, "reopen");
 }
 function dialogAction(status) {
   if (status === "open") return "complete";
@@ -67,9 +108,105 @@ function tasksFromApi(body) {
       text: asString(row.text),
       status: asString(row.status),
       due: asString(row.due_date),
-      scheduled: asString(row.scheduled_date)
+      scheduled: asString(row.scheduled_date),
+      done: asString(row.done_date)
     };
   }).filter((task) => task.status !== "archived");
+}
+function taskPageFromApi(body) {
+  if (!Array.isArray(body)) {
+    throw new Error("unexpected response");
+  }
+  return { tasks: tasksFromApi(body), received: body.length };
+}
+async function collectTaskPages(fetchPage) {
+  const tasks = [];
+  const seen = /* @__PURE__ */ new Set();
+  let offset = 0;
+  let message = "";
+  for (let pages = 0; ; pages += 1) {
+    if (pages >= MAX_TASK_PAGES) {
+      message = TASK_LIST_TOO_LONG_MESSAGE;
+      break;
+    }
+    const page = await fetchPage(offset);
+    if (page === null) return null;
+    let added = 0;
+    for (const task of page.tasks) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      tasks.push(task);
+      added += 1;
+    }
+    if (page.received < TASK_PAGE_SIZE) break;
+    if (added === 0) {
+      message = TASK_LIST_REPEATED_MESSAGE;
+      break;
+    }
+    offset += page.received;
+  }
+  return { tasks, message };
+}
+function completionFromApi(body, taskId) {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = body;
+  const id = asString(row.id).trim();
+  const doneDate = asString(row.done_date).trim();
+  if (!id || !doneDate) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== void 0 && id !== taskId.trim()) {
+    throw new Error("unexpected response");
+  }
+  return {
+    id,
+    notePath: asString(row.note_path),
+    alreadyCompleted: row.already_completed === true,
+    recurring: row.recurring === true,
+    doneDate
+  };
+}
+function applyTaskCompletion(tasks, completion) {
+  if (completion.recurring) return tasks;
+  if (!tasks.some((task) => task.id === completion.id)) return tasks;
+  return tasks.map(
+    (task) => task.id === completion.id ? { ...task, status: "done", done: completion.doneDate } : task
+  );
+}
+function reopenFromApi(body, taskId) {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = body;
+  const id = asString(row.id).trim();
+  if (!id) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== void 0 && id !== taskId.trim()) {
+    throw new Error("unexpected response");
+  }
+  return {
+    id,
+    notePath: asString(row.note_path),
+    alreadyOpen: row.already_open === true
+  };
+}
+function applyTaskReopen(tasks, reopened) {
+  if (!tasks.some((task) => task.id === reopened.id)) return tasks;
+  return tasks.map(
+    (task) => task.id === reopened.id ? { ...task, status: "open", done: "" } : task
+  );
+}
+function taskCheckboxState(task) {
+  if (task.status === "open") {
+    return { checked: false, disabled: false, label: `Complete task: ${task.text}` };
+  }
+  if (task.status === "done") {
+    return { checked: true, disabled: false, label: `Mark task not done: ${task.text}` };
+  }
+  return { checked: false, disabled: true, label: `Task: ${task.text}` };
 }
 function cellsFor(task) {
   return [task.id, task.text, task.status, task.due, task.scheduled];
@@ -87,7 +224,8 @@ function detailFields(task) {
     { label: "id", value: task.id },
     { label: "status", value: task.status },
     { label: "due", value: task.due },
-    { label: "scheduled", value: task.scheduled }
+    { label: "scheduled", value: task.scheduled },
+    { label: "done", value: task.done }
   ];
 }
 function statusOptions(tasks) {
@@ -111,19 +249,16 @@ function compareDate(a, b, idA, idB) {
 var DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 var TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 var TIME_WITH_ZERO_SECONDS = /^([01]\d|2[0-3]):[0-5]\d:00$/;
-function lifeOrigin() {
-  return new URL(TASKS_URL).origin;
+function habitsUrl(baseUrl) {
+  return `${baseOrigin(baseUrl)}/api/life/habits`;
 }
-function habitsUrl() {
-  return `${lifeOrigin()}/api/life/habits`;
-}
-function habitHistoryUrl(habit) {
+function habitHistoryUrl(baseUrl, habit) {
   const trimmed = habit.trim();
   if (!trimmed) return null;
-  return `${lifeOrigin()}/api/life/habits/history?habit=${encodeURIComponent(trimmed)}`;
+  return `${baseOrigin(baseUrl)}/api/life/habits/history?habit=${encodeURIComponent(trimmed)}`;
 }
-function habitCheckinUrl() {
-  return `${lifeOrigin()}/api/life/habits/checkin`;
+function habitCheckinUrl(baseUrl) {
+  return `${baseOrigin(baseUrl)}/api/life/habits/checkin`;
 }
 function habitCheckinBody(habit) {
   const trimmed = habit.trim();
@@ -133,14 +268,14 @@ function habitCheckinBody(habit) {
 function historyRouteMissing(status) {
   return status === 404 || status === 405;
 }
-function habitArchiveUrl() {
-  return `${lifeOrigin()}/api/life/habits/archive`;
+function habitArchiveUrl(baseUrl) {
+  return `${baseOrigin(baseUrl)}/api/life/habits/archive`;
 }
 function habitArchiveBody(habit) {
   return habitCheckinBody(habit);
 }
-function habitRemindersUrl() {
-  return `${lifeOrigin()}/api/life/habits/reminders`;
+function habitRemindersUrl(baseUrl) {
+  return `${baseOrigin(baseUrl)}/api/life/habits/reminders`;
 }
 function normalizeReminderTime(raw) {
   const trimmed = raw.trim();
@@ -195,8 +330,8 @@ var WEEKDAY_SHORT = {
   friday: "Fri",
   saturday: "Sat"
 };
-function habitRecurrenceUrl() {
-  return `${lifeOrigin()}/api/life/habits/recurrence`;
+function habitRecurrenceUrl(baseUrl) {
+  return `${baseOrigin(baseUrl)}/api/life/habits/recurrence`;
 }
 function isUnit(value) {
   return value === "day" || value === "week" || value === "month" || value === "year";
@@ -368,6 +503,7 @@ var VIEW_TYPE = "liberado-life-tasks";
 var HABIT_VIEW_TYPE = "liberado-life-habits";
 var LIST_TIMEOUT_MS = 15e3;
 var DEFAULT_SETTINGS = {
+  apiBaseUrl: DEFAULT_BASE_URL,
   apiToken: ""
 };
 var LiberadoLifeTasksPlugin = class extends import_obsidian.Plugin {
@@ -407,11 +543,19 @@ var LiberadoLifeTasksPlugin = class extends import_obsidian.Plugin {
   }
   async loadSettings() {
     const stored = await this.loadData();
-    this.settings = { ...DEFAULT_SETTINGS, ...stored };
-    this.settings.apiToken = this.settings.apiToken.trim();
+    const apiToken = typeof stored?.apiToken === "string" ? stored.apiToken.trim() : "";
+    const storedBase = typeof stored?.apiBaseUrl === "string" ? stored.apiBaseUrl.trim() : "";
+    this.settings = {
+      apiBaseUrl: storedBase || DEFAULT_BASE_URL,
+      apiToken
+    };
   }
   async saveSettings() {
     await this.saveData(this.settings);
+  }
+  /** This device's daemon origin, or null when the stored setting is not a valid http(s) URL. */
+  daemonBaseUrl() {
+    return apiBaseUrl(this.settings.apiBaseUrl);
   }
   async activateView() {
     const { workspace } = this.app;
@@ -458,6 +602,7 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     this.countEl = null;
     this.statusSelect = null;
     this.loadGeneration = 0;
+    this.busyTasks = /* @__PURE__ */ new Set();
     this.plugin = plugin;
   }
   getViewType() {
@@ -480,6 +625,14 @@ var LifeTasksView = class extends import_obsidian.ItemView {
   async reload() {
     const generation = ++this.loadGeneration;
     if (!this.frameReady) this.renderFrame();
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) {
+      this.tasks = [];
+      this.message = "Set a valid daemon base URL in plugin settings, then open this view again.";
+      this.syncStatusOptions();
+      this.paintRows();
+      return;
+    }
     const token = this.plugin.settings.apiToken.trim();
     if (!token) {
       this.tasks = [];
@@ -491,34 +644,38 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     this.message = "Loading tasks\u2026";
     this.paintRows();
     try {
-      const response = await withTimeout(
-        (0, import_obsidian.requestUrl)({
-          url: TASKS_URL,
-          method: "GET",
-          headers: { Authorization: `Bearer ${token}` }
-        }),
-        LIST_TIMEOUT_MS
-      );
-      if (generation !== this.loadGeneration) return;
-      if (response.status < 200 || response.status >= 300) {
-        this.tasks = [];
-        this.message = `The life API returned HTTP ${response.status}.`;
-        this.syncStatusOptions();
-        this.paintRows();
-        return;
-      }
-      this.tasks = tasksFromApi(response.json);
-      this.message = "";
+      const loaded = await this.fetchAllTasks(base, token, generation);
+      if (loaded === null) return;
+      this.tasks = loaded.tasks;
+      this.message = loaded.message;
       this.syncStatusOptions();
       this.paintRows();
     } catch (error) {
       if (generation !== this.loadGeneration) return;
       this.tasks = [];
-      const status = httpStatus(error);
+      const status = error instanceof LifeRequestError ? error.status : httpStatus(error);
       this.message = error instanceof ListTimeoutError ? "The life API did not respond." : status === void 0 ? "The life API request failed." : `The life API returned HTTP ${status}.`;
       this.syncStatusOptions();
       this.paintRows();
     }
+  }
+  async fetchAllTasks(base, token, generation) {
+    return collectTaskPages(async (offset) => {
+      const response = await withTimeout(
+        (0, import_obsidian.requestUrl)({
+          url: tasksUrl(base, { status: "all", limit: TASK_PAGE_SIZE, offset }),
+          method: "GET",
+          throw: false,
+          headers: { Authorization: `Bearer ${token}` }
+        }),
+        LIST_TIMEOUT_MS
+      );
+      if (generation !== this.loadGeneration) return null;
+      if (response.status < 200 || response.status >= 300) {
+        throw new LifeRequestError("http", response.status);
+      }
+      return taskPageFromApi(response.json);
+    });
   }
   renderFrame() {
     const root = this.contentEl;
@@ -565,6 +722,8 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     this.countEl = root.createDiv({ cls: "liberado-life-count" });
     const table = root.createEl("table", { cls: "liberado-life-table" });
     const head = table.createEl("thead").createEl("tr");
+    const checkHead = head.createEl("th", { cls: "col-check" });
+    checkHead.setAttr("aria-label", "complete");
     for (const label of COLUMN_LABELS) {
       head.createEl("th", { text: label });
     }
@@ -615,6 +774,8 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     body.empty();
     for (const task of rows) {
       const tr = body.createEl("tr");
+      const checkCell = tr.createEl("td", { cls: "col-check" });
+      this.addTaskCheckbox(checkCell, task);
       const cells = cellsFor(task);
       cells.forEach((value, index) => {
         const td = tr.createEl("td", { text: value });
@@ -627,7 +788,8 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     if (!list) return;
     list.empty();
     for (const task of rows) {
-      const item = list.createEl("li");
+      const item = list.createEl("li", { cls: "liberado-life-compact-item" });
+      this.addTaskCheckbox(item, task);
       const button = item.createEl("button", { cls: "liberado-life-compact-row" });
       button.type = "button";
       button.addClass(`is-${statusColorKey(task.status)}`);
@@ -639,14 +801,115 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       });
     }
   }
+  addTaskCheckbox(parent, task) {
+    const state = taskCheckboxState(task);
+    const box = parent.createEl("input", { type: "checkbox", cls: "liberado-life-task-check" });
+    box.checked = state.checked;
+    box.disabled = state.disabled || this.busyTasks.has(task.id);
+    box.setAttr("aria-label", state.label);
+    box.addEventListener("change", () => {
+      if (task.status === "open" && box.checked) {
+        void this.completeTask(task);
+      } else if (task.status === "done" && !box.checked) {
+        void this.reopenTask(task);
+      } else {
+        this.paintRows();
+      }
+    });
+  }
+  async completeTask(task) {
+    if (this.busyTasks.has(task.id)) return;
+    this.busyTasks.add(task.id);
+    this.paintRows();
+    try {
+      const base = this.plugin.daemonBaseUrl();
+      if (!base) throw new LifeRequestError("bad-base-url");
+      const token = this.plugin.settings.apiToken.trim();
+      if (!token) throw new LifeRequestError("missing-token");
+      const url = completeTaskUrl(base, task.id);
+      if (!url) throw new LifeRequestError("bad-id");
+      const response = await withTimeout(
+        (0, import_obsidian.requestUrl)({
+          url,
+          method: "POST",
+          throw: false,
+          contentType: "application/json",
+          body: "{}",
+          headers: { Authorization: `Bearer ${token}` }
+        }),
+        LIST_TIMEOUT_MS
+      );
+      if (response.status < 200 || response.status >= 300) {
+        throw new LifeRequestError("http", response.status, errorDetail(response.json));
+      }
+      let completion;
+      try {
+        completion = completionFromApi(response.json, task.id);
+      } catch {
+        throw new LifeRequestError("bad-response");
+      }
+      this.tasks = applyTaskCompletion(this.tasks, completion);
+      this.message = completion.recurring ? `Recurring task stays open; the daemon recorded a completion on ${completion.doneDate}.` : "";
+    } catch (error) {
+      this.message = dialogErrorText(error);
+    } finally {
+      this.busyTasks.delete(task.id);
+      this.syncStatusOptions();
+      this.paintRows();
+    }
+  }
+  async reopenTask(task) {
+    if (this.busyTasks.has(task.id)) return;
+    this.busyTasks.add(task.id);
+    this.paintRows();
+    try {
+      const base = this.plugin.daemonBaseUrl();
+      if (!base) throw new LifeRequestError("bad-base-url");
+      const token = this.plugin.settings.apiToken.trim();
+      if (!token) throw new LifeRequestError("missing-token");
+      const url = reopenTaskUrl(base, task.id);
+      if (!url) throw new LifeRequestError("bad-id");
+      const response = await withTimeout(
+        (0, import_obsidian.requestUrl)({
+          url,
+          method: "POST",
+          throw: false,
+          contentType: "application/json",
+          body: "{}",
+          headers: { Authorization: `Bearer ${token}` }
+        }),
+        LIST_TIMEOUT_MS
+      );
+      if (response.status < 200 || response.status >= 300) {
+        throw new LifeRequestError("http", response.status, errorDetail(response.json));
+      }
+      let reopened;
+      try {
+        reopened = reopenFromApi(response.json, task.id);
+      } catch {
+        throw new LifeRequestError("bad-response");
+      }
+      this.tasks = applyTaskReopen(this.tasks, reopened);
+      this.message = "";
+    } catch (error) {
+      this.message = dialogErrorText(error);
+    } finally {
+      this.busyTasks.delete(task.id);
+      this.syncStatusOptions();
+      this.paintRows();
+    }
+  }
   async postTaskWrite(id, write) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
-    const url = taskWriteUrl(id, write);
+    const url = taskWriteUrl(base, id, write);
     if (!url) throw new LifeRequestError("bad-id");
     const response = await (0, import_obsidian.requestUrl)({
       url,
       method: "POST",
+      throw: false,
       contentType: "application/json",
       body: "{}",
       headers: { Authorization: `Bearer ${token}` }
@@ -698,6 +961,13 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
   async reload() {
     const generation = ++this.loadGeneration;
     if (!this.frameReady) this.renderFrame();
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) {
+      this.habits = [];
+      this.message = "Set a valid daemon base URL in plugin settings, then open this view again.";
+      this.paintRows();
+      return;
+    }
     const token = this.plugin.settings.apiToken.trim();
     if (!token) {
       this.habits = [];
@@ -710,7 +980,7 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     try {
       const response = await withTimeout(
         (0, import_obsidian.requestUrl)({
-          url: habitsUrl(),
+          url: habitsUrl(base),
           method: "GET",
           throw: false,
           headers: { Authorization: `Bearer ${token}` }
@@ -848,9 +1118,11 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     }
   }
   async loadHistory(habit) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
-    const url = habitHistoryUrl(habit);
+    const url = habitHistoryUrl(base, habit);
     if (!url) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       (0, import_obsidian.requestUrl)({
@@ -868,13 +1140,15 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     return habitHistoryFromApi(response.json);
   }
   async postCheckin(habit) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitCheckinBody(habit);
     if (!body) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       (0, import_obsidian.requestUrl)({
-        url: habitCheckinUrl(),
+        url: habitCheckinUrl(base),
         method: "POST",
         throw: false,
         contentType: "application/json",
@@ -889,13 +1163,15 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     await this.reload();
   }
   async postArchive(habit) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitArchiveBody(habit);
     if (!body) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       (0, import_obsidian.requestUrl)({
-        url: habitArchiveUrl(),
+        url: habitArchiveUrl(base),
         method: "POST",
         throw: false,
         contentType: "application/json",
@@ -913,13 +1189,15 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     this.paintRows();
   }
   async putReminders(habit, times) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitRemindersBody(habit, times);
     if (!body) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       (0, import_obsidian.requestUrl)({
-        url: habitRemindersUrl(),
+        url: habitRemindersUrl(base),
         method: "PUT",
         throw: false,
         contentType: "application/json",
@@ -939,30 +1217,34 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     return saved;
   }
   async putRecurrence(habit, rule) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitRecurrenceBody(habit, rule);
     if (!body) throw new LifeRequestError("bad-id");
-    const saved = await this.sendRecurrence(token, body);
+    const saved = await this.sendRecurrence(base, token, body);
     const row = this.habits.find((item) => item.habit === habit.trim());
     if (row) row.recurrence = saved ?? rule;
     this.paintRows();
     return row?.recurrence ?? saved ?? rule;
   }
   async clearRecurrence(habit) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitRecurrenceClearBody(habit);
     if (!body) throw new LifeRequestError("bad-id");
-    await this.sendRecurrence(token, body);
+    await this.sendRecurrence(base, token, body);
     const row = this.habits.find((item) => item.habit === habit.trim());
     if (row) row.recurrence = null;
     this.paintRows();
   }
-  async sendRecurrence(token, body) {
+  async sendRecurrence(base, token, body) {
     const response = await withTimeout(
       (0, import_obsidian.requestUrl)({
-        url: habitRecurrenceUrl(),
+        url: habitRecurrenceUrl(base),
         method: "PUT",
         throw: false,
         contentType: "application/json",
@@ -1511,6 +1793,12 @@ function dialogErrorText(error) {
       return "Add an API token in plugin settings, then open this view again.";
     }
     if (error.kind === "bad-id") return "This task has no usable id.";
+    if (error.kind === "bad-base-url") {
+      return "Set a valid daemon base URL in plugin settings.";
+    }
+    if (error.kind === "bad-response") {
+      return "The life API returned an unexpected response.";
+    }
   }
   const status = error instanceof LifeRequestError ? error.status : httpStatus(error);
   return status === void 0 ? "The life API request failed." : `The life API returned HTTP ${status}.`;
@@ -1524,6 +1812,14 @@ var LiberadoTasksSettingTab = class extends import_obsidian.PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: "Liberado life tasks" });
+    new import_obsidian.Setting(containerEl).setName("Daemon base URL").setDesc(
+      `Address of the Liberado daemon. The default is ${DEFAULT_BASE_URL}. Stored in this vault's plugin data, so a synced vault can share it across devices.`
+    ).addText((text) => {
+      text.setPlaceholder(DEFAULT_BASE_URL).setValue(this.plugin.settings.apiBaseUrl).onChange(async (value) => {
+        this.plugin.settings.apiBaseUrl = value.trim() || DEFAULT_BASE_URL;
+        await this.plugin.saveSettings();
+      });
+    });
     new import_obsidian.Setting(containerEl).setName("API token").setDesc("Paste the bearer token. Tasks and habits both use it.").addText((text) => {
       text.inputEl.type = "password";
       text.setPlaceholder("Paste token").setValue(this.plugin.settings.apiToken).onChange(async (value) => {

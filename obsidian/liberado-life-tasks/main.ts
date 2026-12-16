@@ -12,15 +12,24 @@ import {
 import {
   COLUMN_LABELS,
   type SortKey,
-  TASKS_URL,
+  DEFAULT_BASE_URL,
+  TASK_PAGE_SIZE,
   type HabitHistory,
   type HabitRecurrence,
   type HabitRow,
   type RecurrenceUnit,
   type Weekday,
+  type TaskCompletion,
+  type TaskReopen,
   type TaskRow,
   type TaskWrite,
+  apiBaseUrl,
+  applyTaskCompletion,
+  applyTaskReopen,
   cellsFor,
+  collectTaskPages,
+  completeTaskUrl,
+  completionFromApi,
   detailFields,
   dialogAction,
   dialogActionLabel,
@@ -41,14 +50,18 @@ import {
   recurrenceIssue,
   recurrenceLabel,
   reminderTimesIssue,
+  reopenFromApi,
+  reopenTaskUrl,
   habitsFromApi,
   habitsUrl,
   historyRouteMissing,
   showArchive,
   statusColorKey,
   statusOptions,
+  taskCheckboxState,
+  taskPageFromApi,
   taskWriteUrl,
-  tasksFromApi,
+  tasksUrl,
   useCompactLayout,
   visibleTasks,
 } from "./view-model";
@@ -58,10 +71,12 @@ const HABIT_VIEW_TYPE = "liberado-life-habits";
 const LIST_TIMEOUT_MS = 15_000;
 
 interface LiberadoTasksSettings {
+  apiBaseUrl: string;
   apiToken: string;
 }
 
 const DEFAULT_SETTINGS: LiberadoTasksSettings = {
+  apiBaseUrl: DEFAULT_BASE_URL,
   apiToken: "",
 };
 
@@ -102,12 +117,21 @@ export default class LiberadoLifeTasksPlugin extends Plugin {
 
   async loadSettings(): Promise<void> {
     const stored = (await this.loadData()) as Partial<LiberadoTasksSettings> | null;
-    this.settings = { ...DEFAULT_SETTINGS, ...stored };
-    this.settings.apiToken = this.settings.apiToken.trim();
+    const apiToken = typeof stored?.apiToken === "string" ? stored.apiToken.trim() : "";
+    const storedBase = typeof stored?.apiBaseUrl === "string" ? stored.apiBaseUrl.trim() : "";
+    this.settings = {
+      apiBaseUrl: storedBase || DEFAULT_BASE_URL,
+      apiToken,
+    };
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  /** This device's daemon origin, or null when the stored setting is not a valid http(s) URL. */
+  daemonBaseUrl(): string | null {
+    return apiBaseUrl(this.settings.apiBaseUrl);
   }
 
   async activateView(): Promise<void> {
@@ -156,6 +180,7 @@ class LifeTasksView extends ItemView {
   private countEl: HTMLElement | null = null;
   private statusSelect: HTMLSelectElement | null = null;
   private loadGeneration = 0;
+  private readonly busyTasks = new Set<string>();
 
   constructor(leaf: WorkspaceLeaf, plugin: LiberadoLifeTasksPlugin) {
     super(leaf);
@@ -187,6 +212,14 @@ class LifeTasksView extends ItemView {
   async reload(): Promise<void> {
     const generation = ++this.loadGeneration;
     if (!this.frameReady) this.renderFrame();
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) {
+      this.tasks = [];
+      this.message = "Set a valid daemon base URL in plugin settings, then open this view again.";
+      this.syncStatusOptions();
+      this.paintRows();
+      return;
+    }
     const token = this.plugin.settings.apiToken.trim();
     if (!token) {
       this.tasks = [];
@@ -198,30 +231,16 @@ class LifeTasksView extends ItemView {
     this.message = "Loading tasks…";
     this.paintRows();
     try {
-      const response = await withTimeout(
-        requestUrl({
-          url: TASKS_URL,
-          method: "GET",
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        LIST_TIMEOUT_MS,
-      );
-      if (generation !== this.loadGeneration) return;
-      if (response.status < 200 || response.status >= 300) {
-        this.tasks = [];
-        this.message = `The life API returned HTTP ${response.status}.`;
-        this.syncStatusOptions();
-        this.paintRows();
-        return;
-      }
-      this.tasks = tasksFromApi(response.json);
-      this.message = "";
+      const loaded = await this.fetchAllTasks(base, token, generation);
+      if (loaded === null) return;
+      this.tasks = loaded.tasks;
+      this.message = loaded.message;
       this.syncStatusOptions();
       this.paintRows();
     } catch (error) {
       if (generation !== this.loadGeneration) return;
       this.tasks = [];
-      const status = httpStatus(error);
+      const status = error instanceof LifeRequestError ? error.status : httpStatus(error);
       this.message =
         error instanceof ListTimeoutError
           ? "The life API did not respond."
@@ -231,6 +250,29 @@ class LifeTasksView extends ItemView {
       this.syncStatusOptions();
       this.paintRows();
     }
+  }
+
+  private async fetchAllTasks(
+    base: string,
+    token: string,
+    generation: number,
+  ): Promise<{ tasks: TaskRow[]; message: string } | null> {
+    return collectTaskPages(async (offset) => {
+      const response = await withTimeout(
+        requestUrl({
+          url: tasksUrl(base, { status: "all", limit: TASK_PAGE_SIZE, offset }),
+          method: "GET",
+          throw: false,
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        LIST_TIMEOUT_MS,
+      );
+      if (generation !== this.loadGeneration) return null;
+      if (response.status < 200 || response.status >= 300) {
+        throw new LifeRequestError("http", response.status);
+      }
+      return taskPageFromApi(response.json);
+    });
   }
 
   private renderFrame(): void {
@@ -284,6 +326,8 @@ class LifeTasksView extends ItemView {
 
     const table = root.createEl("table", { cls: "liberado-life-table" });
     const head = table.createEl("thead").createEl("tr");
+    const checkHead = head.createEl("th", { cls: "col-check" });
+    checkHead.setAttr("aria-label", "complete");
     for (const label of COLUMN_LABELS) {
       head.createEl("th", { text: label });
     }
@@ -339,6 +383,8 @@ class LifeTasksView extends ItemView {
     body.empty();
     for (const task of rows) {
       const tr = body.createEl("tr");
+      const checkCell = tr.createEl("td", { cls: "col-check" });
+      this.addTaskCheckbox(checkCell, task);
       const cells = cellsFor(task);
       cells.forEach((value, index) => {
         const td = tr.createEl("td", { text: value });
@@ -352,7 +398,8 @@ class LifeTasksView extends ItemView {
     if (!list) return;
     list.empty();
     for (const task of rows) {
-      const item = list.createEl("li");
+      const item = list.createEl("li", { cls: "liberado-life-compact-item" });
+      this.addTaskCheckbox(item, task);
       const button = item.createEl("button", { cls: "liberado-life-compact-row" });
       button.type = "button";
       button.addClass(`is-${statusColorKey(task.status)}`);
@@ -365,14 +412,120 @@ class LifeTasksView extends ItemView {
     }
   }
 
+  private addTaskCheckbox(parent: HTMLElement, task: TaskRow): void {
+    const state = taskCheckboxState(task);
+    const box = parent.createEl("input", { type: "checkbox", cls: "liberado-life-task-check" });
+    box.checked = state.checked;
+    box.disabled = state.disabled || this.busyTasks.has(task.id);
+    box.setAttr("aria-label", state.label);
+    box.addEventListener("change", () => {
+      if (task.status === "open" && box.checked) {
+        void this.completeTask(task);
+      } else if (task.status === "done" && !box.checked) {
+        void this.reopenTask(task);
+      } else {
+        this.paintRows();
+      }
+    });
+  }
+
+  private async completeTask(task: TaskRow): Promise<void> {
+    if (this.busyTasks.has(task.id)) return;
+    this.busyTasks.add(task.id);
+    this.paintRows();
+    try {
+      const base = this.plugin.daemonBaseUrl();
+      if (!base) throw new LifeRequestError("bad-base-url");
+      const token = this.plugin.settings.apiToken.trim();
+      if (!token) throw new LifeRequestError("missing-token");
+      const url = completeTaskUrl(base, task.id);
+      if (!url) throw new LifeRequestError("bad-id");
+      const response = await withTimeout(
+        requestUrl({
+          url,
+          method: "POST",
+          throw: false,
+          contentType: "application/json",
+          body: "{}",
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        LIST_TIMEOUT_MS,
+      );
+      if (response.status < 200 || response.status >= 300) {
+        throw new LifeRequestError("http", response.status, errorDetail(response.json));
+      }
+      let completion: TaskCompletion;
+      try {
+        completion = completionFromApi(response.json, task.id);
+      } catch {
+        throw new LifeRequestError("bad-response");
+      }
+      this.tasks = applyTaskCompletion(this.tasks, completion);
+      this.message = completion.recurring
+        ? `Recurring task stays open; the daemon recorded a completion on ${completion.doneDate}.`
+        : "";
+    } catch (error) {
+      this.message = dialogErrorText(error);
+    } finally {
+      this.busyTasks.delete(task.id);
+      this.syncStatusOptions();
+      this.paintRows();
+    }
+  }
+
+  private async reopenTask(task: TaskRow): Promise<void> {
+    if (this.busyTasks.has(task.id)) return;
+    this.busyTasks.add(task.id);
+    this.paintRows();
+    try {
+      const base = this.plugin.daemonBaseUrl();
+      if (!base) throw new LifeRequestError("bad-base-url");
+      const token = this.plugin.settings.apiToken.trim();
+      if (!token) throw new LifeRequestError("missing-token");
+      const url = reopenTaskUrl(base, task.id);
+      if (!url) throw new LifeRequestError("bad-id");
+      const response = await withTimeout(
+        requestUrl({
+          url,
+          method: "POST",
+          throw: false,
+          contentType: "application/json",
+          body: "{}",
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        LIST_TIMEOUT_MS,
+      );
+      if (response.status < 200 || response.status >= 300) {
+        throw new LifeRequestError("http", response.status, errorDetail(response.json));
+      }
+      let reopened: TaskReopen;
+      try {
+        reopened = reopenFromApi(response.json, task.id);
+      } catch {
+        throw new LifeRequestError("bad-response");
+      }
+      this.tasks = applyTaskReopen(this.tasks, reopened);
+      this.message = "";
+    } catch (error) {
+      this.message = dialogErrorText(error);
+    } finally {
+      this.busyTasks.delete(task.id);
+      this.syncStatusOptions();
+      this.paintRows();
+    }
+  }
+
   private async postTaskWrite(id: string, write: TaskWrite): Promise<void> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
-    const url = taskWriteUrl(id, write);
+    const url = taskWriteUrl(base, id, write);
     if (!url) throw new LifeRequestError("bad-id");
     const response = await requestUrl({
       url,
       method: "POST",
+      throw: false,
       contentType: "application/json",
       body: "{}",
       headers: { Authorization: `Bearer ${token}` },
@@ -433,6 +586,13 @@ class LifeHabitsView extends ItemView {
   async reload(): Promise<void> {
     const generation = ++this.loadGeneration;
     if (!this.frameReady) this.renderFrame();
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) {
+      this.habits = [];
+      this.message = "Set a valid daemon base URL in plugin settings, then open this view again.";
+      this.paintRows();
+      return;
+    }
     const token = this.plugin.settings.apiToken.trim();
     if (!token) {
       this.habits = [];
@@ -445,7 +605,7 @@ class LifeHabitsView extends ItemView {
     try {
       const response = await withTimeout(
         requestUrl({
-          url: habitsUrl(),
+          url: habitsUrl(base),
           method: "GET",
           throw: false,
           headers: { Authorization: `Bearer ${token}` },
@@ -592,9 +752,11 @@ class LifeHabitsView extends ItemView {
   }
 
   private async loadHistory(habit: string): Promise<HabitHistory | "missing"> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
-    const url = habitHistoryUrl(habit);
+    const url = habitHistoryUrl(base, habit);
     if (!url) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       requestUrl({
@@ -613,13 +775,15 @@ class LifeHabitsView extends ItemView {
   }
 
   private async postCheckin(habit: string): Promise<void> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitCheckinBody(habit);
     if (!body) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       requestUrl({
-        url: habitCheckinUrl(),
+        url: habitCheckinUrl(base),
         method: "POST",
         throw: false,
         contentType: "application/json",
@@ -635,13 +799,15 @@ class LifeHabitsView extends ItemView {
   }
 
   private async postArchive(habit: string): Promise<void> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitArchiveBody(habit);
     if (!body) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       requestUrl({
-        url: habitArchiveUrl(),
+        url: habitArchiveUrl(base),
         method: "POST",
         throw: false,
         contentType: "application/json",
@@ -660,13 +826,15 @@ class LifeHabitsView extends ItemView {
   }
 
   private async putReminders(habit: string, times: string[]): Promise<string[]> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitRemindersBody(habit, times);
     if (!body) throw new LifeRequestError("bad-id");
     const response = await withTimeout(
       requestUrl({
-        url: habitRemindersUrl(),
+        url: habitRemindersUrl(base),
         method: "PUT",
         throw: false,
         contentType: "application/json",
@@ -687,11 +855,13 @@ class LifeHabitsView extends ItemView {
   }
 
   private async putRecurrence(habit: string, rule: HabitRecurrence): Promise<HabitRecurrence | null> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitRecurrenceBody(habit, rule);
     if (!body) throw new LifeRequestError("bad-id");
-    const saved = await this.sendRecurrence(token, body);
+    const saved = await this.sendRecurrence(base, token, body);
     const row = this.habits.find((item) => item.habit === habit.trim());
     if (row) row.recurrence = saved ?? rule;
     this.paintRows();
@@ -699,20 +869,26 @@ class LifeHabitsView extends ItemView {
   }
 
   private async clearRecurrence(habit: string): Promise<void> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
     const body = habitRecurrenceClearBody(habit);
     if (!body) throw new LifeRequestError("bad-id");
-    await this.sendRecurrence(token, body);
+    await this.sendRecurrence(base, token, body);
     const row = this.habits.find((item) => item.habit === habit.trim());
     if (row) row.recurrence = null;
     this.paintRows();
   }
 
-  private async sendRecurrence(token: string, body: string): Promise<HabitRecurrence | null> {
+  private async sendRecurrence(
+    base: string,
+    token: string,
+    body: string,
+  ): Promise<HabitRecurrence | null> {
     const response = await withTimeout(
       requestUrl({
-        url: habitRecurrenceUrl(),
+        url: habitRecurrenceUrl(base),
         method: "PUT",
         throw: false,
         contentType: "application/json",
@@ -1262,12 +1438,12 @@ class TaskDetailModal extends Modal {
 }
 
 class LifeRequestError extends Error {
-  readonly kind: "missing-token" | "bad-id" | "http" | "missing-route";
+  readonly kind: "missing-token" | "bad-id" | "http" | "missing-route" | "bad-base-url" | "bad-response";
   readonly status?: number;
   readonly detail?: string;
 
   constructor(
-    kind: "missing-token" | "bad-id" | "http" | "missing-route",
+    kind: "missing-token" | "bad-id" | "http" | "missing-route" | "bad-base-url" | "bad-response",
     status?: number,
     detail?: string,
   ) {
@@ -1333,6 +1509,12 @@ function dialogErrorText(error: unknown): string {
       return "Add an API token in plugin settings, then open this view again.";
     }
     if (error.kind === "bad-id") return "This task has no usable id.";
+    if (error.kind === "bad-base-url") {
+      return "Set a valid daemon base URL in plugin settings.";
+    }
+    if (error.kind === "bad-response") {
+      return "The life API returned an unexpected response.";
+    }
   }
   const status = error instanceof LifeRequestError ? error.status : httpStatus(error);
   return status === undefined
@@ -1352,6 +1534,20 @@ class LiberadoTasksSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: "Liberado life tasks" });
+    new Setting(containerEl)
+      .setName("Daemon base URL")
+      .setDesc(
+        `Address of the Liberado daemon. The default is ${DEFAULT_BASE_URL}. Stored in this vault's plugin data, so a synced vault can share it across devices.`,
+      )
+      .addText((text) => {
+        text
+          .setPlaceholder(DEFAULT_BASE_URL)
+          .setValue(this.plugin.settings.apiBaseUrl)
+          .onChange(async (value) => {
+            this.plugin.settings.apiBaseUrl = value.trim() || DEFAULT_BASE_URL;
+            await this.plugin.saveSettings();
+          });
+      });
     new Setting(containerEl)
       .setName("API token")
       .setDesc("Paste the bearer token. Tasks and habits both use it.")

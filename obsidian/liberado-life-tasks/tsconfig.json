@@ -5,8 +5,9 @@
     "moduleResolution": "bundler",
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "lib": ["ES2020", "DOM"],
-    "types": []
+    "types": ["node"]
   },
-  "include": ["main.ts", "view-model.ts"]
+  "include": ["main.ts", "view-model.ts", "render-check.ts", "view-model.test.ts"]
 }

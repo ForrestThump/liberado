@@ -129,6 +129,7 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
             status: Some("open".into()),
             note_path: None,
             limit: None,
+            offset: None,
         })
         .await
         .unwrap();
@@ -138,6 +139,7 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
             status: Some("done".into()),
             note_path: None,
             limit: None,
+            offset: None,
         })
         .await
         .unwrap();
@@ -229,6 +231,7 @@ async fn reopen_clears_a_done_task_and_a_second_call_is_already_open() {
             status: Some("open".into()),
             note_path: None,
             limit: None,
+            offset: None,
         })
         .await
         .unwrap();
@@ -323,6 +326,7 @@ async fn archive_hides_the_task_and_a_second_call_is_already_archived() {
             status: Some("archived".into()),
             note_path: None,
             limit: None,
+            offset: None,
         })
         .await
         .unwrap_err();
@@ -334,6 +338,7 @@ async fn archive_hides_the_task_and_a_second_call_is_already_archived() {
                 status: Some(status.into()),
                 note_path: None,
                 limit: None,
+                offset: None,
             })
             .await
             .unwrap();
@@ -345,6 +350,7 @@ async fn archive_hides_the_task_and_a_second_call_is_already_archived() {
             status: Some("done".into()),
             note_path: None,
             limit: None,
+            offset: None,
         })
         .await
         .unwrap();
@@ -729,6 +735,7 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
             status: Some("open".into()),
             note_path: Some("Tasks/Inbox.md".into()),
             limit: Some(50),
+            offset: None,
         })
         .await
         .unwrap();
@@ -1157,6 +1164,7 @@ async fn import_keeps_lib_ids_leaves_untagged_notes_and_ignores_a_later_edit() {
             status: Some("all".into()),
             note_path: None,
             limit: Some(20),
+            offset: None,
         })
         .await
         .unwrap();
@@ -1202,6 +1210,7 @@ async fn import_keeps_lib_ids_leaves_untagged_notes_and_ignores_a_later_edit() {
             status: Some("all".into()),
             note_path: Some("Tasks/Inbox.md".into()),
             limit: None,
+            offset: None,
         })
         .await
         .unwrap();
@@ -1263,6 +1272,7 @@ async fn import_drops_the_task_tag_from_the_task_lines_and_keeps_the_rest_of_the
             status: Some("all".into()),
             note_path: None,
             limit: Some(20),
+            offset: None,
         })
         .await
         .unwrap();
@@ -1296,6 +1306,7 @@ async fn import_drops_the_task_tag_from_the_task_lines_and_keeps_the_rest_of_the
             status: Some("all".into()),
             note_path: None,
             limit: Some(20),
+            offset: None,
         })
         .await
         .unwrap();
@@ -1356,6 +1367,7 @@ async fn import_keeps_the_tag_on_a_failed_line_and_marks_it_duplicate() {
             status: Some("all".into()),
             note_path: None,
             limit: Some(20),
+            offset: None,
         })
         .await
         .unwrap();
@@ -1412,6 +1424,7 @@ async fn import_keeps_a_nested_line_indented_and_drops_its_tag() {
             status: Some("all".into()),
             note_path: None,
             limit: Some(20),
+            offset: None,
         })
         .await
         .unwrap();
@@ -1528,6 +1541,7 @@ async fn import_keeps_the_tag_on_a_line_whose_row_holds_older_text() {
             status: Some("all".into()),
             note_path: None,
             limit: Some(20),
+            offset: None,
         })
         .await
         .unwrap();
@@ -1631,6 +1645,7 @@ async fn complete_noted_task_prefers_the_open_row_and_refuses_two_open_rows() {
             status: Some("open".into()),
             note_path: Some("Tasks/Inbox.md".into()),
             limit: None,
+            offset: None,
         })
         .await
         .unwrap();

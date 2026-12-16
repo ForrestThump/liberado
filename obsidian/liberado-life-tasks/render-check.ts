@@ -1,14 +1,24 @@
 import {
   COLUMN_LABELS,
-  TASKS_URL,
+  DEFAULT_BASE_URL,
+  TASK_PAGE_SIZE,
+  apiBaseUrl,
+  applyTaskCompletion,
+  applyTaskReopen,
   cellsFor,
   completeTaskUrl,
+  completionFromApi,
   detailFields,
   dialogAction,
   dialogActionLabel,
+  normalizeBaseUrl,
   showArchive,
+  reopenFromApi,
   reopenTaskUrl,
   statusColorKey,
+  taskCheckboxState,
+  taskPageFromApi,
+  tasksUrl,
   habitArchiveBody,
   habitArchiveUrl,
   habitCheckinBody,
@@ -123,23 +133,48 @@ check("status-color-other", statusColorKey("later") === "other");
 const detail = detailFields(tasks[0]);
 check(
   "detail-labels",
-  detail.map((field) => field.label).join(",") === "id,status,due,scheduled",
+  detail.map((field) => field.label).join(",") === "id,status,due,scheduled,done",
 );
-check("detail-count", detail.length === 4);
+check("detail-count", detail.length === 5);
 check("detail-due", detail[2]?.value === "2026-12-02");
 check("detail-scheduled", detail[3]?.value === "2026-12-05");
+check("detail-done", detail[4]?.value === "");
 check("detail-empty-date", detailFields(tasks[2])[3]?.value === "");
-const origin = new URL(TASKS_URL).origin;
+const origin = DEFAULT_BASE_URL;
+check("default-base-url", origin === "http://127.0.0.1:4201");
+check("api-base-url-blank", apiBaseUrl("  ") === DEFAULT_BASE_URL);
+check("api-base-url-loopback", apiBaseUrl("http://127.0.0.1:4201/") === DEFAULT_BASE_URL);
+check("api-base-url-remote", apiBaseUrl(" https://life.example.test:8443/ ") === "https://life.example.test:8443");
+check("api-base-url-path", apiBaseUrl("https://life.example.test/prefix") === null);
+check("api-base-url-scheme", apiBaseUrl("ftp://127.0.0.1:4201") === null);
+check("api-base-url-userinfo", apiBaseUrl("http://user:pass@127.0.0.1:4201") === null);
+check("api-base-url-garbage", normalizeBaseUrl("not a url") === null);
+check("task-page-size", TASK_PAGE_SIZE === 500);
+check(
+  "tasks-url-default",
+  tasksUrl(origin) ===
+    `${origin}/api/life/tasks?status=open&limit=500&offset=0`,
+);
+check(
+  "tasks-url-page",
+  tasksUrl(origin, { status: "all", limit: 500, offset: 500 }) ===
+    `${origin}/api/life/tasks?status=all&limit=500&offset=500`,
+);
+check(
+  "tasks-url-clamp",
+  tasksUrl(`${origin}/`, { status: "done", limit: 900, offset: -4 }) ===
+    `${origin}/api/life/tasks?status=done&limit=500&offset=0`,
+);
 check(
   "complete-url",
-  completeTaskUrl("lib-1") === `${origin}/api/life/tasks/lib-1/complete`,
+  completeTaskUrl(origin, "lib-1") === `${origin}/api/life/tasks/lib-1/complete`,
 );
-check("complete-url-trim", completeTaskUrl(" a ") === `${origin}/api/life/tasks/a/complete`);
-check("complete-url-slash", completeTaskUrl("a/b") === null);
-check("complete-url-empty", completeTaskUrl("  ") === null);
-check("reopen-url", reopenTaskUrl("lib-1") === `${origin}/api/life/tasks/lib-1/reopen`);
-check("reopen-slash", reopenTaskUrl("a/b") === null);
-check("reopen-empty", reopenTaskUrl("  ") === null);
+check("complete-url-trim", completeTaskUrl(origin, " a ") === `${origin}/api/life/tasks/a/complete`);
+check("complete-url-slash", completeTaskUrl(origin, "a/b") === null);
+check("complete-url-empty", completeTaskUrl(origin, "  ") === null);
+check("reopen-url", reopenTaskUrl(origin, "lib-1") === `${origin}/api/life/tasks/lib-1/reopen`);
+check("reopen-slash", reopenTaskUrl(origin, "a/b") === null);
+check("reopen-empty", reopenTaskUrl(origin, "  ") === null);
 check("dialog-open", dialogAction("open") === "complete");
 check("dialog-done", dialogAction("done") === "reopen");
 check("dialog-other", dialogAction("later") === null);
@@ -151,14 +186,72 @@ check("archive-done", showArchive("done") === true);
 check("archive-other", showArchive("later") === false);
 check(
   "archive-url",
-  completeTaskUrl("lib-1")?.replace(/complete$/, "archive") ===
+  completeTaskUrl(origin, "lib-1")?.replace(/complete$/, "archive") ===
     `${origin}/api/life/tasks/lib-1/archive`,
 );
 const hidden = tasksFromApi([
   { id: "d", text: "x", status: "archived" },
-  { id: "e", text: "y", status: "open" },
+  { id: "e", text: "y", status: "open", done_date: "2026-12-03" },
 ]);
 check("hide-archived", hidden.map((task) => task.id).join(",") === "e");
+check("done-date-parse", hidden[0]?.done === "2026-12-03");
+const page = taskPageFromApi([
+  { id: "a", text: "one", status: "open" },
+  { id: "b", text: "two", status: "archived" },
+]);
+check("page-received", page.received === 2);
+check("page-tasks", page.tasks.map((task) => task.id).join(",") === "a");
+const completion = completionFromApi({
+  id: "a",
+  note_path: "Tasks/Inbox.md",
+  already_completed: false,
+  recurring: false,
+  done_date: "2026-12-15",
+});
+check("completion-id", completion.id === "a");
+check("completion-date", completion.doneDate === "2026-12-15");
+check("completion-flags", !completion.alreadyCompleted && !completion.recurring);
+const completed = applyTaskCompletion(
+  [
+    { id: "a", text: "one", status: "open", due: "", scheduled: "", done: "" },
+    { id: "b", text: "two", status: "open", due: "", scheduled: "", done: "" },
+  ],
+  completion,
+);
+check("completion-applied", completed[0]?.status === "done" && completed[0]?.done === "2026-12-15");
+check("completion-other-untouched", completed[1]?.status === "open");
+const recurring = applyTaskCompletion(tasks, {
+  id: "a",
+  notePath: "",
+  alreadyCompleted: false,
+  recurring: true,
+  doneDate: "2026-12-15",
+});
+check("completion-recurring-stays-open", recurring[0]?.status === "open" && recurring[0]?.done === "");
+check("checkbox-open", taskCheckboxState(tasks[0]).checked === false && taskCheckboxState(tasks[0]).disabled === false);
+check(
+  "checkbox-done",
+  taskCheckboxState(tasks[1]).checked === true &&
+    taskCheckboxState(tasks[1]).disabled === false &&
+    taskCheckboxState(tasks[1]).label === "Mark task not done: bravo",
+);
+check(
+  "checkbox-other",
+  taskCheckboxState({ ...tasks[0], status: "later" }).disabled === true,
+);
+const reopened = reopenFromApi({
+  id: "b",
+  note_path: "notes/b.md",
+  already_open: false,
+});
+check("reopen-id", reopened.id === "b" && reopened.alreadyOpen === false);
+const reopenedTasks = applyTaskReopen(tasks, reopened);
+check(
+  "reopen-applied",
+  reopenedTasks[1]?.status === "open" && reopenedTasks[1]?.done === "",
+);
+check("reopen-source-unchanged", tasks[1]?.status === "done");
+check("reopen-other-untouched", reopenedTasks[0]?.status === "open");
 const habits = habitsFromApi([
   {
     habit: "bravo",
@@ -186,10 +279,10 @@ check("habit-streak", habits[1]?.currentStreak === 1);
 check("habit-dates", habits[1]?.recentDates.join(",") === "2026-12-08");
 check("habit-reminders", habits[1]?.reminderTimes.join(",") === "07:00,22:00");
 check("habit-reminders-empty", habits[0]?.reminderTimes.length === 0);
-check("archive-url", habitArchiveUrl() === `${origin}/api/life/habits/archive`);
+check("archive-url", habitArchiveUrl(origin) === `${origin}/api/life/habits/archive`);
 check("archive-body", habitArchiveBody("alpha") === '{"habit":"alpha"}');
 check("archive-body-empty", habitArchiveBody("  ") === null);
-check("reminders-url", habitRemindersUrl() === `${origin}/api/life/habits/reminders`);
+check("reminders-url", habitRemindersUrl(origin) === `${origin}/api/life/habits/reminders`);
 check("time-ok", normalizeReminderTime("07:00") === "07:00");
 check("time-seconds", normalizeReminderTime("22:00:00") === "22:00");
 check("time-short", normalizeReminderTime("7:00") === null);
@@ -203,13 +296,13 @@ check("reminders-invalid", habitRemindersBody("alpha", ["24:00"]) === null);
 check("reminders-duplicate", reminderTimesIssue(["07:00", "07:00"]) === "duplicate");
 check("habit-label-yes", habitTodayLabel(true) === "Checked in");
 check("habit-label-no", habitTodayLabel(false) === "Not today");
-check("habits-url", habitsUrl() === `${origin}/api/life/habits`);
+check("habits-url", habitsUrl(origin) === `${origin}/api/life/habits`);
 check(
   "history-url",
-  habitHistoryUrl("a b") === `${origin}/api/life/habits/history?habit=a%20b`,
+  habitHistoryUrl(origin, "a b") === `${origin}/api/life/habits/history?habit=a%20b`,
 );
-check("history-url-empty", habitHistoryUrl("  ") === null);
-check("checkin-url", habitCheckinUrl() === `${origin}/api/life/habits/checkin`);
+check("history-url-empty", habitHistoryUrl(origin, "  ") === null);
+check("checkin-url", habitCheckinUrl(origin) === `${origin}/api/life/habits/checkin`);
 check("checkin-body", habitCheckinBody("alpha") === '{"habit":"alpha"}');
 check("checkin-body-empty", habitCheckinBody("  ") === null);
 const trimmed = JSON.parse(habitCheckinBody("  alpha  ") ?? "{}") as { habit?: string; date?: string };
@@ -227,7 +320,7 @@ const history = habitHistoryFromApi({
 check("history-dates", history.completions.map((day) => day.date).join(",") === "2026-12-01");
 check("history-recorded", history.completions[0]?.recordedAt === "2026-12-01T12:00:00Z");
 check("history-no-note", !("note" in (history.completions[0] ?? {})));
-check("repeat-url", habitRecurrenceUrl() === `${origin}/api/life/habits/recurrence`);
+check("repeat-url", habitRecurrenceUrl(origin) === `${origin}/api/life/habits/recurrence`);
 const weekRule = {
   interval: 2,
   unit: "week" as const,

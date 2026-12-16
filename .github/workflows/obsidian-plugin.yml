@@ -1,9 +1,10 @@
 name: Obsidian plugin
 
 # The plugin ships a committed bundle, and nothing else in CI builds it, so the
-# bundle can drift from the TypeScript source in silence. This workflow rebuilds
-# the bundle from source and fails when the result differs from the committed one.
-# It runs only when the plugin or this file changes, so the rest of CI is not slowed.
+# bundle can drift from the TypeScript source in silence. This workflow type-checks
+# the plugin, runs its logic tests, rebuilds the bundle from source, and fails when
+# the result differs from the committed one. It runs only when the plugin or this
+# file changes, so the rest of CI is not slowed.
 
 on:
   push:
@@ -41,6 +42,14 @@ jobs:
         # Install scripts are disabled, so no dependency runs code while it is
         # installed. The pinned esbuild binary still builds the bundle.
         run: npm ci --ignore-scripts
+
+      - name: Type-check the plugin
+        working-directory: obsidian/liberado-life-tasks
+        run: npm run typecheck
+
+      - name: Run the plugin logic tests
+        working-directory: obsidian/liberado-life-tasks
+        run: npm test
 
       - name: Rebuild the bundle from source
         working-directory: obsidian/liberado-life-tasks

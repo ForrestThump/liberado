@@ -402,6 +402,64 @@ async fn life_rest_endpoints_cover_all_five_domains_and_error_responses() {
 }
 
 #[tokio::test]
+async fn life_task_list_pages_with_offset() {
+    let (_dir, app) = life_router().await;
+    for (text, due) in [
+        ("First", "2026-12-01"),
+        ("Second", "2026-12-02"),
+        ("Third", "2026-12-03"),
+    ] {
+        let (st, _) = send_json(
+            &app,
+            "POST",
+            "/api/life/tasks",
+            Some(HUMAN),
+            Some(json!({ "text": text, "due_date": due })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    let (st, first) = send_json(
+        &app,
+        "GET",
+        "/api/life/tasks?status=open&limit=2&offset=0",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let first = first.as_array().unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0]["text"], "First");
+    assert_eq!(first[1]["text"], "Second");
+
+    let (st, rest) = send_json(
+        &app,
+        "GET",
+        "/api/life/tasks?status=open&limit=2&offset=2",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let rest = rest.as_array().unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0]["text"], "Third");
+
+    let (st, past) = send_json(
+        &app,
+        "GET",
+        "/api/life/tasks?status=open&limit=2&offset=5",
+        Some(HUMAN),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(past.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn life_reopen_clears_completion_and_a_second_call_is_already_open() {
     let (dir, app) = life_router().await;
     let (st, created) = send_json(
