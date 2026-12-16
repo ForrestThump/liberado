@@ -12,7 +12,7 @@ Bugs and issues that the owner finds in daily use. This file comes before the pa
 
 ## Open
 
-*(none)*
+Add edit button to Obsidian task dialogue that is accessible from task view sidebar. Should be able to change task description, due date, etc.
 
 ## Fixed
 
