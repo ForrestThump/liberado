@@ -65,6 +65,8 @@ function tasksUrl(baseUrl, query = {}) {
   return `${baseOrigin(baseUrl)}/api/life/tasks?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`;
 }
 var TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
+var DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+var TASK_PRIORITIES = ["highest", "high", "medium", "low", "lowest"];
 function taskWriteUrl(baseUrl, id, write) {
   const trimmed = id.trim();
   if (!TASK_ID_PATTERN.test(trimmed)) return null;
@@ -94,24 +96,26 @@ function asString(value) {
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return "";
 }
+function taskFromJson(item) {
+  if (!item || typeof item !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = item;
+  return {
+    id: asString(row.id),
+    text: asString(row.text),
+    status: asString(row.status),
+    due: asString(row.due_date),
+    scheduled: asString(row.scheduled_date),
+    done: asString(row.done_date),
+    priority: asString(row.priority)
+  };
+}
 function tasksFromApi(body) {
   if (!Array.isArray(body)) {
     throw new Error("unexpected response");
   }
-  return body.map((item) => {
-    if (!item || typeof item !== "object") {
-      throw new Error("unexpected response");
-    }
-    const row = item;
-    return {
-      id: asString(row.id),
-      text: asString(row.text),
-      status: asString(row.status),
-      due: asString(row.due_date),
-      scheduled: asString(row.scheduled_date),
-      done: asString(row.done_date)
-    };
-  }).filter((task) => task.status !== "archived");
+  return body.map(taskFromJson).filter((task) => task.status !== "archived");
 }
 function taskPageFromApi(body) {
   if (!Array.isArray(body)) {
@@ -199,6 +203,47 @@ function applyTaskReopen(tasks, reopened) {
     (task) => task.id === reopened.id ? { ...task, status: "open", done: "" } : task
   );
 }
+function taskUpdateUrl(baseUrl, id) {
+  const trimmed = id.trim();
+  if (!TASK_ID_PATTERN.test(trimmed)) return null;
+  return `${baseOrigin(baseUrl)}/api/life/tasks/${trimmed}`;
+}
+function taskEditIssue(edit) {
+  if (!edit.text.trim()) return "text";
+  if (edit.due.trim() && !DAY_PATTERN.test(edit.due.trim())) return "date";
+  if (edit.scheduled.trim() && !DAY_PATTERN.test(edit.scheduled.trim())) return "date";
+  const priority = edit.priority.trim().toLowerCase();
+  const known = TASK_PRIORITIES.includes(priority);
+  if (priority && priority !== "normal" && !known) return "priority";
+  return null;
+}
+function taskUpdateBody(edit) {
+  if (taskEditIssue(edit)) return null;
+  const priority = edit.priority.trim().toLowerCase();
+  return JSON.stringify({
+    text: edit.text.trim(),
+    due_date: edit.due.trim() || null,
+    scheduled_date: edit.scheduled.trim() || null,
+    priority: priority === "" || priority === "normal" ? null : priority
+  });
+}
+function updateTaskFromApi(body, taskId) {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = taskFromJson(body.task);
+  if (!row.id.trim()) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== void 0 && row.id !== taskId.trim()) {
+    throw new Error("unexpected response");
+  }
+  return row;
+}
+function applyTaskUpdate(tasks, saved) {
+  if (!tasks.some((task) => task.id === saved.id)) return tasks;
+  return tasks.map((task) => task.id === saved.id ? saved : task);
+}
 function taskCheckboxState(task) {
   if (task.status === "open") {
     return { checked: false, disabled: false, label: `Complete task: ${task.text}` };
@@ -225,7 +270,8 @@ function detailFields(task) {
     { label: "status", value: task.status },
     { label: "due", value: task.due },
     { label: "scheduled", value: task.scheduled },
-    { label: "done", value: task.done }
+    { label: "done", value: task.done },
+    { label: "priority", value: task.priority }
   ];
 }
 function statusOptions(tasks) {
@@ -246,7 +292,6 @@ function compareDate(a, b, idA, idB) {
   if (!b) return -1;
   return a.localeCompare(b) || idA.localeCompare(idB);
 }
-var DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 var TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 var TIME_WITH_ZERO_SECONDS = /^([01]\d|2[0-3]):[0-5]\d:00$/;
 function habitsUrl(baseUrl) {
@@ -778,8 +823,17 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       this.addTaskCheckbox(checkCell, task);
       const cells = cellsFor(task);
       cells.forEach((value, index) => {
-        const td = tr.createEl("td", { text: value });
-        if (COLUMN_LABELS[index] === "text") td.addClass("col-text");
+        const td = tr.createEl("td");
+        if (COLUMN_LABELS[index] === "text") {
+          td.addClass("col-text");
+          const open = td.createEl("button", { cls: "liberado-life-task-open", text: value });
+          open.type = "button";
+          open.addEventListener("click", () => {
+            this.openTaskDialog(task);
+          });
+        } else {
+          td.setText(value);
+        }
       });
     }
   }
@@ -797,9 +851,17 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       mark.setAttr("aria-hidden", "true");
       button.createSpan({ cls: "liberado-life-compact-text", text: task.text });
       button.addEventListener("click", () => {
-        new TaskDetailModal(this.app, task, (id, write) => this.postTaskWrite(id, write)).open();
+        this.openTaskDialog(task);
       });
     }
+  }
+  openTaskDialog(task) {
+    new TaskDetailModal(
+      this.app,
+      task,
+      (id, write) => this.postTaskWrite(id, write),
+      (id, edit) => this.patchTask(id, edit)
+    ).open();
   }
   addTaskCheckbox(parent, task) {
     const state = taskCheckboxState(task);
@@ -898,6 +960,41 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       this.syncStatusOptions();
       this.paintRows();
     }
+  }
+  async patchTask(id, edit) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
+    const token = this.plugin.settings.apiToken.trim();
+    if (!token) throw new LifeRequestError("missing-token");
+    const url = taskUpdateUrl(base, id);
+    if (!url) throw new LifeRequestError("bad-id");
+    const body = taskUpdateBody(edit);
+    if (!body) throw new LifeRequestError("bad-edit");
+    const response = await withTimeout(
+      (0, import_obsidian.requestUrl)({
+        url,
+        method: "PATCH",
+        throw: false,
+        contentType: "application/json",
+        body,
+        headers: { Authorization: `Bearer ${token}` }
+      }),
+      LIST_TIMEOUT_MS
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw new LifeRequestError("http", response.status, errorDetail(response.json));
+    }
+    let saved;
+    try {
+      saved = updateTaskFromApi(response.json, id);
+    } catch {
+      throw new LifeRequestError("bad-response");
+    }
+    this.tasks = applyTaskUpdate(this.tasks, saved);
+    this.message = "";
+    this.syncStatusOptions();
+    this.paintRows();
+    return saved;
   }
   async postTaskWrite(id, write) {
     const base = this.plugin.daemonBaseUrl();
@@ -1670,21 +1767,55 @@ var HabitDetailModal = class extends import_obsidian.Modal {
   }
 };
 var TaskDetailModal = class extends import_obsidian.Modal {
-  constructor(app, task, onWrite) {
+  constructor(app, task, onWrite, onUpdate) {
     super(app);
     this.action = null;
     this.idleLabel = "";
     this.doneButton = null;
     this.archiveButton = null;
+    this.editButton = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.textInput = null;
+    this.dueInput = null;
+    this.scheduledInput = null;
+    this.prioritySelect = null;
     this.errorEl = null;
+    this.savedMessage = "";
     this.busy = false;
     this.task = task;
     this.onWrite = onWrite;
+    this.onUpdate = onUpdate;
   }
   onOpen() {
+    this.contentEl.addClass("liberado-life-detail");
+    this.renderDetail();
+  }
+  onClose() {
+    this.contentEl.empty();
+    this.clearControls();
+  }
+  clearControls() {
+    this.doneButton = null;
+    this.archiveButton = null;
+    this.editButton = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.textInput = null;
+    this.dueInput = null;
+    this.scheduledInput = null;
+    this.prioritySelect = null;
+    this.errorEl = null;
+  }
+  renderDetail() {
     const { contentEl } = this;
-    contentEl.addClass("liberado-life-detail");
+    contentEl.empty();
+    this.clearControls();
+    this.busy = false;
     contentEl.createEl("h2", { text: this.task.text || "Task" });
+    if (this.savedMessage) {
+      contentEl.createDiv({ cls: "liberado-life-detail-status", text: this.savedMessage });
+    }
     const fields = contentEl.createEl("dl");
     for (const field of detailFields(this.task)) {
       fields.createEl("dt", { text: field.label });
@@ -1692,30 +1823,120 @@ var TaskDetailModal = class extends import_obsidian.Modal {
       fields.createEl("dd", { text: shown });
     }
     const action = dialogAction(this.task.status);
-    if (!action) return;
     this.action = action;
-    this.idleLabel = dialogActionLabel(action);
+    this.idleLabel = action ? dialogActionLabel(action) : "";
     const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
     const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
-    this.doneButton = buttons.createEl("button", { text: this.idleLabel, cls: "mod-cta" });
-    this.doneButton.type = "button";
-    this.doneButton.addEventListener("click", () => {
-      void this.saveWrite(action);
+    this.editButton = buttons.createEl("button", { text: "Edit" });
+    this.editButton.type = "button";
+    this.editButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.renderEdit();
     });
-    if (showArchive(this.task.status)) {
-      this.archiveButton = buttons.createEl("button", { text: "Archive" });
-      this.archiveButton.type = "button";
-      this.archiveButton.addEventListener("click", () => {
-        void this.saveWrite("archive");
+    if (action) {
+      this.doneButton = buttons.createEl("button", { text: this.idleLabel, cls: "mod-cta" });
+      this.doneButton.type = "button";
+      this.doneButton.addEventListener("click", () => {
+        void this.saveWrite(action);
       });
+      if (showArchive(this.task.status)) {
+        this.archiveButton = buttons.createEl("button", { text: "Archive" });
+        this.archiveButton.type = "button";
+        this.archiveButton.addEventListener("click", () => {
+          void this.saveWrite("archive");
+        });
+      }
     }
     this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
   }
-  onClose() {
-    this.contentEl.empty();
-    this.doneButton = null;
-    this.archiveButton = null;
-    this.errorEl = null;
+  renderEdit() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.clearControls();
+    this.savedMessage = "";
+    contentEl.createEl("h2", { text: "Edit task" });
+    const form = contentEl.createDiv({ cls: "liberado-life-detail-form" });
+    this.textInput = this.addField(form, "Text", "text");
+    this.textInput.value = this.task.text;
+    this.dueInput = this.addField(form, "Due", "date");
+    this.dueInput.value = this.task.due;
+    this.scheduledInput = this.addField(form, "Scheduled", "date");
+    this.scheduledInput.value = this.task.scheduled;
+    const priorityRow = form.createEl("label");
+    priorityRow.createSpan({ text: "Priority" });
+    this.prioritySelect = priorityRow.createEl("select");
+    const priorityOptions = ["", ...TASK_PRIORITIES];
+    for (const priority of priorityOptions) {
+      const option = this.prioritySelect.createEl("option", {
+        text: priority === "" ? "None" : priority
+      });
+      option.value = priority;
+    }
+    const current = this.task.priority.trim().toLowerCase();
+    this.prioritySelect.value = TASK_PRIORITIES.includes(current) ? current : "";
+    const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
+    const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
+    this.saveButton = buttons.createEl("button", { text: "Save", cls: "mod-cta" });
+    this.saveButton.type = "button";
+    this.saveButton.addEventListener("click", () => {
+      void this.saveEdit();
+    });
+    this.cancelButton = buttons.createEl("button", { text: "Cancel" });
+    this.cancelButton.type = "button";
+    this.cancelButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.renderDetail();
+    });
+    this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
+  }
+  addField(parent, label, type) {
+    const row = parent.createEl("label");
+    row.createSpan({ text: label });
+    return row.createEl("input", { type });
+  }
+  async saveEdit() {
+    if (this.busy) return;
+    const edit = {
+      text: this.textInput?.value ?? "",
+      due: this.dueInput?.value ?? "",
+      scheduled: this.scheduledInput?.value ?? "",
+      priority: this.prioritySelect?.value ?? ""
+    };
+    const issue = taskEditIssue(edit);
+    if (issue === "text") {
+      this.errorEl?.setText("Enter a task description.");
+      return;
+    }
+    if (issue === "date") {
+      this.errorEl?.setText("Enter dates as YYYY-MM-DD.");
+      return;
+    }
+    if (issue === "priority") {
+      this.errorEl?.setText("Choose a listed priority.");
+      return;
+    }
+    this.busy = true;
+    if (this.saveButton) {
+      this.saveButton.disabled = true;
+      this.saveButton.setText("Saving\u2026");
+    }
+    if (this.cancelButton) this.cancelButton.disabled = true;
+    this.errorEl?.setText("");
+    try {
+      const saved = await this.onUpdate(this.task.id, edit);
+      this.task = saved;
+      this.busy = false;
+      this.savedMessage = "Saved.";
+      this.renderDetail();
+    } catch (error) {
+      this.busy = false;
+      if (this.saveButton) {
+        this.saveButton.disabled = false;
+        this.saveButton.setText("Save");
+      }
+      if (this.cancelButton) this.cancelButton.disabled = false;
+      this.errorEl?.setText(dialogErrorText(error));
+    }
   }
   async saveWrite(write) {
     if (this.busy || !this.action) return;
@@ -1724,6 +1945,7 @@ var TaskDetailModal = class extends import_obsidian.Modal {
     clicked?.setText("Saving\u2026");
     if (this.doneButton) this.doneButton.disabled = true;
     if (this.archiveButton) this.archiveButton.disabled = true;
+    if (this.editButton) this.editButton.disabled = true;
     this.errorEl?.setText("");
     try {
       await this.onWrite(this.task.id, write);
@@ -1734,6 +1956,7 @@ var TaskDetailModal = class extends import_obsidian.Modal {
       this.archiveButton?.setText("Archive");
       if (this.doneButton) this.doneButton.disabled = false;
       if (this.archiveButton) this.archiveButton.disabled = false;
+      if (this.editButton) this.editButton.disabled = false;
       this.errorEl?.setText(dialogErrorText(error));
     }
   }
@@ -1793,11 +2016,17 @@ function dialogErrorText(error) {
       return "Add an API token in plugin settings, then open this view again.";
     }
     if (error.kind === "bad-id") return "This task has no usable id.";
+    if (error.kind === "bad-edit") {
+      return "Enter a task description, valid dates, and a priority.";
+    }
     if (error.kind === "bad-base-url") {
       return "Set a valid daemon base URL in plugin settings.";
     }
     if (error.kind === "bad-response") {
       return "The life API returned an unexpected response.";
+    }
+    if (error.kind === "http" && error.detail) {
+      return error.status === void 0 ? error.detail : `The life API returned HTTP ${error.status}. ${error.detail}`;
     }
   }
   const status = error instanceof LifeRequestError ? error.status : httpStatus(error);

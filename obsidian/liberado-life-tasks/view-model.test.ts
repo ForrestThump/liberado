@@ -8,9 +8,11 @@ import {
   TASK_PAGE_SIZE,
   TASK_LIST_REPEATED_MESSAGE,
   TASK_LIST_TOO_LONG_MESSAGE,
+  TASK_PRIORITIES,
   apiBaseUrl,
   applyTaskCompletion,
   applyTaskReopen,
+  applyTaskUpdate,
   cellsFor,
   collectTaskPages,
   completeTaskUrl,
@@ -20,10 +22,14 @@ import {
   reopenFromApi,
   reopenTaskUrl,
   taskCheckboxState,
+  taskEditIssue,
   taskPageFromApi,
+  taskUpdateBody,
+  taskUpdateUrl,
   taskWriteUrl,
   tasksFromApi,
   tasksUrl,
+  updateTaskFromApi,
   visibleTasks,
   type TaskPage,
   type TaskRow,
@@ -37,6 +43,7 @@ function task(overrides: Partial<TaskRow> = {}): TaskRow {
     due: "2026-12-01",
     scheduled: "",
     done: "",
+    priority: "",
     ...overrides,
   };
 }
@@ -104,7 +111,7 @@ test("task write URLs accept only safe ids", () => {
 
 test("task pages keep the server row count and parse done dates", () => {
   const page = taskPageFromApi([
-    { id: "a", text: "one", status: "open", due_date: "2026-12-02" },
+    { id: "a", text: "one", status: "open", due_date: "2026-12-02", priority: "high" },
     { id: "b", text: "two", status: "done", done_date: "2026-12-03" },
     { id: "c", text: "three", status: "archived" },
   ]);
@@ -113,6 +120,7 @@ test("task pages keep the server row count and parse done dates", () => {
     page.tasks.map((row) => row.id),
     ["a", "b"],
   );
+  assert.equal(page.tasks[0]?.priority, "high");
   assert.equal(page.tasks[1]?.done, "2026-12-03");
   assert.deepEqual(cellsFor(page.tasks[0]!), [
     "a",
@@ -293,12 +301,100 @@ test("open rows complete when checked and done rows reopen when unchecked", () =
   assert.equal(other.disabled, true);
 });
 
-test("detail fields include the stored completion date", () => {
+test("detail fields include the stored completion date and priority", () => {
   assert.deepEqual(
-    detailFields(task({ status: "done", done: "2026-12-15" })).map((field) => field.label),
-    ["id", "status", "due", "scheduled", "done"],
+    detailFields(task({ status: "done", done: "2026-12-15", priority: "high" })).map(
+      (field) => field.label,
+    ),
+    ["id", "status", "due", "scheduled", "done", "priority"],
   );
   assert.equal(detailFields(task({ done: "2026-12-15" }))[4]?.value, "2026-12-15");
+  assert.equal(detailFields(task({ priority: "high" }))[5]?.value, "high");
+});
+
+test("task edit URLs accept only safe ids", () => {
+  const base = `${DEFAULT_BASE_URL}/`;
+  assert.equal(
+    taskUpdateUrl(base, " lib-a "),
+    `${DEFAULT_BASE_URL}/api/life/tasks/lib-a`,
+  );
+  assert.equal(taskUpdateUrl(base, "a/b"), null);
+  assert.equal(taskUpdateUrl(base, "  "), null);
+});
+
+test("task edit bodies validate fields and clear blanks with null", () => {
+  assert.deepEqual([...TASK_PRIORITIES], ["highest", "high", "medium", "low", "lowest"]);
+  assert.equal(
+    taskUpdateBody({
+      text: "  Pay the water bill  ",
+      due: " 2026-12-09 ",
+      scheduled: "2026-12-03",
+      priority: "HIGH",
+    }),
+    JSON.stringify({
+      text: "Pay the water bill",
+      due_date: "2026-12-09",
+      scheduled_date: "2026-12-03",
+      priority: "high",
+    }),
+  );
+  assert.equal(
+    taskUpdateBody({ text: "Only text", due: "", scheduled: "  ", priority: "normal" }),
+    JSON.stringify({
+      text: "Only text",
+      due_date: null,
+      scheduled_date: null,
+      priority: null,
+    }),
+  );
+  const text = { text: " ", due: "", scheduled: "", priority: "" };
+  assert.equal(taskEditIssue(text), "text");
+  assert.equal(taskUpdateBody(text), null);
+  const date = { text: "Task", due: "12/09/2026", scheduled: "", priority: "" };
+  assert.equal(taskEditIssue(date), "date");
+  assert.equal(taskUpdateBody(date), null);
+  const priority = { text: "Task", due: "", scheduled: "", priority: "urgent" };
+  assert.equal(taskEditIssue(priority), "priority");
+  assert.equal(taskUpdateBody(priority), null);
+  assert.equal(taskEditIssue({ text: "Task", due: "", scheduled: "", priority: "normal" }), null);
+});
+
+test("edit responses are validated and replace the matching row", () => {
+  const saved = updateTaskFromApi(
+    {
+      task: {
+        id: "lib-a",
+        text: "Pay the water bill",
+        status: "open",
+        due_date: "2026-12-09",
+        priority: "high",
+      },
+    },
+    "lib-a",
+  );
+  assert.equal(saved.text, "Pay the water bill");
+  assert.equal(saved.due, "2026-12-09");
+  assert.equal(saved.scheduled, "");
+  assert.equal(saved.priority, "high");
+
+  const tasks = [
+    task({ id: "lib-a", text: "alpha", due: "2026-12-01" }),
+    task({ id: "lib-b", text: "bravo" }),
+  ];
+  const updated = applyTaskUpdate(tasks, saved);
+  assert.equal(updated[0]?.text, "Pay the water bill");
+  assert.equal(updated[0]?.due, "2026-12-09");
+  assert.equal(updated[1]?.text, "bravo");
+  assert.equal(tasks[0]?.text, "alpha");
+  const unknown = applyTaskUpdate(tasks, task({ id: "missing" }));
+  assert.equal(unknown, tasks);
+
+  assert.throws(() =>
+    updateTaskFromApi({ task: { id: "lib-b", text: "x", status: "open" } }, "lib-a"),
+  );
+  assert.throws(() => updateTaskFromApi({ task: { text: "x", status: "open" } }));
+  assert.throws(() => updateTaskFromApi({}));
+  assert.throws(() => updateTaskFromApi(null));
 });
 
 test("open filter keeps open rows across a paged list", () => {

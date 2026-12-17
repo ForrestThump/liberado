@@ -6,6 +6,7 @@ export interface LifeTaskJson {
   due_date?: unknown;
   scheduled_date?: unknown;
   done_date?: unknown;
+  priority?: unknown;
 }
 
 export interface TaskRow {
@@ -15,6 +16,7 @@ export interface TaskRow {
   due: string;
   scheduled: string;
   done: string;
+  priority: string;
 }
 
 export type SortKey = "due" | "scheduled" | "text";
@@ -89,6 +91,11 @@ export function tasksUrl(baseUrl: string, query: TasksQuery = {}): string {
 /** Same characters the life API accepts in a task id path segment. */
 const TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
 
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Priority labels the life API stores. Empty or normal means no priority. */
+export const TASK_PRIORITIES = ["highest", "high", "medium", "low", "lowest"] as const;
+
 export type TaskWrite = "complete" | "reopen" | "archive";
 
 /** POST target for Done, Reopen, or Archive. Null when the id is empty or not safe in a path. */
@@ -132,24 +139,27 @@ function asString(value: unknown): string {
   return "";
 }
 
+function taskFromJson(item: unknown): TaskRow {
+  if (!item || typeof item !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = item as LifeTaskJson;
+  return {
+    id: asString(row.id),
+    text: asString(row.text),
+    status: asString(row.status),
+    due: asString(row.due_date),
+    scheduled: asString(row.scheduled_date),
+    done: asString(row.done_date),
+    priority: asString(row.priority),
+  };
+}
+
 export function tasksFromApi(body: unknown): TaskRow[] {
   if (!Array.isArray(body)) {
     throw new Error("unexpected response");
   }
-  return body.map((item) => {
-    if (!item || typeof item !== "object") {
-      throw new Error("unexpected response");
-    }
-    const row = item as LifeTaskJson;
-    return {
-      id: asString(row.id),
-      text: asString(row.text),
-      status: asString(row.status),
-      due: asString(row.due_date),
-      scheduled: asString(row.scheduled_date),
-      done: asString(row.done_date),
-    };
-  }).filter((task) => task.status !== "archived");
+  return body.map(taskFromJson).filter((task) => task.status !== "archived");
 }
 
 export interface TaskPage {
@@ -277,6 +287,65 @@ export function applyTaskReopen(tasks: TaskRow[], reopened: TaskReopen): TaskRow
   );
 }
 
+/** PATCH target for one task. Null when the id is empty or not safe in a path. */
+export function taskUpdateUrl(baseUrl: string, id: string): string | null {
+  const trimmed = id.trim();
+  if (!TASK_ID_PATTERN.test(trimmed)) return null;
+  return `${baseOrigin(baseUrl)}/api/life/tasks/${trimmed}`;
+}
+
+/** The editable fields of one task as the edit form shows them. */
+export interface TaskEdit {
+  text: string;
+  due: string;
+  scheduled: string;
+  priority: string;
+}
+
+/** Why an edit draft must not be sent. */
+export function taskEditIssue(edit: TaskEdit): "text" | "date" | "priority" | null {
+  if (!edit.text.trim()) return "text";
+  if (edit.due.trim() && !DAY_PATTERN.test(edit.due.trim())) return "date";
+  if (edit.scheduled.trim() && !DAY_PATTERN.test(edit.scheduled.trim())) return "date";
+  const priority = edit.priority.trim().toLowerCase();
+  const known = (TASK_PRIORITIES as readonly string[]).includes(priority);
+  if (priority && priority !== "normal" && !known) return "priority";
+  return null;
+}
+
+/** PATCH body. An empty date or priority becomes null, which clears it. */
+export function taskUpdateBody(edit: TaskEdit): string | null {
+  if (taskEditIssue(edit)) return null;
+  const priority = edit.priority.trim().toLowerCase();
+  return JSON.stringify({
+    text: edit.text.trim(),
+    due_date: edit.due.trim() || null,
+    scheduled_date: edit.scheduled.trim() || null,
+    priority: priority === "" || priority === "normal" ? null : priority,
+  });
+}
+
+/** Response from PATCH /api/life/tasks/{id}. The id must match the requested task. */
+export function updateTaskFromApi(body: unknown, taskId?: string): TaskRow {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = taskFromJson((body as Record<string, unknown>).task);
+  if (!row.id.trim()) {
+    throw new Error("unexpected response");
+  }
+  if (taskId !== undefined && row.id !== taskId.trim()) {
+    throw new Error("unexpected response");
+  }
+  return row;
+}
+
+/** Apply the daemon's edit response to the list row with the same id. */
+export function applyTaskUpdate(tasks: TaskRow[], saved: TaskRow): TaskRow[] {
+  if (!tasks.some((task) => task.id === saved.id)) return tasks;
+  return tasks.map((task) => (task.id === saved.id ? saved : task));
+}
+
 export interface TaskCheckboxState {
   checked: boolean;
   disabled: boolean;
@@ -325,6 +394,7 @@ export function detailFields(task: TaskRow): DetailField[] {
     { label: "due", value: task.due },
     { label: "scheduled", value: task.scheduled },
     { label: "done", value: task.done },
+    { label: "priority", value: task.priority },
   ];
 }
 
@@ -370,7 +440,6 @@ export interface HabitHistory {
   completions: HabitCompletion[];
 }
 
-const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TIME_WITH_ZERO_SECONDS = /^([01]\d|2[0-3]):[0-5]\d:00$/;
 

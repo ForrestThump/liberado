@@ -1021,7 +1021,7 @@ async fn assert_life_http_mcp_five_domains(client: &Client, daemon: &LiveDaemon)
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
     )
     .await;
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 21);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 22);
 
     // 1) Task create + snooze via Streamable HTTP MCP.
     let task_res = post_life_mcp(

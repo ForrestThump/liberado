@@ -121,6 +121,12 @@ impl LifeClient {
         self.send(req).await
     }
 
+    pub async fn patch_json(&self, path: &str, body: &Value) -> Result<Value, ClientError> {
+        let url = format!("{}{path}", self.base);
+        let req = self.http.patch(&url).json(body);
+        self.send(req).await
+    }
+
     pub async fn delete_json(&self, path: &str, body: &Value) -> Result<Value, ClientError> {
         let url = format!("{}{path}", self.base);
         let req = self.http.delete(&url).json(body);

@@ -52,6 +52,27 @@
   white-space: pre-wrap;
 }
 
+.liberado-life-task-open {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-normal);
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.liberado-life-task-open:hover,
+.liberado-life-task-open:focus-visible {
+  color: var(--text-accent);
+  text-decoration: underline;
+}
+
 .liberado-life-table .col-check {
   width: 2em;
   padding-right: 0;
@@ -310,4 +331,32 @@
 
 .liberado-life-detail-error {
   color: var(--text-error);
+}
+
+.liberado-life-detail-status {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+}
+
+.liberado-life-detail-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.liberado-life-detail-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.liberado-life-detail-form input,
+.liberado-life-detail-form select {
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
 }

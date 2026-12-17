@@ -9,7 +9,7 @@
 mod client;
 
 use client::{ClientError, LifeClient};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use turbomcp::prelude::*;
 
 #[derive(Clone)]
@@ -33,6 +33,15 @@ fn map_err(err: ClientError) -> McpError {
 
 fn to_pretty_json(value: &Value) -> McpResult<String> {
     serde_json::to_string_pretty(value).map_err(|err| McpError::internal(err.to_string()))
+}
+
+/// An empty edit field on this transport clears the stored value.
+fn nullable_text(raw: String) -> Value {
+    if raw.trim().is_empty() {
+        Value::Null
+    } else {
+        Value::String(raw)
+    }
 }
 
 fn encode_segment(raw: &str) -> Result<String, McpError> {
@@ -176,6 +185,46 @@ impl LifeMcpServer {
                 &format!("/api/life/tasks/{seg}/snooze"),
                 &json!({ "due_date": due_date, "note_path": note_path }),
             )
+            .await
+            .map_err(map_err)?;
+        to_pretty_json(&val)
+    }
+
+    #[tool(
+        description = "Edit a Liberado task by id: text, due date, scheduled date, or priority. Omitted fields stay as they are. An empty string clears a date or priority. An archived task is not found. This does not edit the vault."
+    )]
+    async fn life_update_task(
+        &self,
+        id: String,
+        text: Option<String>,
+        #[description("YYYY-MM-DD, or an empty string to clear")] due_date: Option<String>,
+        #[description("YYYY-MM-DD, or an empty string to clear")] scheduled_date: Option<String>,
+        #[description(
+            "highest, high, medium, normal, low, or lowest; an empty string or normal clears"
+        )]
+        priority: Option<String>,
+        note_path: Option<String>,
+    ) -> McpResult<String> {
+        let seg = encode_segment(&id)?;
+        let mut body = Map::new();
+        if let Some(text) = text {
+            body.insert("text".into(), json!(text));
+        }
+        if let Some(due_date) = due_date {
+            body.insert("due_date".into(), nullable_text(due_date));
+        }
+        if let Some(scheduled_date) = scheduled_date {
+            body.insert("scheduled_date".into(), nullable_text(scheduled_date));
+        }
+        if let Some(priority) = priority {
+            body.insert("priority".into(), nullable_text(priority));
+        }
+        if let Some(note_path) = note_path {
+            body.insert("note_path".into(), json!(note_path));
+        }
+        let val = self
+            .client
+            .patch_json(&format!("/api/life/tasks/{seg}"), &Value::Object(body))
             .await
             .map_err(map_err)?;
         to_pretty_json(&val)
@@ -542,6 +591,7 @@ mod tests {
             "life_reopen_task",
             "life_archive_task",
             "life_snooze_task",
+            "life_update_task",
             "life_list_reminders",
             "life_create_reminder",
             "life_snooze_reminder",
@@ -564,6 +614,63 @@ mod tests {
         let res = mcp.call_tool("life_list_tasks", json!({})).await.unwrap();
         let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
         assert_eq!(body[0]["id"], "lib-12345678");
+    }
+
+    #[tokio::test]
+    async fn update_task_tool_patches_given_fields_and_clears_empty_dates() {
+        let mock = MockServer::start().await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/life/tasks/lib-12345678"))
+            .and(header("authorization", "Bearer test-life-token"))
+            .and(body_json(json!({
+                "text": "Walk the dog",
+                "due_date": "2026-12-09",
+                "scheduled_date": null
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "task": {
+                    "id": "lib-12345678",
+                    "has_stable_id": true,
+                    "text": "Walk the dog",
+                    "status": "open",
+                    "note_path": "Tasks/Inbox.md",
+                    "due_date": "2026-12-09",
+                    "recurring": false
+                }
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+
+        let client = LifeClient::new(mock.uri(), Some("test-life-token".into())).unwrap();
+        let mcp = McpTestClient::new(LifeMcpServer::from_client(client));
+        let res = mcp
+            .call_tool(
+                "life_update_task",
+                json!({
+                    "id": "lib-12345678",
+                    "text": "Walk the dog",
+                    "due_date": "2026-12-09",
+                    "scheduled_date": ""
+                }),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_str(res.first_text().unwrap()).unwrap();
+        assert_eq!(body["task"]["text"], "Walk the dog");
+        assert_eq!(body["task"]["due_date"], "2026-12-09");
+    }
+
+    #[test]
+    fn update_task_tool_declaration_matches_the_http_tool_schema() {
+        let client = LifeClient::new("http://127.0.0.1:4201".into(), None).unwrap();
+        let mcp = McpTestClient::new(LifeMcpServer::from_client(client));
+        let stdio = serde_json::to_value(mcp.assert_tool_exists("life_update_task")).unwrap();
+        let http = liberado_life::tool_schemas()
+            .into_iter()
+            .find(|tool| tool["name"] == "life_update_task")
+            .expect("HTTP life_update_task schema");
+        assert_eq!(http, stdio);
     }
 
     #[tokio::test]

@@ -113,7 +113,7 @@ async fn life_rest_and_mcp_require_auth_and_allow_client_tokens_without_owner_es
     )
     .await;
     assert_eq!(list_status, StatusCode::OK);
-    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 21);
+    assert_eq!(list_body["result"]["tools"].as_array().unwrap().len(), 22);
 
     // Create task via Streamable HTTP MCP, then read + complete via REST API.
     let (call_status, call_body) = send_json(
@@ -684,6 +684,112 @@ async fn life_archive_hides_the_task_and_a_second_call_is_already_archived() {
 }
 
 #[tokio::test]
+async fn life_patch_task_edits_fields_clears_dates_and_rejects_invalid_updates() {
+    let (dir, app) = life_router().await;
+    let (st, created) = send_json(
+        &app,
+        "POST",
+        "/api/life/tasks",
+        Some(HUMAN),
+        Some(json!({
+            "text": "Draft the report",
+            "due_date": "2026-12-01",
+            "scheduled_date": "2026-11-29",
+            "priority": "high"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let task_id = created["task"]["id"].as_str().unwrap().to_string();
+
+    let (st, updated) = send_json(
+        &app,
+        "PATCH",
+        &format!("/api/life/tasks/{task_id}"),
+        Some(GROK_CLIENT),
+        Some(json!({
+            "text": "Draft the final report",
+            "due_date": "2026-12-08",
+            "scheduled_date": null,
+            "priority": "medium"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["task"]["id"], task_id);
+    assert_eq!(updated["task"]["text"], "Draft the final report");
+    assert_eq!(updated["task"]["due_date"], "2026-12-08");
+    assert!(updated["task"].get("scheduled_date").is_none());
+    assert_eq!(updated["task"]["priority"], "medium");
+
+    let (st, cleared) = send_json(
+        &app,
+        "PATCH",
+        &format!("/api/life/tasks/{task_id}"),
+        Some(HUMAN),
+        Some(json!({ "due_date": "", "priority": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cleared["task"]["text"], "Draft the final report");
+    assert!(cleared["task"].get("due_date").is_none());
+    assert!(cleared["task"].get("priority").is_none());
+
+    for body in [
+        json!({}),
+        json!({ "text": "   " }),
+        json!({ "due_date": "12/08/2026" }),
+        json!({ "priority": "urgent" }),
+    ] {
+        let (st, _) = send_json(
+            &app,
+            "PATCH",
+            &format!("/api/life/tasks/{task_id}"),
+            Some(HUMAN),
+            Some(body),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    let (st, _) = send_json(
+        &app,
+        "PATCH",
+        "/api/life/tasks/lib-missing99",
+        Some(HUMAN),
+        Some(json!({ "text": "Nobody" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        &format!("/api/life/tasks/{task_id}/archive"),
+        Some(HUMAN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = send_json(
+        &app,
+        "PATCH",
+        &format!("/api/life/tasks/{task_id}"),
+        Some(HUMAN),
+        Some(json!({ "text": "Archived edit" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let events = outbox.list_task_events(&task_id).unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["create", "edit", "edit", "archive"]);
+    assert!(events[1].provenance.contains("grok-bot"));
+    assert_eq!(events[1].due_date.as_deref(), Some("2026-12-08"));
+}
+
+#[tokio::test]
 async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
     let no_life_dir = tempfile::tempdir().unwrap();
     let sessions = Arc::new(SessionStore::open(no_life_dir.path().join("sessions")).await);
@@ -693,6 +799,11 @@ async fn life_rest_endpoints_return_503_when_unavailable_and_map_errors() {
     for (method, uri, body) in [
         ("GET", "/api/life/tasks", None),
         ("POST", "/api/life/tasks", Some(json!({ "text": "x" }))),
+        (
+            "PATCH",
+            "/api/life/tasks/lib-1",
+            Some(json!({ "text": "x" })),
+        ),
         ("POST", "/api/life/tasks/lib-1/complete", Some(json!({}))),
         ("POST", "/api/life/tasks/lib-1/reopen", Some(json!({}))),
         ("POST", "/api/life/tasks/lib-1/archive", Some(json!({}))),
