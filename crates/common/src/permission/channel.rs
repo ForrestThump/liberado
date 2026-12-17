@@ -11,14 +11,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
     Telegram,
-    Matrix,
 }
 
 impl ChannelKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Telegram => "telegram",
-            Self::Matrix => "matrix",
         }
     }
 
@@ -26,7 +24,6 @@ impl ChannelKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Telegram => "Telegram",
-            Self::Matrix => "Matrix",
         }
     }
 }
@@ -73,7 +70,7 @@ impl<'de> Deserialize<'de> for ApprovalOrigin {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
         parse_origin(&raw).ok_or_else(|| {
-            serde::de::Error::unknown_variant(&raw, &["telegram", "matrix", "web", "background"])
+            serde::de::Error::unknown_variant(&raw, &["telegram", "web", "background"])
         })
     }
 }
@@ -89,7 +86,6 @@ fn parse_origin(raw: &str) -> Option<ApprovalOrigin> {
 fn parse_channel(raw: &str) -> Option<ChannelKind> {
     match raw {
         "telegram" => Some(ChannelKind::Telegram),
-        "matrix" => Some(ChannelKind::Matrix),
         _ => None,
     }
 }
@@ -122,9 +118,8 @@ impl Serialize for DecisionVia {
 impl<'de> Deserialize<'de> for DecisionVia {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
-        parse_via(&raw).ok_or_else(|| {
-            serde::de::Error::unknown_variant(&raw, &["telegram", "matrix", "webui"])
-        })
+        parse_via(&raw)
+            .ok_or_else(|| serde::de::Error::unknown_variant(&raw, &["telegram", "webui"]))
     }
 }
 

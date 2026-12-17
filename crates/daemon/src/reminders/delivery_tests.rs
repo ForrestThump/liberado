@@ -109,7 +109,7 @@ fn readiness_reports_webpush_gaps() {
 }
 
 #[test]
-fn readiness_covers_telegram_matrix_and_unknown() {
+fn readiness_covers_telegram_and_unknown() {
     with_test_env(Some(("test-bot-token", "999")), false, || {
         let telegram = TelegramReminderSender::from_env().expect("telegram");
         let delivery = OutboxDelivery::new(open_outbox(), None, Some(telegram));
@@ -122,10 +122,6 @@ fn readiness_covers_telegram_matrix_and_unknown() {
         assert_eq!(
             sink.readiness("telegram", "reminder").unwrap_err(),
             "reminder Telegram bot is not configured"
-        );
-        assert_eq!(
-            sink.readiness("matrix", "!room:example").unwrap_err(),
-            "matrix reminders are disabled"
         );
         assert!(sink.readiness("sms", "x").unwrap_err().contains("unknown"));
     });
@@ -319,19 +315,8 @@ async fn deliver_dispatches_typed_channels_and_rejects_unwired_names() {
 
     let delivery = OutboxDelivery::new(open_outbox(), None, None);
     assert_eq!(
-        delivery.channel_readiness(DeliveryChannel::Matrix, "!room:example"),
-        Err("matrix reminders are disabled".into())
-    );
-    assert_eq!(
         delivery.channel_readiness(DeliveryChannel::Telegram, "reminder"),
         Err("reminder Telegram bot is not configured".into())
-    );
-
-    let mut matrix_batch = sample_telegram_batch();
-    matrix_batch.channel = DeliveryChannel::Matrix.as_str().into();
-    assert_eq!(
-        delivery.deliver(&matrix_batch).await,
-        DeliveryOutcome::Unconfigured("matrix reminders are disabled".into())
     );
 
     let mut sms_batch = sample_telegram_batch();

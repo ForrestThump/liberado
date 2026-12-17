@@ -22,7 +22,7 @@ const FILE_VERSION: u32 = 1;
 #[path = "bindings_rows.rs"]
 mod rows;
 
-/// `(channel, external room or chat id, bot identity)`.
+/// `(channel, external chat id, bot identity)`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BindingKey {
     pub channel: ChannelKind,
@@ -46,9 +46,6 @@ struct StoredBinding {
     peer: String,
     bot: String,
     session_id: String,
-    /// False when the peer was archived. The row stays so the slug and room stay reserved.
-    #[serde(default = "rows::active_by_default")]
-    active: bool,
 }
 
 impl StoredBinding {
@@ -79,11 +76,15 @@ struct BindingFile {
     bindings: Vec<StoredBinding>,
 }
 
+#[derive(Deserialize)]
+struct RawBindingFile {
+    #[serde(default)]
+    bindings: Vec<serde_json::Value>,
+}
+
 struct BindingState {
     /// Rows that still route.
     bindings: Vec<StoredBinding>,
-    /// Archived agent DMs. The slug and room stay reserved. Routing does not see them.
-    reserved: Vec<StoredBinding>,
     /// Legacy sticky id kept in the snapshot when Telegram env is unset, so that session still
     /// routes as the channel chat. Not written into the bindings file.
     restored_legacy: Option<Ulid>,
@@ -129,11 +130,10 @@ impl ChannelBindings {
         F: Fn(Ulid) -> Fut,
         Fut: Future<Output = bool>,
     {
-        let mut state = read_state(&load.path).await;
+        let (mut state, pruned) = read_state(&load.path).await;
         let retained = rows::retain_valid(std::mem::take(&mut state.bindings), &is_valid).await;
-        let changed = retained.changed;
+        let changed = retained.changed || pruned;
         state.bindings = retained.bindings;
-        state.reserved = retained.reserved;
         let legacy = load.adopt_key.clone().map(|key| {
             Arc::new(LegacySticky {
                 path: load.legacy_path.clone(),
@@ -292,7 +292,7 @@ impl ChannelBindings {
         };
         let file = BindingFile {
             version: FILE_VERSION,
-            bindings: state.all_rows(),
+            bindings: state.bindings.clone(),
         };
         let body = match serde_json::to_string_pretty(&file) {
             Ok(body) => body,
@@ -334,7 +334,6 @@ impl BindingState {
     fn empty() -> Self {
         Self {
             bindings: Vec::new(),
-            reserved: Vec::new(),
             restored_legacy: None,
         }
     }
@@ -361,21 +360,37 @@ impl BindingState {
     }
 }
 
-async fn read_state(path: &Path) -> BindingState {
+async fn read_state(path: &Path) -> (BindingState, bool) {
     let Ok(text) = tokio::fs::read_to_string(path).await else {
-        return BindingState::empty();
+        return (BindingState::empty(), false);
     };
-    match serde_json::from_str::<BindingFile>(&text) {
-        Ok(file) => BindingState {
-            bindings: file.bindings,
-            reserved: Vec::new(),
-            restored_legacy: None,
-        },
+    let raw = match serde_json::from_str::<RawBindingFile>(&text) {
+        Ok(file) => file,
         Err(error) => {
             tracing::warn!(%error, path = %path.display(), "unreadable channel bindings; starting empty");
-            BindingState::empty()
+            return (BindingState::empty(), false);
+        }
+    };
+    let mut bindings = Vec::with_capacity(raw.bindings.len());
+    let mut skipped = 0usize;
+    for value in raw.bindings {
+        match serde_json::from_value::<StoredBinding>(value) {
+            Ok(binding) => bindings.push(binding),
+            Err(_) => skipped += 1,
         }
     }
+    if skipped > 0 {
+        tracing::warn!(
+            skipped,
+            path = %path.display(),
+            "skipped unsupported channel bindings"
+        );
+    }
+    let state = BindingState {
+        bindings,
+        restored_legacy: None,
+    };
+    (state, skipped > 0)
 }
 
 async fn adopt_legacy<F, Fut>(state: &mut BindingState, load: &BindingLoad, is_valid: &F) -> bool
@@ -599,5 +614,5 @@ mod tests {
 mod replace_tests;
 
 #[cfg(test)]
-#[path = "bindings_agent_tests.rs"]
-mod agent_tests;
+#[path = "bindings_load_tests.rs"]
+mod load_tests;

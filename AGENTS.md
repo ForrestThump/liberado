@@ -1,6 +1,6 @@
 # How an agent works
 
-Liberado is a personal AI operating layer. A daemon runs agent sessions on an Obsidian vault. The surfaces are the TUI, the WebUI, the CLI, Telegram, and Matrix. Packs add domains. The coding pack is the first pack.
+Liberado is a personal AI operating layer. A daemon runs agent sessions on an Obsidian vault. The surfaces are the TUI, the WebUI, the CLI, and Telegram. Packs add domains. The coding pack is the first pack.
 
 Read these files before you change the product:
 

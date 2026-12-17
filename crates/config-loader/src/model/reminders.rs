@@ -26,7 +26,6 @@ pub struct RemindersConfig {
 #[serde(default)]
 pub struct ReminderChannelsConfig {
     pub telegram: TelegramReminderConfig,
-    pub matrix: MatrixReminderConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,14 +38,6 @@ pub struct TelegramReminderConfig {
 
 fn default_telegram_mode() -> String {
     "fallback".into()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct MatrixReminderConfig {
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room: Option<String>,
 }
 
 impl Default for RemindersConfig {
@@ -132,7 +123,6 @@ mod tests {
         assert_eq!(cfg.max_catchup_per_boot, 20);
         assert_eq!(cfg.max_attempts, 8);
         assert_eq!(cfg.channels.telegram.mode, "fallback");
-        assert!(!cfg.channels.matrix.enabled);
         assert!(cfg.problems().is_empty());
     }
 

@@ -13,7 +13,7 @@
 //! ## Messaging channels
 //!
 //! Telegram also implements [`liberado_messaging::MessagingChannel`] (duplex transport used by the
-//! approval/chat bot). Future clients (Matrix, Signal, Discord) implement that trait; wrap any
+//! approval/chat bot). Future clients (Signal, Discord) implement that trait; wrap any
 //! channel as a [`Notifier`] with [`ChannelNotifier`].
 
 use std::sync::Arc;
@@ -88,7 +88,7 @@ impl From<MessagingError> for NotifyError {
 
 /// Wraps any [`MessagingChannel`] as a one-way [`Notifier`].
 ///
-/// Use this when a future Matrix/Discord/Signal channel should also drive unattended proposal
+/// Use this when a future Discord/Signal channel should also drive unattended proposal
 /// pings — one transport, both seams.
 pub struct ChannelNotifier {
     channel: Arc<dyn MessagingChannel>,

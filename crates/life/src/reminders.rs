@@ -55,7 +55,7 @@ pub struct CreateReminderRequest {
     pub body: String,
     /// RFC 3339 UTC timestamp (e.g. `2026-11-29T18:00:00Z`).
     pub due_at: String,
-    /// Delivery channel: `webpush` (default), `telegram`, or `matrix`.
+    /// Delivery channel: `webpush` (default) or `telegram`.
     pub channel: Option<String>,
     pub target: Option<String>,
     pub idempotency_key: Option<String>,
@@ -133,7 +133,7 @@ impl LifeService {
         let channel_raw = req.channel.as_deref().unwrap_or("webpush").trim();
         let channel = DeliveryChannel::parse(channel_raw).ok_or_else(|| {
             LifeError::BadRequest(format!(
-                "unknown reminder channel '{channel_raw}' (expected webpush, telegram, or matrix)"
+                "unknown reminder channel '{channel_raw}' (expected webpush or telegram)"
             ))
         })?;
         let targets = resolve_targets(outbox, channel, req.target.as_deref())?;
@@ -231,7 +231,6 @@ fn resolve_targets(
             Ok(subs.into_iter().map(|id| format!("sub:{id}")).collect())
         }
         DeliveryChannel::Telegram => Ok(vec!["reminder".to_string()]),
-        DeliveryChannel::Matrix => Ok(vec!["default".to_string()]),
     }
 }
 

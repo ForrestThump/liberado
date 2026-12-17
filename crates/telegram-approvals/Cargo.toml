@@ -1,7 +1,7 @@
 [package]
 name = "liberado-telegram-approvals"
 version = "0.1.0"
-description = "Channel-agnostic approval/chat bot: Approve/Reject/Revise button taps become pure-code proposal frontmatter edits (Approve/Reject never touch an LLM; Revise redrafts content only). Telegram is the default MessagingChannel; Matrix/Discord/Signal plug in via the same trait."
+description = "Channel-agnostic approval/chat bot: Approve/Reject/Revise button taps become pure-code proposal frontmatter edits (Approve/Reject never touch an LLM; Revise redrafts content only). Telegram is the default MessagingChannel; Discord/Signal plug in via the same trait."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

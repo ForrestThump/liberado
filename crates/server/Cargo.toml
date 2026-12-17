@@ -36,7 +36,6 @@ liberado-coder-core = { workspace = true, optional = true }
 liberado-notify = { workspace = true }
 liberado-outbox = { workspace = true }
 liberado-messaging = { workspace = true }
-liberado-matrix = { workspace = true }
 turbovault-vector = { workspace = true, optional = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }

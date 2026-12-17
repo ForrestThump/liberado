@@ -11,7 +11,7 @@ Each goal has one success line. The line is what you can observe.
 1. **One daemon serves many people.** Two people use one install in the same day, each sees only their
    own conversations, tasks, notes, and grants, and a test proves that one cannot read the other.
 2. **Every surface works for every person.** The same task can be started and finished from the WebUI,
-   the phone, Telegram, Matrix, the TUI, and the CLI by any person on the install.
+   the phone, Telegram, the TUI, and the CLI by any person on the install.
 3. **Each person keeps consequential actions.** Every outward or irreversible action can be inspected,
    approved, refused, and audited by the person it affects.
 

@@ -239,13 +239,6 @@ mod tests {
             }
         );
         assert_eq!(
-            route_permission(Some("mx"), Some(ChannelKind::Matrix), None, false),
-            PermissionRoute::ChannelAndWeb {
-                channel: ChannelKind::Matrix,
-                session_id: "mx".into()
-            }
-        );
-        assert_eq!(
             route_permission(Some("web"), None, Some("tg"), false),
             PermissionRoute::WebOnly {
                 session_id: "web".into()
@@ -304,14 +297,6 @@ mod tests {
         assert_eq!(
             serde_norway::from_str::<DecisionVia>("webui").unwrap(),
             DecisionVia::Webui
-        );
-        assert_eq!(
-            serde_norway::from_str::<ApprovalOrigin>("matrix").unwrap(),
-            ApprovalOrigin::Channel(ChannelKind::Matrix)
-        );
-        assert_eq!(
-            serde_norway::from_str::<DecisionVia>("matrix").unwrap(),
-            DecisionVia::Channel(ChannelKind::Matrix)
         );
 
         let mut proposal = open_request();
