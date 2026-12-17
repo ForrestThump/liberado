@@ -2268,6 +2268,66 @@
         "timeout": 12,
         "unviable": 20
       }
+    },
+    {
+      "package": "liberado-sysmap-cli",
+      "commit": "bd7590cfaf01da406411b881b344716d4049c04d",
+      "recorded_at": "2026-12-17",
+      "command": "cargo mutants -p liberado-sysmap-cli --cap-lints true --timeout 3.0 --minimum-test-timeout 30 --in-place",
+      "tool_version": "27.1.0",
+      "scope": "package",
+      "counts": {
+        "viable": 3,
+        "caught": 3,
+        "survived": 0,
+        "timeout": 0,
+        "unviable": 1
+      }
+    },
+    {
+      "package": "liberado-sysmap-gui",
+      "commit": "bd7590cfaf01da406411b881b344716d4049c04d",
+      "recorded_at": "2026-12-17",
+      "command": "cargo mutants -p liberado-sysmap-gui --cap-lints true --timeout 3.0 --minimum-test-timeout 30 --in-place",
+      "tool_version": "27.1.0",
+      "scope": "package",
+      "counts": {
+        "viable": 196,
+        "caught": 31,
+        "survived": 165,
+        "timeout": 0,
+        "unviable": 31
+      }
+    },
+    {
+      "package": "liberado-sysmap-gui",
+      "commit": "bd7590cfaf01da406411b881b344716d4049c04d",
+      "recorded_at": "2026-12-17",
+      "command": "cargo mutants -p liberado-sysmap-gui --cap-lints true --timeout 3.0 --minimum-test-timeout 30 --in-place",
+      "tool_version": "27.1.0",
+      "scope": "package",
+      "counts": {
+        "viable": 196,
+        "caught": 185,
+        "survived": 9,
+        "timeout": 2,
+        "unviable": 31
+      }
+    },
+    {
+      "package": "liberado-sysmap-gui",
+      "commit": "bd7590cfaf01da406411b881b344716d4049c04d",
+      "recorded_at": "2026-12-17",
+      "command": "cargo mutants -p liberado-sysmap-gui --cap-lints true --timeout 3.0 --minimum-test-timeout 30 --in-place",
+      "tool_version": "27.1.0",
+      "scope": "package",
+      "counts": {
+        "viable": 196,
+        "caught": 188,
+        "survived": 4,
+        "timeout": 4,
+        "unviable": 31
+      }
     }
   ]
 }
