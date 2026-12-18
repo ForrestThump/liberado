@@ -463,6 +463,7 @@ mod tests {
             ("schedule", "kernel"),
             ("project", "pack"),
             ("vault", "store"),
+            ("mystery", "unknown"),
         ] {
             let layer = runtime_layer(kind);
             assert_eq!(
@@ -471,5 +472,298 @@ mod tests {
                 "runtime_layer({kind:?}) = {layer:?}, want {expected:?}"
             );
         }
+    }
+
+    fn node<'a>(nodes: &'a [MapNode], id: &str) -> &'a MapNode {
+        nodes
+            .iter()
+            .find(|node| node.id == id)
+            .unwrap_or_else(|| panic!("missing node {id}"))
+    }
+
+    fn runtime_topology() -> Topology {
+        toml::from_str(
+            r#"
+vault_path = "/srv/vault"
+provider = "alpha"
+
+[[providers]]
+name = "alpha"
+base_url = "https://alpha.example"
+default_model = "alpha-1"
+api_key_env = "ALPHA_KEY"
+
+[[providers]]
+name = "beta"
+base_url = "https://beta.example"
+default_model = "beta-1"
+api_key_env = "BETA_KEY"
+
+[[mcps]]
+name = "stdio"
+description = "stdio tools"
+consequence = "reversible"
+transport = { kind = "stdio", command = "npx", args = ["-y", "stdio-mcp"] }
+default_zone = "tasks"
+
+[[mcps]]
+name = "http"
+description = ""
+consequence = "read_only"
+transport = { kind = "http", url = "http://127.0.0.1:9000/mcp" }
+
+[[mcps]]
+name = "docker"
+description = "container tools"
+consequence = "reversible"
+transport = { kind = "docker", image = "ghcr.io/example/tools:latest" }
+writes_vault = false
+
+[[mcps]]
+name = "managed"
+description = "managed tools"
+consequence = "reversible"
+transport = { kind = "managed" }
+zone_from_arg = "path"
+write_tools = ["write"]
+
+[[pools]]
+name = "workers"
+enabled = false
+
+[[session_profiles]]
+name = "full"
+enabled = false
+domain = "life"
+component = "life-hat"
+description = "full profile"
+
+[[session_profiles]]
+name = "bare"
+
+[[projects]]
+name = "repo"
+root = "/srv/repo"
+write_class = "agent_writable"
+enabled = false
+
+[[schedules]]
+name = "nightly"
+enabled = false
+days = ["mon", "wed"]
+at = "02:00"
+timezone = "America/Chicago"
+goal = "back up"
+pool = "workers"
+profile = "full"
+
+[[hooks]]
+name = "deploy"
+enabled = false
+secret_ref = "DEPLOY_SECRET"
+goal = "deploy"
+pool = "workers"
+profile = "full"
+"#,
+        )
+        .expect("runtime topology fixture")
+    }
+
+    #[test]
+    fn build_runtime_nodes_cover_every_kind_and_transport() {
+        let nodes = build_runtime_nodes(&runtime_topology());
+        assert!(nodes.windows(2).all(|pair| pair[0].id <= pair[1].id));
+
+        let vault = node(&nodes, "vault");
+        assert_eq!(vault.layer.as_str(), "store");
+        assert_eq!(
+            vault.meta.get("path").map(String::as_str),
+            Some("/srv/vault")
+        );
+        assert!(vault.enabled);
+
+        let alpha = node(&nodes, "provider:alpha");
+        assert_eq!(alpha.layer.as_str(), "foundation");
+        assert_eq!(
+            alpha.meta.get("base_url").map(String::as_str),
+            Some("https://alpha.example")
+        );
+        assert_eq!(alpha.meta.get("active").map(String::as_str), Some("true"));
+        let beta = node(&nodes, "provider:beta");
+        assert!(!beta.meta.contains_key("active"));
+
+        let stdio = node(&nodes, "mcp:stdio");
+        assert_eq!(
+            stdio.meta.get("transport").map(String::as_str),
+            Some("stdio")
+        );
+        assert_eq!(stdio.meta.get("command").map(String::as_str), Some("npx"));
+        assert_eq!(
+            stdio.meta.get("args").map(String::as_str),
+            Some("-y stdio-mcp")
+        );
+        assert_eq!(
+            stdio.meta.get("default_zone").map(String::as_str),
+            Some("tasks")
+        );
+        assert_eq!(
+            stdio.meta.get("writes_vault").map(String::as_str),
+            Some("true")
+        );
+
+        let http = node(&nodes, "mcp:http");
+        assert_eq!(http.description, "MCP server");
+        assert_eq!(http.meta.get("transport").map(String::as_str), Some("http"));
+        assert_eq!(
+            http.meta.get("url").map(String::as_str),
+            Some("http://127.0.0.1:9000/mcp")
+        );
+        assert_eq!(
+            http.meta.get("writes_vault").map(String::as_str),
+            Some("false")
+        );
+
+        let docker = node(&nodes, "mcp:docker");
+        assert_eq!(
+            docker.meta.get("transport").map(String::as_str),
+            Some("docker")
+        );
+        assert_eq!(
+            docker.meta.get("image").map(String::as_str),
+            Some("ghcr.io/example/tools:latest")
+        );
+
+        let managed = node(&nodes, "mcp:managed");
+        assert_eq!(
+            managed.meta.get("transport").map(String::as_str),
+            Some("managed")
+        );
+        assert_eq!(
+            managed.meta.get("managed").map(String::as_str),
+            Some("true")
+        );
+
+        let pool = node(&nodes, "pool:workers");
+        assert_eq!(pool.layer.as_str(), "kernel");
+        assert!(!pool.enabled);
+
+        let full = node(&nodes, "profile:full");
+        assert_eq!(full.layer.as_str(), "kernel");
+        assert_eq!(full.meta.get("domain").map(String::as_str), Some("life"));
+        assert_eq!(
+            full.meta.get("component").map(String::as_str),
+            Some("life-hat")
+        );
+        assert_eq!(
+            full.meta.get("note").map(String::as_str),
+            Some("full profile")
+        );
+        assert!(!full.enabled);
+        let bare = node(&nodes, "profile:bare");
+        assert!(bare.meta.is_empty());
+
+        let project = node(&nodes, "project:repo");
+        assert_eq!(project.layer.as_str(), "pack");
+        assert_eq!(
+            project.meta.get("root").map(String::as_str),
+            Some("/srv/repo")
+        );
+        assert_eq!(
+            project.meta.get("write_class").map(String::as_str),
+            Some("AgentWritable")
+        );
+        assert_eq!(project.meta.get("name").map(String::as_str), Some("repo"));
+        assert!(!project.enabled);
+
+        let schedule = node(&nodes, "schedule:nightly");
+        assert_eq!(schedule.layer.as_str(), "kernel");
+        assert_eq!(
+            schedule.meta.get("days").map(String::as_str),
+            Some("mon,wed")
+        );
+        assert_eq!(schedule.meta.get("at").map(String::as_str), Some("02:00"));
+        assert_eq!(
+            schedule.meta.get("timezone").map(String::as_str),
+            Some("America/Chicago")
+        );
+        assert_eq!(
+            schedule.meta.get("pool").map(String::as_str),
+            Some("workers")
+        );
+        assert_eq!(
+            schedule.meta.get("profile").map(String::as_str),
+            Some("full")
+        );
+        assert!(!schedule.enabled);
+
+        let hook = node(&nodes, "hook:deploy");
+        assert_eq!(hook.layer.as_str(), "service");
+        assert_eq!(
+            hook.meta.get("secret_ref").map(String::as_str),
+            Some("DEPLOY_SECRET")
+        );
+        assert_eq!(hook.meta.get("pool").map(String::as_str), Some("workers"));
+        assert_eq!(hook.meta.get("profile").map(String::as_str), Some("full"));
+        assert!(!hook.enabled);
+
+        let notifier = node(&nodes, "notifier:telegram");
+        assert_eq!(notifier.layer.as_str(), "foundation");
+        assert!(notifier.enabled);
+        assert!(notifier.meta.is_empty());
+    }
+
+    #[test]
+    fn build_runtime_nodes_without_a_vault_path_leave_vault_meta_empty() {
+        let nodes = build_runtime_nodes(&Topology::default());
+        let vault = node(&nodes, "vault");
+        assert!(vault.meta.is_empty());
+        assert!(
+            node(&nodes, "provider:deepseek")
+                .meta
+                .contains_key("active")
+        );
+    }
+
+    #[test]
+    fn load_topology_returns_none_without_a_config_dir_or_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(load_topology(None).unwrap().is_none());
+        assert!(load_topology(Some(dir.path())).unwrap().is_none());
+    }
+
+    #[test]
+    fn load_topology_reports_invalid_utf8_as_an_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("topology.toml");
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+
+        let error = load_topology(Some(dir.path())).unwrap_err();
+        match &error {
+            ScanError::Io { path: reported, .. } => assert_eq!(reported, &path),
+            other => panic!("expected Io error, got {other:?}"),
+        }
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("reading {}:", path.display()))
+        );
+    }
+
+    #[test]
+    fn load_topology_reports_invalid_toml_with_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("topology.toml");
+        fs::write(&path, "vault_path = [").unwrap();
+
+        let error = load_topology(Some(dir.path())).unwrap_err();
+        match &error {
+            ScanError::Toml { path: reported, .. } => assert_eq!(reported, &path),
+            other => panic!("expected Toml error, got {other:?}"),
+        }
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("parsing {}:", path.display()))
+        );
     }
 }

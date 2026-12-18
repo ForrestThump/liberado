@@ -245,6 +245,29 @@ async fn run_tool_loop_tuner(
 mod tests {
     use super::*;
     use crate::candidate::CandidateOrigin;
+    use crate::coder_scenarios::CoderTier;
+    use crate::config::Layer;
+    use liberado_provider::{CompletionResponse, MockProvider, Provider};
+    use std::sync::Arc;
+
+    fn zero_budget_config(max_generations: usize) -> TunerConfig {
+        TunerConfig {
+            layer: Layer::Executor,
+            scoring_providers: vec![
+                Arc::new(MockProvider::new("scoring-model")) as Arc<dyn Provider>
+            ],
+            meta_provider: Arc::new(MockProvider::new("meta-model")),
+            samples_per_scenario: 1,
+            max_scenarios: Some(1),
+            coder_tier: CoderTier::Smoke,
+            coder_scenario_filter: None,
+            beam_width: 2,
+            cold_starts_per_generation: 1,
+            mutations_per_candidate: 1,
+            max_generations,
+            call_budget: 0,
+        }
+    }
 
     fn candidate(prompt: &str) -> Candidate {
         Candidate {
@@ -401,5 +424,44 @@ mod tests {
             rubric.contains("Heuristics Tuner Proposal"),
             "a fresh executor rubric formats on the empty-generations path"
         );
+    }
+
+    #[tokio::test]
+    async fn run_executor_tuner_with_zero_budget_returns_seed_without_calls() {
+        let result = run_executor_tuner(zero_budget_config(3)).await;
+
+        assert_eq!(result.winner.prompt, DIRECT_INSTRUCTIONS);
+        assert!(result.winner_fitness.scenarios.is_empty());
+        assert!(result.generations.is_empty());
+        assert!(result.rubric.contains("Heuristics Tuner Proposal"));
+    }
+
+    #[tokio::test]
+    async fn run_subagent_tuner_seeds_from_the_subagent_preamble() {
+        let result = run_subagent_tuner(zero_budget_config(1)).await;
+
+        assert_eq!(result.winner.prompt, SUBAGENT_PREAMBLE);
+        assert!(result.generations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn run_executor_tuner_records_a_generation_and_justification() {
+        let mut config = zero_budget_config(1);
+        config.call_budget = 10;
+        config.meta_provider = Arc::new(MockProvider::with_script(
+            "meta-model",
+            [
+                CompletionResponse::text(r#"{"prompt":"mutated executor"}"#),
+                CompletionResponse::text(r#"{"prompt":"fresh executor"}"#),
+                CompletionResponse::text("generalizes to other tasks"),
+            ],
+        ));
+
+        let result = run_executor_tuner(config).await;
+
+        assert_eq!(result.winner.prompt, DIRECT_INSTRUCTIONS);
+        assert_eq!(result.generations.len(), 1);
+        assert_eq!(result.generations[0].rubric, result.rubric);
+        assert!(result.rubric.contains("generalizes to other tasks"));
     }
 }

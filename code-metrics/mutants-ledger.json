@@ -2328,6 +2328,36 @@
         "timeout": 4,
         "unviable": 31
       }
+    },
+    {
+      "package": "liberado-sysmap",
+      "commit": "6a44f2d9503f734ee7194a30ce6282813a7f484d",
+      "recorded_at": "2026-12-17",
+      "command": "cargo mutants -p liberado-sysmap --cap-lints true --timeout 90 --minimum-test-timeout 90 --in-place -- --lib",
+      "tool_version": "27.1.0",
+      "scope": "package",
+      "counts": {
+        "viable": 34,
+        "caught": 30,
+        "survived": 4,
+        "timeout": 0,
+        "unviable": 11
+      }
+    },
+    {
+      "package": "liberado-sysmap",
+      "commit": "6a44f2d9503f734ee7194a30ce6282813a7f484d",
+      "recorded_at": "2026-12-17",
+      "command": "cargo mutants -p liberado-sysmap --cap-lints true --timeout 90 --minimum-test-timeout 90 --in-place -- --lib",
+      "tool_version": "27.1.0",
+      "scope": "package",
+      "counts": {
+        "viable": 34,
+        "caught": 31,
+        "survived": 3,
+        "timeout": 0,
+        "unviable": 11
+      }
     }
   ]
 }

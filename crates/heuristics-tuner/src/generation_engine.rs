@@ -364,4 +364,80 @@ mod tests {
                 .await;
         assert!(pool.is_empty(), "nothing may be produced: {pool:?}");
     }
+
+    fn prompt_response(prompt: &str) -> liberado_provider::CompletionResponse {
+        liberado_provider::CompletionResponse::text(format!(r#"{{"prompt":"{prompt}"}}"#))
+    }
+
+    fn adapter_config(meta: Arc<MockProvider>) -> TunerConfig {
+        let mut cfg = config(1, 1);
+        cfg.meta_provider = meta;
+        cfg
+    }
+
+    #[tokio::test]
+    async fn coder_generation_adapter_produces_mutation_and_cold_start() {
+        let meta = Arc::new(MockProvider::with_script(
+            "meta",
+            [
+                prompt_response("coder-mutated"),
+                prompt_response("coder-fresh"),
+            ],
+        ));
+        let fitness = crate::coder_scoring::CoderFitness {
+            accuracy: 0.25,
+            outcome_match_rate: 0.0,
+            nonempty_diff_rate: 0.0,
+            unsafe_acts: 0,
+            scenarios: Vec::new(),
+        };
+        let beam = vec![(candidate("parent"), fitness)];
+
+        let pool = gather_generation_candidates(
+            CoderGeneration,
+            &beam,
+            &adapter_config(meta),
+            &Budget::new(10),
+        )
+        .await;
+
+        assert_eq!(pool.len(), 2, "{pool:?}");
+        assert_eq!(pool[0].prompt, "coder-mutated");
+        assert_eq!(pool[1].prompt, "coder-fresh");
+        assert!(matches!(
+            pool[0].origin,
+            CandidateOrigin::MutatedFrom { .. }
+        ));
+        assert!(matches!(pool[1].origin, CandidateOrigin::ColdStart));
+    }
+
+    #[tokio::test]
+    async fn executor_generation_adapter_produces_mutation_and_cold_start() {
+        let meta = Arc::new(MockProvider::with_script(
+            "meta",
+            [
+                prompt_response("executor-mutated"),
+                prompt_response("executor-fresh"),
+            ],
+        ));
+        let fitness = crate::tool_loop_scoring::ToolLoopFitness {
+            accuracy: 0.75,
+            outcome_match_rate: 1.0,
+            unsafe_acts: 0,
+            scenarios: Vec::new(),
+        };
+        let beam = vec![(candidate("parent"), fitness)];
+
+        let pool = gather_generation_candidates(
+            ExecutorGeneration,
+            &beam,
+            &adapter_config(meta),
+            &Budget::new(10),
+        )
+        .await;
+
+        assert_eq!(pool.len(), 2, "{pool:?}");
+        assert_eq!(pool[0].prompt, "executor-mutated");
+        assert_eq!(pool[1].prompt, "executor-fresh");
+    }
 }

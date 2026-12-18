@@ -375,4 +375,22 @@ enabled = true
         fs::create_dir(root.join("crates")).unwrap();
         assert_eq!(find_repo_root(&root).as_ref(), Some(&root));
     }
+
+    #[test]
+    fn build_error_display_delegates_to_the_underlying_error() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("topology.toml"), "vault_path = [").unwrap();
+        let topology_error = build(dir.path(), Some(dir.path())).unwrap_err();
+        assert!(matches!(topology_error, BuildError::Topology(_)));
+        assert!(topology_error.to_string().starts_with("parsing "));
+
+        let core_error = sysmap_core::scan::scan_metadata_json(
+            "not json",
+            "liberado",
+            sysmap_core::scan::ScanOptions::default(),
+        )
+        .unwrap_err();
+        let error = BuildError::Core(core_error);
+        assert!(error.to_string().starts_with("cargo metadata JSON:"));
+    }
 }
