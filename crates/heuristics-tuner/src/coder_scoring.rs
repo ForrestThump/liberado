@@ -817,11 +817,11 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::create_dir_all(dir.path().join("docs")).unwrap();
         std::fs::write(dir.path().join("src/new.rs"), "new").unwrap();
-        std::fs::write(dir.path().join("docs/readme.md"), "docs").unwrap();
+        std::fs::write(dir.path().join("docs/readme.md"), "docs").unwrap(); // docs-check: ignore
         let s = scenario(
             "paths",
             expect(
-                &["src/lib.rs", "src/new.rs", "docs/readme.md"],
+                &["src/lib.rs", "src/new.rs", "docs/readme.md"], // docs-check: ignore
                 &[],
                 &[],
                 false,
