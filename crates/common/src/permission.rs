@@ -312,6 +312,33 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_matrix_note_stays_readable() {
+        let mut approved = open_request();
+        approved.status = ProposalStatus::Approved;
+        approved.origin = Some(ApprovalOrigin::Web);
+        approved.decided_via = Some(DecisionVia::Webui);
+        let note = approved
+            .to_note()
+            .replace("origin: web", "origin: matrix")
+            .replace("decided_via: webui", "decided_via: matrix");
+        assert!(note.contains("origin: matrix"), "{note}");
+        assert!(note.contains("decided_via: matrix"), "{note}");
+        let reloaded = Proposal::from_note(&note).expect("matrix note");
+        assert_eq!(reloaded.status, ProposalStatus::Approved);
+        assert_eq!(reloaded.origin, Some(ApprovalOrigin::Web));
+        assert_eq!(reloaded.decided_via, Some(DecisionVia::Webui));
+
+        let mut pending = open_request();
+        pending.origin = Some(ApprovalOrigin::Web);
+        let pending_note = pending.to_note().replace("origin: web", "origin: matrix");
+        assert!(pending_note.contains("origin: matrix"), "{pending_note}");
+        let pending_reloaded = Proposal::from_note(&pending_note).expect("pending matrix note");
+        assert_eq!(pending_reloaded.status, ProposalStatus::Pending);
+        assert!(pending_reloaded.decided_via.is_none());
+        assert_eq!(pending_reloaded.origin, Some(ApprovalOrigin::Web));
+    }
+
+    #[test]
     fn cards_follow_the_session_and_background_lands_on_the_sticky_chat() {
         let mut web = open_request();
         web.session_id = Some("web".into());
