@@ -36,13 +36,11 @@ pub fn enqueue_mechanical(
     let vapid_ok = delivery.vapid_configured();
     let sub_ids = outbox.subscription_ids().map_err(|err| err.to_string())?;
     let mode = telegram_mode(&config.channels.telegram.mode);
-    let matrix_room = matrix_room(config);
     let (targets, fallback) = plan_targets(FanoutInput {
         mode,
         vapid_ok,
         subscription_ids: &sub_ids,
         telegram_ready,
-        matrix_room,
     });
     if let Some(reason) = fallback {
         log_fallback_once(reason);
@@ -148,13 +146,6 @@ pub fn spawn_worker(
 
 fn telegram_mode(text: &str) -> TelegramMode {
     TelegramMode::parse(text).unwrap_or(TelegramMode::Fallback)
-}
-
-fn matrix_room(config: &RemindersConfig) -> Option<&str> {
-    if !config.channels.matrix.enabled {
-        return None;
-    }
-    config.channels.matrix.room.as_deref()
 }
 
 static FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);

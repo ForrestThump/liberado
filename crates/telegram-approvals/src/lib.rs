@@ -10,7 +10,7 @@
 //!
 //! Free-form chat is opt-in via [`ApprovalBot::with_chat`]: without it, non-revision messages are
 //! ignored (the historical behaviour). The default transport is Telegram
-//! ([`TelegramChannel`](liberado_notify::TelegramChannel)); Matrix / Signal / Discord plug in by
+//! ([`TelegramChannel`](liberado_notify::TelegramChannel)); Signal / Discord plug in by
 //! implementing [`MessagingChannel`] and constructing the bot with [`ApprovalBot::new`].
 
 use std::collections::HashMap;
@@ -29,7 +29,6 @@ use liberado_provider::{CompletionRequest, Message, Provider, complete_json};
 use liberado_vault::Vault;
 use tokio::sync::Mutex;
 
-mod bot_surface;
 mod resolve;
 
 #[cfg(test)]
@@ -88,12 +87,10 @@ pub struct ApprovalBot {
     /// reply whose sequence is no longer the latest gets an explicit "re: …" marker, because two
     /// unlabelled answers in the wrong order are worse than a slow one.
     latest_seq: Arc<std::sync::atomic::AtomicU64>,
-    /// Channel written on a decision. Telegram unless [`Self::with_decision_channel`] says otherwise.
-    decision_channel: ChannelKind,
 }
 
 impl ApprovalBot {
-    /// Build over an arbitrary [`MessagingChannel`]. Prefer this when wiring Matrix/Discord/Signal.
+    /// Build over an arbitrary [`MessagingChannel`]. Prefer this when wiring Discord/Signal.
     pub fn new(
         channel: Arc<dyn MessagingChannel>,
         vault: Vault,
@@ -116,7 +113,6 @@ impl ApprovalBot {
             chat: None,
             last_activity: None,
             command_menu: Vec::new(),
-            decision_channel: ChannelKind::Telegram,
         }
     }
 
@@ -365,7 +361,7 @@ impl ApprovalBot {
         let action = resolve::permission_scope_action(scope);
         let outcome = self
             .resolver
-            .resolve(stem, action, DecisionVia::Channel(self.decision_channel))
+            .resolve(stem, action, DecisionVia::Channel(ChannelKind::Telegram))
             .await;
         let reply = resolve::permission_scope_reply(action, &outcome);
         if let Some(text) = reply.ack {
@@ -389,7 +385,7 @@ impl ApprovalBot {
         };
         if let Some(decision) = decision
             && let Err(e) = ledger
-                .record(&proposal.id, decision, self.decision_channel.as_str())
+                .record(&proposal.id, decision, ChannelKind::Telegram.as_str())
                 .await
         {
             tracing::error!(stem, error = %e, "approval-bot: failed to record the decision");
@@ -590,7 +586,7 @@ impl ApprovalBot {
             return;
         };
 
-        if self.show_canned_greeting(text) {
+        if matches!(text, "/start" | "/help") {
             self.send_text(
                 "Liberado is online. Send a normal message to chat. \
                  Proposal Approve/Revise/Reject buttons still work as before.",
@@ -1859,7 +1855,3 @@ id: prop-1
 #[cfg(test)]
 #[path = "telegram_approvals_survivor_tests.rs"]
 mod survivor_tests;
-
-#[cfg(test)]
-#[path = "matrix_decision_tests.rs"]
-mod matrix_decision_tests;

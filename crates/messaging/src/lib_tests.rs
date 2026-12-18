@@ -69,8 +69,8 @@ fn resolved_elsewhere_targets_only_the_originating_surface() {
         None
     );
     assert_eq!(
-        resolved_elsewhere_target(Some("matrix"), "webui", Some("telegram")).as_deref(),
-        Some("matrix")
+        resolved_elsewhere_target(Some("discord"), "webui", Some("telegram")).as_deref(),
+        Some("discord")
     );
     assert_eq!(
         resolved_elsewhere_target(Some("background"), "webui", Some("telegram")).as_deref(),

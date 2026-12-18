@@ -35,7 +35,6 @@ pub struct FanoutInput<'a> {
     pub vapid_ok: bool,
     pub subscription_ids: &'a [i64],
     pub telegram_ready: bool,
-    pub matrix_room: Option<&'a str>,
 }
 
 pub fn plan_targets(input: FanoutInput<'_>) -> (Vec<PlannedTarget>, Option<&'static str>) {
@@ -52,12 +51,6 @@ pub fn plan_targets(input: FanoutInput<'_>) -> (Vec<PlannedTarget>, Option<&'sta
         rows.push(PlannedTarget {
             channel: DeliveryChannel::Telegram.as_str(),
             target: "reminder".into(),
-        });
-    }
-    if let Some(room) = input.matrix_room.filter(|room| !room.is_empty()) {
-        rows.push(PlannedTarget {
-            channel: DeliveryChannel::Matrix.as_str(),
-            target: room.to_string(),
         });
     }
     if rows.is_empty() {
@@ -248,7 +241,6 @@ mod tests {
             vapid_ok,
             subscription_ids: ids,
             telegram_ready,
-            matrix_room: None,
         }
     }
 

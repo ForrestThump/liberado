@@ -239,13 +239,6 @@ mod tests {
             }
         );
         assert_eq!(
-            route_permission(Some("mx"), Some(ChannelKind::Matrix), None, false),
-            PermissionRoute::ChannelAndWeb {
-                channel: ChannelKind::Matrix,
-                session_id: "mx".into()
-            }
-        );
-        assert_eq!(
             route_permission(Some("web"), None, Some("tg"), false),
             PermissionRoute::WebOnly {
                 session_id: "web".into()
@@ -305,14 +298,6 @@ mod tests {
             serde_norway::from_str::<DecisionVia>("webui").unwrap(),
             DecisionVia::Webui
         );
-        assert_eq!(
-            serde_norway::from_str::<ApprovalOrigin>("matrix").unwrap(),
-            ApprovalOrigin::Channel(ChannelKind::Matrix)
-        );
-        assert_eq!(
-            serde_norway::from_str::<DecisionVia>("matrix").unwrap(),
-            DecisionVia::Channel(ChannelKind::Matrix)
-        );
 
         let mut proposal = open_request();
         proposal.origin = Some(origin);
@@ -324,6 +309,33 @@ mod tests {
         let reloaded = Proposal::from_note(&note).unwrap();
         assert_eq!(reloaded.origin, Some(origin));
         assert_eq!(reloaded.decided_via, Some(via));
+    }
+
+    #[test]
+    fn a_stored_matrix_note_stays_readable() {
+        let mut approved = open_request();
+        approved.status = ProposalStatus::Approved;
+        approved.origin = Some(ApprovalOrigin::Web);
+        approved.decided_via = Some(DecisionVia::Webui);
+        let note = approved
+            .to_note()
+            .replace("origin: web", "origin: matrix")
+            .replace("decided_via: webui", "decided_via: matrix");
+        assert!(note.contains("origin: matrix"), "{note}");
+        assert!(note.contains("decided_via: matrix"), "{note}");
+        let reloaded = Proposal::from_note(&note).expect("matrix note");
+        assert_eq!(reloaded.status, ProposalStatus::Approved);
+        assert_eq!(reloaded.origin, Some(ApprovalOrigin::Web));
+        assert_eq!(reloaded.decided_via, Some(DecisionVia::Webui));
+
+        let mut pending = open_request();
+        pending.origin = Some(ApprovalOrigin::Web);
+        let pending_note = pending.to_note().replace("origin: web", "origin: matrix");
+        assert!(pending_note.contains("origin: matrix"), "{pending_note}");
+        let pending_reloaded = Proposal::from_note(&pending_note).expect("pending matrix note");
+        assert_eq!(pending_reloaded.status, ProposalStatus::Pending);
+        assert!(pending_reloaded.decided_via.is_none());
+        assert_eq!(pending_reloaded.origin, Some(ApprovalOrigin::Web));
     }
 
     #[test]

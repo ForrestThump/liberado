@@ -1,6 +1,8 @@
 //! Channel identity and where a permission request is shown.
 //!
 //! Stored names stay the strings already on disk (`telegram`, `web`, `background`, `webui`).
+//! A note that still says `matrix` is read as Web / WebUI. That channel is gone, and the
+//! note stays readable so the daemon can execute, expire, or archive it.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,14 +13,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
     Telegram,
-    Matrix,
 }
 
 impl ChannelKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Telegram => "telegram",
-            Self::Matrix => "matrix",
         }
     }
 
@@ -26,7 +26,6 @@ impl ChannelKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Telegram => "Telegram",
-            Self::Matrix => "Matrix",
         }
     }
 }
@@ -35,7 +34,8 @@ impl ChannelKind {
 ///
 /// Unsigned, like [`GrantScope`](crate::GrantScope): it is routing metadata, not part of the
 /// proposal signature. Stored as a string. A channel origin writes [`ChannelKind::as_str`], so
-/// Telegram still writes `telegram`. `web` and `background` are unchanged.
+/// Telegram still writes `telegram`. `web` and `background` are unchanged. The stored string
+/// `matrix` reads as [`Self::Web`]: there is no Matrix transport left to notify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalOrigin {
     /// A channel-bound chat. Show that channel's message and a WebUI card in the same session.
@@ -73,14 +73,16 @@ impl<'de> Deserialize<'de> for ApprovalOrigin {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
         parse_origin(&raw).ok_or_else(|| {
-            serde::de::Error::unknown_variant(&raw, &["telegram", "matrix", "web", "background"])
+            serde::de::Error::unknown_variant(&raw, &["telegram", "web", "background"])
         })
     }
 }
 
 fn parse_origin(raw: &str) -> Option<ApprovalOrigin> {
     match raw {
-        "web" => Some(ApprovalOrigin::Web),
+        // `matrix` is a note written before that channel was removed. Read it as Web so the
+        // daemon can still execute, expire, or archive the file. Nothing sends to Matrix.
+        "web" | "matrix" => Some(ApprovalOrigin::Web),
         "background" => Some(ApprovalOrigin::Background),
         other => parse_channel(other).map(ApprovalOrigin::Channel),
     }
@@ -89,7 +91,6 @@ fn parse_origin(raw: &str) -> Option<ApprovalOrigin> {
 fn parse_channel(raw: &str) -> Option<ChannelKind> {
     match raw {
         "telegram" => Some(ChannelKind::Telegram),
-        "matrix" => Some(ChannelKind::Matrix),
         _ => None,
     }
 }
@@ -97,7 +98,7 @@ fn parse_channel(raw: &str) -> Option<ChannelKind> {
 /// Which human surface recorded the decision. Audit only.
 ///
 /// Stored as a string. A channel decision writes [`ChannelKind::as_str`], so Telegram still
-/// writes `telegram`. `webui` is unchanged.
+/// writes `telegram`. `webui` is unchanged. The stored string `matrix` reads as [`Self::Webui`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecisionVia {
     Channel(ChannelKind),
@@ -122,15 +123,15 @@ impl Serialize for DecisionVia {
 impl<'de> Deserialize<'de> for DecisionVia {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
-        parse_via(&raw).ok_or_else(|| {
-            serde::de::Error::unknown_variant(&raw, &["telegram", "matrix", "webui"])
-        })
+        parse_via(&raw)
+            .ok_or_else(|| serde::de::Error::unknown_variant(&raw, &["telegram", "webui"]))
     }
 }
 
 fn parse_via(raw: &str) -> Option<DecisionVia> {
     match raw {
-        "webui" => Some(DecisionVia::Webui),
+        // Same retired channel. The decision stays on the note. The audit surface is WebUI.
+        "webui" | "matrix" => Some(DecisionVia::Webui),
         other => parse_channel(other).map(DecisionVia::Channel),
     }
 }

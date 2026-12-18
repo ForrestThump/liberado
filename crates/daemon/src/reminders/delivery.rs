@@ -106,7 +106,6 @@ impl OutboxDelivery {
         match channel {
             DeliveryChannel::WebPush => self.webpush_readiness(target),
             DeliveryChannel::Telegram => self.telegram_readiness(),
-            DeliveryChannel::Matrix => Err("matrix reminders are disabled".into()),
         }
     }
 
@@ -138,9 +137,6 @@ impl OutboxDelivery {
         match channel {
             DeliveryChannel::WebPush => self.deliver_webpush(batch).await,
             DeliveryChannel::Telegram => self.deliver_telegram(batch).await,
-            DeliveryChannel::Matrix => {
-                DeliveryOutcome::Unconfigured("matrix reminders are disabled".into())
-            }
         }
     }
 

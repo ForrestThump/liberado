@@ -7,7 +7,6 @@ use liberado_common::UtcStamp;
 pub enum DeliveryChannel {
     WebPush,
     Telegram,
-    Matrix,
 }
 
 impl DeliveryChannel {
@@ -15,7 +14,6 @@ impl DeliveryChannel {
         match self {
             Self::WebPush => "webpush",
             Self::Telegram => "telegram",
-            Self::Matrix => "matrix",
         }
     }
 
@@ -23,7 +21,6 @@ impl DeliveryChannel {
         match raw {
             "webpush" => Some(Self::WebPush),
             "telegram" => Some(Self::Telegram),
-            "matrix" => Some(Self::Matrix),
             _ => None,
         }
     }
@@ -75,11 +72,7 @@ mod tests {
 
     #[test]
     fn delivery_channel_round_trips_known_names_and_rejects_unknown() {
-        for channel in [
-            DeliveryChannel::WebPush,
-            DeliveryChannel::Telegram,
-            DeliveryChannel::Matrix,
-        ] {
+        for channel in [DeliveryChannel::WebPush, DeliveryChannel::Telegram] {
             assert_eq!(DeliveryChannel::parse(channel.as_str()), Some(channel));
         }
         assert_eq!(DeliveryChannel::parse("sms"), None);

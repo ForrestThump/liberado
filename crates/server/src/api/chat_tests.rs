@@ -692,6 +692,69 @@ async fn create_with_unknown_profile_is_refused() {
     );
 }
 
+#[tokio::test]
+async fn create_with_a_named_profile_stamps_its_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(SessionStore::open(dir.path()).await);
+    let chat = Arc::new(ChatSessions::new(
+        sessions.clone(),
+        Executor::new(
+            Arc::new(MockProvider::with_script("mock", vec![])),
+            Budget::default(),
+        ),
+        Arc::new(NoopRuntime),
+    ));
+    let config = liberado_bootstrap::Config::from_str(
+        r#"
+[topology]
+vault_path = "/tmp/vault"
+
+[[topology.session_profiles]]
+name = "research"
+
+[[policy.grants]]
+component = "research"
+capabilities = []
+"#,
+    )
+    .unwrap();
+    let state = Arc::new(crate::state::AppState::for_test_with_config(
+        sessions,
+        Some(chat),
+        dir.path().to_path_buf(),
+        config,
+    ));
+    let app = create_router(state);
+    let (status, body) = post_create(&app, r#"{"profile":"research"}"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let created: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(created["grant"]["profile"], "research");
+}
+
+#[tokio::test]
+async fn create_with_an_unknown_project_is_refused() {
+    let h = harness().await;
+    let app = create_router(h.state.clone());
+    let (status, body) = post_create(&app, r#"{"project":"nonesuch"}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("nonesuch"), "{body}");
+}
+
+#[tokio::test]
+async fn create_without_the_chat_surface_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(SessionStore::open(dir.path()).await);
+    let state = Arc::new(crate::state::AppState::for_test(
+        sessions,
+        None,
+        dir.path().to_path_buf(),
+    ));
+    let app = create_router(state);
+    let (status, body) = post_create(&app, r#"{}"#).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("chat is disabled"), "{body}");
+}
+
 /// Agents shelf + : one creator session, canned opener, client profile/title ignored.
 #[tokio::test]
 async fn agent_creator_post_is_a_singleton_with_a_canned_opener() {

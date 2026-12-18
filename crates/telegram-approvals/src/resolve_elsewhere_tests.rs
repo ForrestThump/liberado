@@ -63,19 +63,19 @@ async fn told(
         resolver.set_push_surface(push);
     }
     let telegram = Arc::new(Mutex::new(Vec::new()));
-    let matrix = Arc::new(Mutex::new(Vec::new()));
+    let discord = Arc::new(Mutex::new(Vec::new()));
     resolver.add_resolved_elsewhere(Arc::new(Heard {
         id: "telegram",
         calls: Arc::clone(&telegram),
     }));
     resolver.add_resolved_elsewhere(Arc::new(Heard {
-        id: "matrix",
-        calls: Arc::clone(&matrix),
+        id: "discord",
+        calls: Arc::clone(&discord),
     }));
     resolver.resolve("perm-hook", "once", via).await;
 
     let mut out = Vec::new();
-    for (surface, calls) in [("telegram", telegram), ("matrix", matrix)] {
+    for (surface, calls) in [("telegram", telegram), ("discord", discord)] {
         for (id, receipt) in calls.lock().unwrap().iter() {
             assert_eq!(id, "perm-hook");
             out.push((surface.to_string(), receipt.clone()));
@@ -101,14 +101,6 @@ async fn a_webui_decision_tells_only_the_channel_that_showed_the_card() {
         calls[0].1,
         permission_receipt("✅", "Approved once", "needs Write on zone work")
     );
-
-    let matrix = told(
-        Some(ApprovalOrigin::Channel(ChannelKind::Matrix)),
-        DecisionVia::Webui,
-        Some("telegram"),
-    )
-    .await;
-    assert_eq!(surfaces(&matrix), vec!["matrix"]);
 }
 
 #[tokio::test]

@@ -1,9 +1,8 @@
 //! Compose the chat channels that are configured.
 //!
 //! Telegram starts only when `LIBERADO_TELEGRAM_BOT_TOKEN` and `LIBERADO_TELEGRAM_CHAT_ID`
-//! are both set. Matrix starts only when its own environment is complete. Cron delivery, the
-//! text bridge, and approval routing share one [`ChannelBindings`]
-//! and, for Telegram, one [`BindingKey`].
+//! are both set. Cron delivery, the text bridge, and approval routing share one
+//! [`ChannelBindings`] and, for Telegram, one [`BindingKey`].
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -138,14 +137,6 @@ pub fn spawn_configured_channels(
     channels: &ChannelRuntime,
     resolver: Arc<liberado_telegram_approvals::PermissionResolver>,
 ) {
-    crate::matrix_link::spawn_matrix(
-        state,
-        daemon,
-        provider,
-        config,
-        channels,
-        Arc::clone(&resolver),
-    );
     if let Some(link) = channels.telegram.as_ref() {
         // Register even when the bot itself does not start. Background cards are sent by the
         // daemon notifier, which shares this card book.

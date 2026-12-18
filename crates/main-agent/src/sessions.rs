@@ -85,13 +85,12 @@ mod automation_editor;
 #[path = "sessions/cancel_cascade.rs"]
 mod cancel_cascade;
 pub use automation_editor::{AUTOMATION_EDITOR_OPENER, EditorTarget};
-#[path = "sessions/face_gate.rs"]
-mod face_gate;
-pub use agent_hooks::is_agent_dm_session;
 #[path = "sessions/agent_spawn.rs"]
 mod agent_spawn;
 #[path = "sessions/approval.rs"]
 mod approval;
+#[path = "sessions/face_gate.rs"]
+mod face_gate;
 #[path = "sessions/pending_choice.rs"]
 mod pending_choice;
 mod profile_budget;
@@ -342,8 +341,6 @@ pub struct ChatSessions {
     schedule_list: Option<automation_editor::ScheduleList>,
     /// Code-computed timing appended to a schedule-edit tool result.
     schedule_facts: Option<automation_editor::ScheduleFacts>,
-    /// Runs after an agent is created, renamed, or deleted. Empty unless Matrix is on.
-    matrix_hook: Mutex<Option<agent_hooks::MatrixHook>>,
 }
 
 /// The moving parts of automatic compaction: the tunables, plus the provider used for the one
@@ -411,7 +408,6 @@ impl ChatSessions {
             agent_workspace: None,
             user_timezone: None,
             approval_hooks: approval::ApprovalHooks::new(),
-            matrix_hook: Mutex::new(None),
             schedule_list: None,
             schedule_facts: None,
         }

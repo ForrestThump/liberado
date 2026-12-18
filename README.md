@@ -1,6 +1,6 @@
 # Liberado
 
-Rust-native, self-hosted AI agent orchestrator and life integration system. One daemon serves several people, reasons with a model, and acts through tools under capability limits. Surfaces (TUI, WebUI, CLI, Telegram, Matrix, phone) are clients. They do not own the loop.
+Rust-native, self-hosted AI agent orchestrator and life integration system. One daemon serves several people, reasons with a model, and acts through tools under capability limits. Surfaces (TUI, WebUI, CLI, Telegram, phone) are clients. They do not own the loop.
 
 ## Start here
 

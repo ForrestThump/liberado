@@ -1,7 +1,7 @@
 [package]
 name = "liberado-messaging"
 version = "0.1.0"
-description = "Channel-agnostic messaging traits for Liberado chat clients (Telegram today; Matrix, Signal, Discord later). Transport only — no network deps."
+description = "Channel-agnostic messaging traits for Liberado chat clients (Telegram today; Signal, Discord later). Transport only — no network deps."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

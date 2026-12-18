@@ -1,7 +1,7 @@
 //! # liberado-messaging
 //!
 //! Channel-agnostic traits for human chat clients Liberado talks to. Telegram is the first
-//! implementation (in `liberado-notify` / `liberado-telegram-approvals`); Matrix, Signal, Discord,
+//! implementation (in `liberado-notify` / `liberado-telegram-approvals`); Signal, Discord,
 //! and similar clients plug in by implementing [`MessagingChannel`] — no changes to the approval
 //! bot or the face-agent chat bridge.
 //!
@@ -36,7 +36,7 @@ pub trait ChatSurface: Send + Sync {
 
 /// A surface that showed a permission card and can update it when another surface decides.
 ///
-/// `surface_id` is the stored channel name (`telegram`, `matrix`). The resolver calls the
+/// `surface_id` is the stored channel name (`telegram`, `discord`). The resolver calls the
 /// surface that originated the card, and only when a different surface recorded the decision.
 #[async_trait]
 pub trait ResolvedElsewhere: Send + Sync {
@@ -127,7 +127,7 @@ impl MessagingError {
     }
 }
 
-/// Duplex transport for a human chat client (Telegram, Discord, Matrix, Signal, …).
+/// Duplex transport for a human chat client (Telegram, Discord, Signal, …).
 ///
 /// Outbound methods send to the configured peer; [`receive`](Self::receive) yields the next batch
 /// of inbound events. Channel-specific limits (message length, action-id size) stay inside the
@@ -136,12 +136,6 @@ impl MessagingError {
 pub trait MessagingChannel: Send + Sync {
     /// Human-readable channel name for logs and sticky session titles (`"Telegram"`, `"Discord"`, …).
     fn name(&self) -> &str;
-
-    /// When true, `/help` and `/start` are ordinary chat text so the shared command handler
-    /// can list commands. Telegram keeps the canned greeting.
-    fn defer_help_to_chat(&self) -> bool {
-        false
-    }
 
     /// Send a plain text message. Implementations may chunk long text to fit channel limits.
     async fn send_text(&self, text: &str) -> Result<(), MessagingError>;

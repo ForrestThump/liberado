@@ -172,7 +172,7 @@ pub fn tool_schemas() -> Vec<Value> {
                     "title": { "type": "string" },
                     "body": { "type": "string" },
                     "due_at": { "type": "string", "description": "RFC 3339 UTC timestamp" },
-                    "channel": { "type": "string", "enum": ["webpush", "telegram", "matrix"] },
+                    "channel": { "type": "string", "enum": ["webpush", "telegram"] },
                     "target": { "type": "string" },
                     "idempotency_key": { "type": "string" }
                 }

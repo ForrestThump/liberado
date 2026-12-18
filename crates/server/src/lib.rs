@@ -36,10 +36,6 @@ mod channels;
 mod chat_surface_ready;
 mod hooks;
 mod latency;
-mod matrix_agent_chat;
-mod matrix_agents;
-mod matrix_cards;
-mod matrix_link;
 #[cfg(feature = "coding")]
 mod pr_review_diff;
 #[cfg(feature = "coding")]
