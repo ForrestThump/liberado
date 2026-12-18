@@ -1,6 +1,6 @@
 //! Task domain. The row in `liberado.db` is the record.
 //!
-//! List, create, complete, reopen, snooze, and archive commit one transaction on that file.
+//! List, create, edit, complete, reopen, snooze, and archive commit one transaction on that file.
 //! They do not rewrite a note. Notification Done reuses [`LifeService::complete_task`]
 //! through [`LifeService::complete_noted_task`] and also leaves the note in place.
 //! A stable id is `lib-` plus eight hex characters.
@@ -9,7 +9,7 @@
 
 use liberado_common::{UtcStamp, WriteProvenance};
 use liberado_outbox::{
-    STATUS_ARCHIVED, STATUS_OPEN, TaskComplete, TaskListQuery, TaskRecord, TaskWrite,
+    STATUS_ARCHIVED, STATUS_OPEN, TaskComplete, TaskListQuery, TaskRecord, TaskUpdate, TaskWrite,
     line_is_recurring, strip_task_metadata,
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,9 @@ use sha2::{Digest, Sha256};
 use crate::error::{LifeError, LifeResult};
 use crate::store::{LifeService, normalize_rel_path, parse_ymd};
 
+#[allow(dead_code)]
 const BLOCK_PREFIX: &str = "^lib-";
+const ID_PREFIX: &str = "lib-";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LifeTask {
@@ -62,6 +64,25 @@ pub struct CreateTaskRequest {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateTaskResponse {
     pub created: bool,
+    pub task: LifeTask,
+}
+
+/// Edit one stored task. An omitted field stays as it is. A null, or an empty
+/// date or priority string, clears that field. Every field omitted fails.
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateTaskRequest {
+    pub text: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable")]
+    pub due_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable")]
+    pub scheduled_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable")]
+    pub priority: Option<Option<String>>,
+    pub note_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdateTaskResponse {
     pub task: LifeTask,
 }
 
@@ -150,6 +171,33 @@ impl LifeService {
         Ok(CreateTaskResponse {
             created,
             task: to_life_task(row),
+        })
+    }
+
+    /// Change editable fields on one stored task and append an edit event.
+    ///
+    /// An archived or missing task is not found. The call writes the SQLite
+    /// row and does not edit the vault.
+    pub async fn update_task(
+        &self,
+        raw_id: &str,
+        req: &UpdateTaskRequest,
+        provenance: &WriteProvenance,
+    ) -> LifeResult<UpdateTaskResponse> {
+        let update = task_update_from_request(req)?;
+        let row = self.active_task(raw_id, req.note_path.as_deref())?;
+        let outbox = self.require_outbox()?;
+        outbox.update_task(
+            &row.id,
+            &update,
+            UtcStamp::now(),
+            &provenance_json(provenance)?,
+        )?;
+        let saved = outbox
+            .get_task(&row.id)?
+            .ok_or_else(|| LifeError::Internal("task update did not keep a row".into()))?;
+        Ok(UpdateTaskResponse {
+            task: to_life_task(saved),
         })
     }
 
@@ -363,42 +411,86 @@ fn task_write_from_create(
     provenance: &WriteProvenance,
 ) -> LifeResult<TaskWrite> {
     let text = sanitize_single_line(&req.text, "task text")?;
-    if let Some(due) = req.due_date.as_deref() {
-        parse_ymd(due)?;
-    }
-    if let Some(sched) = req.scheduled_date.as_deref() {
-        parse_ymd(sched)?;
-    }
-    let priority_emoji = priority_to_emoji(req.priority.as_deref())?;
+    let due_date = optional_ymd(req.due_date.as_deref())?;
+    let scheduled_date = optional_ymd(req.scheduled_date.as_deref())?;
+    let priority = normalize_priority(req.priority.as_deref())?;
     let note_path = match req.note_path.as_deref() {
         Some(path) => normalize_rel_path(path)?,
         None => normalize_rel_path(&service.config().tasks_inbox)?,
     };
     let stable_id = stable_task_id(&note_path, req.idempotency_key.as_deref());
-    let block_ref = format!("{BLOCK_PREFIX}{stable_id}");
-    let formatted = format_task_line(
-        &text,
-        priority_emoji,
-        req.scheduled_date.as_deref(),
-        req.due_date.as_deref(),
-        &block_ref,
-    );
-    let parsed = parse_life_task(&note_path, &formatted)
-        .ok_or_else(|| LifeError::Internal("failed to parse newly created task".into()))?;
     Ok(TaskWrite {
-        id: parsed.id,
-        text: parsed.text,
-        status: parsed.status,
-        due_date: parsed.due_date,
-        scheduled_date: parsed.scheduled_date,
+        id: format!("{ID_PREFIX}{stable_id}"),
+        recurrence: recurrence_rule(&text),
+        text,
+        status: STATUS_OPEN.to_string(),
+        due_date,
+        scheduled_date,
         done_date: None,
-        priority: parsed.priority,
-        recurrence: recurrence_rule(&formatted),
+        priority,
         source_note_path: note_path,
         provenance: provenance_json(provenance)?,
         legacy_text_key: None,
         has_stable_id: true,
     })
+}
+
+fn task_update_from_request(req: &UpdateTaskRequest) -> LifeResult<TaskUpdate> {
+    let update = TaskUpdate {
+        text: match req.text.as_deref() {
+            Some(raw) => Some(sanitize_single_line(raw, "task text")?),
+            None => None,
+        },
+        due_date: update_date_field(&req.due_date)?,
+        scheduled_date: update_date_field(&req.scheduled_date)?,
+        priority: update_priority_field(&req.priority)?,
+    };
+    if update.text.is_none()
+        && update.due_date.is_none()
+        && update.scheduled_date.is_none()
+        && update.priority.is_none()
+    {
+        return Err(LifeError::BadRequest(
+            "at least one task field is required".into(),
+        ));
+    }
+    Ok(update)
+}
+
+fn deserialize_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+fn optional_ymd(raw: Option<&str>) -> LifeResult<Option<String>> {
+    raw.map(|value| parse_ymd(value).map(|date| date.to_string()))
+        .transpose()
+}
+
+fn update_date_field(field: &Option<Option<String>>) -> LifeResult<Option<Option<String>>> {
+    match field {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Ok(Some(None))
+            } else {
+                parse_ymd(trimmed).map(|date| Some(Some(date.to_string())))
+            }
+        }
+    }
+}
+
+fn update_priority_field(field: &Option<Option<String>>) -> LifeResult<Option<Option<String>>> {
+    match field {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(value)) => normalize_priority(Some(value)).map(Some),
+    }
 }
 
 fn to_life_task(row: TaskRecord) -> LifeTask {
@@ -474,6 +566,9 @@ fn sanitize_single_line(raw: &str, field: &str) -> LifeResult<String> {
     Ok(trimmed.to_string())
 }
 
+// Markdown task lines stay until the vault-era consolidation removes them.
+// Direct task rows no longer format or parse a line on create.
+#[allow(dead_code)]
 fn priority_to_emoji(raw: Option<&str>) -> LifeResult<Option<&'static str>> {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") | Some("normal") => Ok(None),
@@ -484,6 +579,20 @@ fn priority_to_emoji(raw: Option<&str>) -> LifeResult<Option<&'static str>> {
         Some("lowest") => Ok(Some("⏬")),
         Some(other) => Err(LifeError::BadRequest(format!(
             "unknown task priority '{other}' (expected highest, high, medium, normal, low, lowest)"
+        ))),
+    }
+}
+
+fn normalize_priority(raw: Option<&str>) -> LifeResult<Option<String>> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    let label = value.trim().to_ascii_lowercase();
+    match label.as_str() {
+        "" | "normal" => Ok(None),
+        "highest" | "high" | "medium" | "low" | "lowest" => Ok(Some(label)),
+        _ => Err(LifeError::BadRequest(format!(
+            "unknown task priority '{label}' (expected highest, high, medium, normal, low, lowest)"
         ))),
     }
 }
@@ -525,6 +634,7 @@ fn normalize_task_id(raw: &str) -> LifeResult<String> {
     Ok(stripped.to_string())
 }
 
+#[allow(dead_code)]
 fn format_task_line(
     text: &str,
     priority: Option<&str>,

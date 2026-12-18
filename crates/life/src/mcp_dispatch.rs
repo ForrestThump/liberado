@@ -17,7 +17,7 @@ use crate::reminders::{CreateReminderRequest, ListRemindersQuery, SnoozeReminder
 use crate::store::LifeService;
 use crate::tasks::{
     ArchiveTaskRequest, CompleteTaskRequest, CreateTaskRequest, ListTasksQuery, ReopenTaskRequest,
-    SnoozeTaskRequest,
+    SnoozeTaskRequest, UpdateTaskRequest,
 };
 
 pub const LIFE_MCP_SERVER_NAME: &str = "liberado-life";
@@ -102,6 +102,53 @@ pub fn tool_schemas() -> Vec<Value> {
                     "due_date": { "type": "string", "description": "YYYY-MM-DD" },
                     "note_path": { "type": "string" }
                 }
+            }),
+        ),
+        // Mirrors the schema turbomcp builds for the stdio bridge so both transports
+        // advertise the same declaration. A test in liberado-life-mcp asserts equality.
+        tool_def(
+            "life_update_task",
+            "Edit a Liberado task by id: text, due date, scheduled date, or priority. Omitted fields stay as they are. An empty string clears a date or priority. An archived task is not found. This does not edit the vault.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "title": "string",
+                        "type": "string"
+                    },
+                    "text": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "title": "Nullable_string",
+                        "type": ["string", "null"]
+                    },
+                    "due_date": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "title": "Nullable_string",
+                        "type": ["string", "null"],
+                        "description": "YYYY-MM-DD, or an empty string to clear"
+                    },
+                    "scheduled_date": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "title": "Nullable_string",
+                        "type": ["string", "null"],
+                        "description": "YYYY-MM-DD, or an empty string to clear"
+                    },
+                    "priority": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "title": "Nullable_string",
+                        "type": ["string", "null"],
+                        "description": "highest, high, medium, normal, low, or lowest; an empty string or normal clears"
+                    },
+                    "note_path": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "title": "Nullable_string",
+                        "type": ["string", "null"]
+                    }
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+                "$schema": "https://json-schema.org/draft/2020-12/schema"
             }),
         ),
         tool_def(
@@ -389,6 +436,7 @@ async fn dispatch_task_change(
         "life_reopen_task" => reopen_from_args(service, args, provenance).await,
         "life_archive_task" => archive_from_args(service, args, provenance).await,
         "life_snooze_task" => snooze_from_args(service, args, provenance).await,
+        "life_update_task" => update_from_args(service, args, provenance).await,
         _ => return None,
     };
     Some(value)
@@ -438,6 +486,18 @@ async fn snooze_from_args(
     let (id, req) = id_and_request::<SnoozeTaskRequest>(args)?;
     service
         .snooze_task(&id, &req, provenance)
+        .await
+        .and_then(to_value)
+}
+
+async fn update_from_args(
+    service: &LifeService,
+    args: &Value,
+    provenance: &WriteProvenance,
+) -> LifeResult<Value> {
+    let (id, req) = id_and_request::<UpdateTaskRequest>(args)?;
+    service
+        .update_task(&id, &req, provenance)
         .await
         .and_then(to_value)
 }
@@ -661,7 +721,7 @@ mod tests {
         let (_dir, service) = test_service().await;
         let prov = WriteProvenance::human();
 
-        assert_eq!(tool_schemas().len(), 21);
+        assert_eq!(tool_schemas().len(), 22);
 
         // Tasks: create, list, snooze, complete + invalid args
         let created = dispatch_tool(
@@ -693,6 +753,56 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(snoozed["due_date"], "2026-12-06");
+
+        let updated = dispatch_tool(
+            &service,
+            "life_update_task",
+            json!({
+                "id": task_id,
+                "text": "Pay rent early",
+                "due_date": "2026-12-07",
+                "scheduled_date": "2026-12-04",
+                "priority": "high"
+            }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated["task"]["text"], "Pay rent early");
+        assert_eq!(updated["task"]["due_date"], "2026-12-07");
+        assert_eq!(updated["task"]["scheduled_date"], "2026-12-04");
+        assert_eq!(updated["task"]["priority"], "high");
+
+        let cleared = dispatch_tool(
+            &service,
+            "life_update_task",
+            json!({ "id": task_id, "due_date": null, "priority": "normal" }),
+            &prov,
+        )
+        .await
+        .unwrap();
+        assert!(cleared["task"].get("due_date").is_none());
+        assert!(cleared["task"].get("priority").is_none());
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_update_task",
+                json!({ "id": task_id }),
+                &prov
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            dispatch_tool(
+                &service,
+                "life_update_task",
+                json!({ "id": task_id, "due_date": "not-a-date" }),
+                &prov
+            )
+            .await
+            .is_err()
+        );
 
         let done = dispatch_tool(
             &service,

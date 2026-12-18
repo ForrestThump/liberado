@@ -12,8 +12,8 @@ Bugs and issues that the owner finds in daily use. This file comes before the pa
 
 ## Open
 
-Add edit button to Obsidian task dialogue that is accessible from task view sidebar. Should be able to change task description, due date, etc.
+*(none)*
 
 ## Fixed
 
-*(none)*
+- Add edit button to Obsidian task dialogue that is accessible from task view sidebar. Should be able to change task description, due date, etc. — fixed in [#382](https://github.com/ForrestThump/liberado/pull/382).

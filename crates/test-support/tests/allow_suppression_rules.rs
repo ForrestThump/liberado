@@ -116,6 +116,9 @@ const KNOWN: &[(&str, &str, usize)] = &[
     ),
     ("life-mcp/src/main.rs", "clippy::too_many_arguments", 1),
     ("life/src/events.rs", "clippy::too_many_arguments", 2),
+    // Legacy Markdown task-line helpers stay until the vault-era consolidation removes them.
+    // Create and edit store task rows directly.
+    ("life/src/tasks.rs", "dead_code", 3),
     (
         "main-agent/src/sessions.rs",
         "clippy::too_many_arguments",

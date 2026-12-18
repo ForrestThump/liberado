@@ -1,8 +1,8 @@
 //! Current task rows and their history in `liberado.db`.
 //!
-//! The row is the task. `task_events` records create, complete, snooze, void, and archive.
+//! The row is the task. `task_events` records create, edit, complete, snooze, void, and archive.
 //! A recurring complete leaves the row open and appends a completion event.
-//! An archived row stays in the file. List, complete, snooze, and reopen leave it out.
+//! An archived row stays in the file. List, complete, snooze, reopen, and update leave it out.
 //! Import can insert a row from a note line. It does not change a row that is
 //! already stored, so a later edit of that note is not a second record.
 
@@ -17,6 +17,7 @@ pub const STATUS_OPEN: &str = "open";
 pub const STATUS_DONE: &str = "done";
 pub const STATUS_ARCHIVED: &str = "archived";
 pub const EVENT_CREATE: &str = "create";
+pub const EVENT_EDIT: &str = "edit";
 pub const EVENT_COMPLETE: &str = "complete";
 pub const EVENT_SNOOZE: &str = "snooze";
 pub const EVENT_VOID: &str = "void";
@@ -57,6 +58,18 @@ pub struct TaskWrite {
     pub provenance: String,
     pub legacy_text_key: Option<String>,
     pub has_stable_id: bool,
+}
+
+/// Editable fields for an existing task row.
+///
+/// An outer `None` leaves the stored field as it is. An outer `Some(None)`
+/// clears a date or the priority. An update with every field `None` fails.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskUpdate {
+    pub text: Option<String>,
+    pub due_date: Option<Option<String>>,
+    pub scheduled_date: Option<Option<String>>,
+    pub priority: Option<Option<String>>,
 }
 
 /// One history row.
@@ -230,6 +243,26 @@ impl Outbox {
         Ok(outcome)
     }
 
+    /// Replace editable fields on one task row and append an edit event.
+    ///
+    /// An archived row is left as it is and reported missing.
+    pub fn update_task(
+        &self,
+        id: &str,
+        update: &TaskUpdate,
+        at: UtcStamp,
+        provenance: &str,
+    ) -> Result<()> {
+        let update = validate_update(update)?;
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let row = required_task(&tx, id)?;
+        ensure_active(&row)?;
+        apply_update(&tx, &row, &update, at, provenance)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Set the due date and append a snooze event.
     /// An archived row is left as it is and reported missing.
     pub fn snooze_task(
@@ -315,6 +348,104 @@ fn acceptable(task: &TaskWrite) -> bool {
         && !task.text.trim().is_empty()
         && !task.source_note_path.trim().is_empty()
         && matches!(task.status.as_str(), STATUS_OPEN | STATUS_DONE)
+}
+
+fn validate_update(update: &TaskUpdate) -> Result<TaskUpdate> {
+    if update.text.is_none()
+        && update.due_date.is_none()
+        && update.scheduled_date.is_none()
+        && update.priority.is_none()
+    {
+        return Err(Error::Invalid("no task fields to update".into()));
+    }
+    Ok(TaskUpdate {
+        text: update.text.as_deref().map(validate_task_text).transpose()?,
+        due_date: validate_update_date(update.due_date.as_ref(), "due_date")?,
+        scheduled_date: validate_update_date(update.scheduled_date.as_ref(), "scheduled_date")?,
+        priority: validate_update_priority(update.priority.as_ref())?,
+    })
+}
+
+fn validate_task_text(raw: &str) -> Result<String> {
+    let text = raw.trim();
+    if text.is_empty() || text.contains('\n') || text.contains('\r') {
+        return Err(Error::Invalid(
+            "task text must be one non-empty line".into(),
+        ));
+    }
+    Ok(text.to_string())
+}
+
+fn validate_update_date(
+    field: Option<&Option<String>>,
+    name: &str,
+) -> Result<Option<Option<String>>> {
+    let Some(value) = field else {
+        return Ok(None);
+    };
+    let Some(raw) = value else {
+        return Ok(Some(None));
+    };
+    let date = raw
+        .trim()
+        .parse::<jiff::civil::Date>()
+        .map_err(|_| Error::Invalid(format!("{name} must be YYYY-MM-DD: '{raw}'")))?;
+    Ok(Some(Some(date.to_string())))
+}
+
+fn validate_update_priority(field: Option<&Option<String>>) -> Result<Option<Option<String>>> {
+    let Some(value) = field else {
+        return Ok(None);
+    };
+    let Some(raw) = value else {
+        return Ok(Some(None));
+    };
+    let label = raw.trim().to_ascii_lowercase();
+    match label.as_str() {
+        "" | "normal" => Ok(Some(None)),
+        "highest" | "high" | "medium" | "low" | "lowest" => Ok(Some(Some(label))),
+        _ => Err(Error::Invalid(format!(
+            "unknown task priority '{raw}' (expected highest, high, medium, normal, low, lowest)"
+        ))),
+    }
+}
+
+fn apply_update(
+    conn: &Connection,
+    row: &TaskRecord,
+    update: &TaskUpdate,
+    at: UtcStamp,
+    provenance: &str,
+) -> Result<()> {
+    let text = update.text.as_deref().unwrap_or(&row.text);
+    let due_date = pick(update.due_date.as_ref(), row.due_date.as_deref());
+    let scheduled_date = pick(
+        update.scheduled_date.as_ref(),
+        row.scheduled_date.as_deref(),
+    );
+    let priority = pick(update.priority.as_ref(), row.priority.as_deref());
+    conn.execute(
+        "UPDATE tasks SET text = ?1, due_date = ?2, scheduled_date = ?3, priority = ?4,
+         provenance = ?5, updated_at = ?6 WHERE id = ?7",
+        params![
+            text,
+            due_date,
+            scheduled_date,
+            priority,
+            provenance,
+            stamp(at),
+            row.id
+        ],
+    )?;
+    insert_event(conn, &row.id, EVENT_EDIT, at, due_date, None, provenance)?;
+    Ok(())
+}
+
+fn pick<'a>(field: Option<&'a Option<String>>, kept: Option<&'a str>) -> Option<&'a str> {
+    match field {
+        Some(value) => value.as_deref(),
+        None => kept,
+    }
 }
 
 fn required_task(conn: &Connection, id: &str) -> Result<TaskRecord> {
@@ -823,5 +954,151 @@ mod tests {
         assert_eq!(outbox.list_task_events("lib-archrec1").unwrap().len(), 2);
         assert_eq!(outbox.list_task_events("lib-archdone").unwrap().len(), 3);
         assert!(listed(&outbox, Some(STATUS_DONE)).is_empty());
+    }
+
+    #[test]
+    fn update_changes_given_fields_and_appends_an_edit_event() {
+        let (_dir, outbox) = open_db();
+        let task = sample("lib-edit0001", "Tasks/Inbox.md");
+        assert!(outbox.insert_task(&task, at()).unwrap());
+        let later = UtcStamp::from_civil_utc(2026, 12, 3, 9, 30, 0).unwrap();
+        let update = TaskUpdate {
+            text: Some("Pay the water bill".into()),
+            due_date: Some(Some("2026-12-10".into())),
+            scheduled_date: Some(Some("2026-12-05".into())),
+            priority: Some(None),
+        };
+        outbox
+            .update_task("lib-edit0001", &update, later, "edit-test")
+            .unwrap();
+
+        let row = outbox.get_task("lib-edit0001").unwrap().unwrap();
+        assert_eq!(row.text, "Pay the water bill");
+        assert_eq!(row.due_date.as_deref(), Some("2026-12-10"));
+        assert_eq!(row.scheduled_date.as_deref(), Some("2026-12-05"));
+        assert!(row.priority.is_none());
+        assert_eq!(row.status, STATUS_OPEN);
+        assert_eq!(row.provenance, "edit-test");
+
+        let events = outbox.list_task_events("lib-edit0001").unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].kind, EVENT_EDIT);
+        assert_eq!(events[1].due_date.as_deref(), Some("2026-12-10"));
+        assert_eq!(events[1].provenance, "edit-test");
+        assert!(events[1].done_date.is_none());
+    }
+
+    #[test]
+    fn update_leaves_fields_that_are_not_given_alone() {
+        let (_dir, outbox) = open_db();
+        let mut task = sample("lib-edit0002", "Tasks/Inbox.md");
+        task.scheduled_date = Some("2026-12-04".into());
+        assert!(outbox.insert_task(&task, at()).unwrap());
+        let clear_due = TaskUpdate {
+            due_date: Some(None),
+            ..TaskUpdate::default()
+        };
+        outbox
+            .update_task("lib-edit0002", &clear_due, at(), "test")
+            .unwrap();
+
+        let row = outbox.get_task("lib-edit0002").unwrap().unwrap();
+        assert_eq!(row.text, "Pay water");
+        assert!(row.due_date.is_none());
+        assert_eq!(row.scheduled_date.as_deref(), Some("2026-12-04"));
+        assert_eq!(row.priority.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn update_normalizes_priority_labels() {
+        let (_dir, outbox) = open_db();
+        let task = sample("lib-edit0003", "Tasks/Inbox.md");
+        assert!(outbox.insert_task(&task, at()).unwrap());
+        let upper = TaskUpdate {
+            priority: Some(Some("HIGH".into())),
+            ..TaskUpdate::default()
+        };
+        outbox
+            .update_task("lib-edit0003", &upper, at(), "test")
+            .unwrap();
+        let row = outbox.get_task("lib-edit0003").unwrap().unwrap();
+        assert_eq!(row.priority.as_deref(), Some("high"));
+
+        let normal = TaskUpdate {
+            priority: Some(Some("normal".into())),
+            ..TaskUpdate::default()
+        };
+        outbox
+            .update_task("lib-edit0003", &normal, at(), "test")
+            .unwrap();
+        let row = outbox.get_task("lib-edit0003").unwrap().unwrap();
+        assert!(row.priority.is_none());
+    }
+
+    #[test]
+    fn update_rejects_an_empty_or_invalid_change_and_keeps_the_row() {
+        let (_dir, outbox) = open_db();
+        let task = sample("lib-edit0004", "Tasks/Inbox.md");
+        assert!(outbox.insert_task(&task, at()).unwrap());
+        let bad = [
+            TaskUpdate::default(),
+            TaskUpdate {
+                text: Some("  ".into()),
+                ..TaskUpdate::default()
+            },
+            TaskUpdate {
+                text: Some("one\ntwo".into()),
+                ..TaskUpdate::default()
+            },
+            TaskUpdate {
+                due_date: Some(Some("12/10/2026".into())),
+                ..TaskUpdate::default()
+            },
+            TaskUpdate {
+                scheduled_date: Some(Some("2026-02-30".into())),
+                ..TaskUpdate::default()
+            },
+            TaskUpdate {
+                priority: Some(Some("urgent".into())),
+                ..TaskUpdate::default()
+            },
+        ];
+        for update in bad {
+            assert!(
+                matches!(
+                    outbox.update_task("lib-edit0004", &update, at(), "test"),
+                    Err(Error::Invalid(_))
+                ),
+                "update should fail: {update:?}"
+            );
+        }
+        let row = outbox.get_task("lib-edit0004").unwrap().unwrap();
+        assert_eq!(row.text, "Pay water");
+        assert_eq!(row.priority.as_deref(), Some("high"));
+        assert_eq!(outbox.list_task_events("lib-edit0004").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn update_reports_missing_and_archived_rows_as_not_found() {
+        let (_dir, outbox) = open_db();
+        let task = sample("lib-edit0005", "Tasks/Inbox.md");
+        assert!(outbox.insert_task(&task, at()).unwrap());
+        assert!(outbox.archive_task("lib-edit0005", at(), "test").unwrap());
+        let update = TaskUpdate {
+            text: Some("Changed".into()),
+            ..TaskUpdate::default()
+        };
+        assert!(matches!(
+            outbox.update_task("lib-missing", &update, at(), "test"),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            outbox.update_task("lib-edit0005", &update, at(), "test"),
+            Err(Error::NotFound(_))
+        ));
+        let row = outbox.get_task("lib-edit0005").unwrap().unwrap();
+        assert_eq!(row.text, "Pay water");
+        assert_eq!(row.status, STATUS_ARCHIVED);
+        assert_eq!(outbox.list_task_events("lib-edit0005").unwrap().len(), 2);
     }
 }

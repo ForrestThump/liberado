@@ -69,7 +69,7 @@ pub use life::{
     life_delete_habit_recurrence, life_habit_due, life_habit_history, life_list_events,
     life_list_habits, life_list_reminders, life_list_tasks, life_put_habit_recurrence,
     life_read_daily_note, life_reopen_task, life_set_habit_reminders, life_snooze_reminder,
-    life_snooze_task,
+    life_snooze_task, life_update_task,
 };
 pub use life_mcp_http::{life_mcp_delete, life_mcp_get, life_mcp_post};
 pub use outbox_action::outbox_action_with_state;

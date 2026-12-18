@@ -19,13 +19,16 @@ import {
   type HabitRow,
   type RecurrenceUnit,
   type Weekday,
+  TASK_PRIORITIES,
   type TaskCompletion,
+  type TaskEdit,
   type TaskReopen,
   type TaskRow,
   type TaskWrite,
   apiBaseUrl,
   applyTaskCompletion,
   applyTaskReopen,
+  applyTaskUpdate,
   cellsFor,
   collectTaskPages,
   completeTaskUrl,
@@ -59,9 +62,13 @@ import {
   statusColorKey,
   statusOptions,
   taskCheckboxState,
+  taskEditIssue,
   taskPageFromApi,
+  taskUpdateBody,
+  taskUpdateUrl,
   taskWriteUrl,
   tasksUrl,
+  updateTaskFromApi,
   useCompactLayout,
   visibleTasks,
 } from "./view-model";
@@ -387,8 +394,17 @@ class LifeTasksView extends ItemView {
       this.addTaskCheckbox(checkCell, task);
       const cells = cellsFor(task);
       cells.forEach((value, index) => {
-        const td = tr.createEl("td", { text: value });
-        if (COLUMN_LABELS[index] === "text") td.addClass("col-text");
+        const td = tr.createEl("td");
+        if (COLUMN_LABELS[index] === "text") {
+          td.addClass("col-text");
+          const open = td.createEl("button", { cls: "liberado-life-task-open", text: value });
+          open.type = "button";
+          open.addEventListener("click", () => {
+            this.openTaskDialog(task);
+          });
+        } else {
+          td.setText(value);
+        }
       });
     }
   }
@@ -407,9 +423,18 @@ class LifeTasksView extends ItemView {
       mark.setAttr("aria-hidden", "true");
       button.createSpan({ cls: "liberado-life-compact-text", text: task.text });
       button.addEventListener("click", () => {
-        new TaskDetailModal(this.app, task, (id, write) => this.postTaskWrite(id, write)).open();
+        this.openTaskDialog(task);
       });
     }
+  }
+
+  private openTaskDialog(task: TaskRow): void {
+    new TaskDetailModal(
+      this.app,
+      task,
+      (id, write) => this.postTaskWrite(id, write),
+      (id, edit) => this.patchTask(id, edit),
+    ).open();
   }
 
   private addTaskCheckbox(parent: HTMLElement, task: TaskRow): void {
@@ -513,6 +538,42 @@ class LifeTasksView extends ItemView {
       this.syncStatusOptions();
       this.paintRows();
     }
+  }
+
+  private async patchTask(id: string, edit: TaskEdit): Promise<TaskRow> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
+    const token = this.plugin.settings.apiToken.trim();
+    if (!token) throw new LifeRequestError("missing-token");
+    const url = taskUpdateUrl(base, id);
+    if (!url) throw new LifeRequestError("bad-id");
+    const body = taskUpdateBody(edit);
+    if (!body) throw new LifeRequestError("bad-edit");
+    const response = await withTimeout(
+      requestUrl({
+        url,
+        method: "PATCH",
+        throw: false,
+        contentType: "application/json",
+        body,
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      LIST_TIMEOUT_MS,
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw new LifeRequestError("http", response.status, errorDetail(response.json));
+    }
+    let saved: TaskRow;
+    try {
+      saved = updateTaskFromApi(response.json, id);
+    } catch {
+      throw new LifeRequestError("bad-response");
+    }
+    this.tasks = applyTaskUpdate(this.tasks, saved);
+    this.message = "";
+    this.syncStatusOptions();
+    this.paintRows();
+    return saved;
   }
 
   private async postTaskWrite(id: string, write: TaskWrite): Promise<void> {
@@ -1362,25 +1423,68 @@ class HabitDetailModal extends Modal {
 }
 
 class TaskDetailModal extends Modal {
-  private readonly task: TaskRow;
+  private task: TaskRow;
   private readonly onWrite: (id: string, write: TaskWrite) => Promise<void>;
+  private readonly onUpdate: (id: string, edit: TaskEdit) => Promise<TaskRow>;
   private action: TaskWrite | null = null;
   private idleLabel = "";
   private doneButton: HTMLButtonElement | null = null;
   private archiveButton: HTMLButtonElement | null = null;
+  private editButton: HTMLButtonElement | null = null;
+  private saveButton: HTMLButtonElement | null = null;
+  private cancelButton: HTMLButtonElement | null = null;
+  private textInput: HTMLInputElement | null = null;
+  private dueInput: HTMLInputElement | null = null;
+  private scheduledInput: HTMLInputElement | null = null;
+  private prioritySelect: HTMLSelectElement | null = null;
   private errorEl: HTMLElement | null = null;
+  private savedMessage = "";
   private busy = false;
 
-  constructor(app: App, task: TaskRow, onWrite: (id: string, write: TaskWrite) => Promise<void>) {
+  constructor(
+    app: App,
+    task: TaskRow,
+    onWrite: (id: string, write: TaskWrite) => Promise<void>,
+    onUpdate: (id: string, edit: TaskEdit) => Promise<TaskRow>,
+  ) {
     super(app);
     this.task = task;
     this.onWrite = onWrite;
+    this.onUpdate = onUpdate;
   }
 
   onOpen(): void {
+    this.contentEl.addClass("liberado-life-detail");
+    this.renderDetail();
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+    this.clearControls();
+  }
+
+  private clearControls(): void {
+    this.doneButton = null;
+    this.archiveButton = null;
+    this.editButton = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.textInput = null;
+    this.dueInput = null;
+    this.scheduledInput = null;
+    this.prioritySelect = null;
+    this.errorEl = null;
+  }
+
+  private renderDetail(): void {
     const { contentEl } = this;
-    contentEl.addClass("liberado-life-detail");
+    contentEl.empty();
+    this.clearControls();
+    this.busy = false;
     contentEl.createEl("h2", { text: this.task.text || "Task" });
+    if (this.savedMessage) {
+      contentEl.createDiv({ cls: "liberado-life-detail-status", text: this.savedMessage });
+    }
     const fields = contentEl.createEl("dl");
     for (const field of detailFields(this.task)) {
       fields.createEl("dt", { text: field.label });
@@ -1388,31 +1492,125 @@ class TaskDetailModal extends Modal {
       fields.createEl("dd", { text: shown });
     }
     const action = dialogAction(this.task.status);
-    if (!action) return;
     this.action = action;
-    this.idleLabel = dialogActionLabel(action);
+    this.idleLabel = action ? dialogActionLabel(action) : "";
     const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
     const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
-    this.doneButton = buttons.createEl("button", { text: this.idleLabel, cls: "mod-cta" });
-    this.doneButton.type = "button";
-    this.doneButton.addEventListener("click", () => {
-      void this.saveWrite(action);
+    this.editButton = buttons.createEl("button", { text: "Edit" });
+    this.editButton.type = "button";
+    this.editButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.renderEdit();
     });
-    if (showArchive(this.task.status)) {
-      this.archiveButton = buttons.createEl("button", { text: "Archive" });
-      this.archiveButton.type = "button";
-      this.archiveButton.addEventListener("click", () => {
-        void this.saveWrite("archive");
+    if (action) {
+      this.doneButton = buttons.createEl("button", { text: this.idleLabel, cls: "mod-cta" });
+      this.doneButton.type = "button";
+      this.doneButton.addEventListener("click", () => {
+        void this.saveWrite(action);
       });
+      if (showArchive(this.task.status)) {
+        this.archiveButton = buttons.createEl("button", { text: "Archive" });
+        this.archiveButton.type = "button";
+        this.archiveButton.addEventListener("click", () => {
+          void this.saveWrite("archive");
+        });
+      }
     }
     this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
   }
 
-  onClose(): void {
-    this.contentEl.empty();
-    this.doneButton = null;
-    this.archiveButton = null;
-    this.errorEl = null;
+  private renderEdit(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.clearControls();
+    this.savedMessage = "";
+    contentEl.createEl("h2", { text: "Edit task" });
+    const form = contentEl.createDiv({ cls: "liberado-life-detail-form" });
+    this.textInput = this.addField(form, "Text", "text");
+    this.textInput.value = this.task.text;
+    this.dueInput = this.addField(form, "Due", "date");
+    this.dueInput.value = this.task.due;
+    this.scheduledInput = this.addField(form, "Scheduled", "date");
+    this.scheduledInput.value = this.task.scheduled;
+    const priorityRow = form.createEl("label");
+    priorityRow.createSpan({ text: "Priority" });
+    this.prioritySelect = priorityRow.createEl("select");
+    const priorityOptions = ["", ...TASK_PRIORITIES];
+    for (const priority of priorityOptions) {
+      const option = this.prioritySelect.createEl("option", {
+        text: priority === "" ? "None" : priority,
+      });
+      option.value = priority;
+    }
+    const current = this.task.priority.trim().toLowerCase();
+    this.prioritySelect.value = (TASK_PRIORITIES as readonly string[]).includes(current)
+      ? current
+      : "";
+    const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
+    const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
+    this.saveButton = buttons.createEl("button", { text: "Save", cls: "mod-cta" });
+    this.saveButton.type = "button";
+    this.saveButton.addEventListener("click", () => {
+      void this.saveEdit();
+    });
+    this.cancelButton = buttons.createEl("button", { text: "Cancel" });
+    this.cancelButton.type = "button";
+    this.cancelButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.renderDetail();
+    });
+    this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
+  }
+
+  private addField(parent: HTMLElement, label: string, type: string): HTMLInputElement {
+    const row = parent.createEl("label");
+    row.createSpan({ text: label });
+    return row.createEl("input", { type });
+  }
+
+  private async saveEdit(): Promise<void> {
+    if (this.busy) return;
+    const edit: TaskEdit = {
+      text: this.textInput?.value ?? "",
+      due: this.dueInput?.value ?? "",
+      scheduled: this.scheduledInput?.value ?? "",
+      priority: this.prioritySelect?.value ?? "",
+    };
+    const issue = taskEditIssue(edit);
+    if (issue === "text") {
+      this.errorEl?.setText("Enter a task description.");
+      return;
+    }
+    if (issue === "date") {
+      this.errorEl?.setText("Enter dates as YYYY-MM-DD.");
+      return;
+    }
+    if (issue === "priority") {
+      this.errorEl?.setText("Choose a listed priority.");
+      return;
+    }
+    this.busy = true;
+    if (this.saveButton) {
+      this.saveButton.disabled = true;
+      this.saveButton.setText("Saving…");
+    }
+    if (this.cancelButton) this.cancelButton.disabled = true;
+    this.errorEl?.setText("");
+    try {
+      const saved = await this.onUpdate(this.task.id, edit);
+      this.task = saved;
+      this.busy = false;
+      this.savedMessage = "Saved.";
+      this.renderDetail();
+    } catch (error) {
+      this.busy = false;
+      if (this.saveButton) {
+        this.saveButton.disabled = false;
+        this.saveButton.setText("Save");
+      }
+      if (this.cancelButton) this.cancelButton.disabled = false;
+      this.errorEl?.setText(dialogErrorText(error));
+    }
   }
 
   private async saveWrite(write: TaskWrite): Promise<void> {
@@ -1422,6 +1620,7 @@ class TaskDetailModal extends Modal {
     clicked?.setText("Saving…");
     if (this.doneButton) this.doneButton.disabled = true;
     if (this.archiveButton) this.archiveButton.disabled = true;
+    if (this.editButton) this.editButton.disabled = true;
     this.errorEl?.setText("");
     try {
       await this.onWrite(this.task.id, write);
@@ -1432,18 +1631,33 @@ class TaskDetailModal extends Modal {
       this.archiveButton?.setText("Archive");
       if (this.doneButton) this.doneButton.disabled = false;
       if (this.archiveButton) this.archiveButton.disabled = false;
+      if (this.editButton) this.editButton.disabled = false;
       this.errorEl?.setText(dialogErrorText(error));
     }
   }
 }
 
 class LifeRequestError extends Error {
-  readonly kind: "missing-token" | "bad-id" | "http" | "missing-route" | "bad-base-url" | "bad-response";
+  readonly kind:
+    | "missing-token"
+    | "bad-id"
+    | "bad-edit"
+    | "http"
+    | "missing-route"
+    | "bad-base-url"
+    | "bad-response";
   readonly status?: number;
   readonly detail?: string;
 
   constructor(
-    kind: "missing-token" | "bad-id" | "http" | "missing-route" | "bad-base-url" | "bad-response",
+    kind:
+      | "missing-token"
+      | "bad-id"
+      | "bad-edit"
+      | "http"
+      | "missing-route"
+      | "bad-base-url"
+      | "bad-response",
     status?: number,
     detail?: string,
   ) {
@@ -1509,11 +1723,19 @@ function dialogErrorText(error: unknown): string {
       return "Add an API token in plugin settings, then open this view again.";
     }
     if (error.kind === "bad-id") return "This task has no usable id.";
+    if (error.kind === "bad-edit") {
+      return "Enter a task description, valid dates, and a priority.";
+    }
     if (error.kind === "bad-base-url") {
       return "Set a valid daemon base URL in plugin settings.";
     }
     if (error.kind === "bad-response") {
       return "The life API returned an unexpected response.";
+    }
+    if (error.kind === "http" && error.detail) {
+      return error.status === undefined
+        ? error.detail
+        : `The life API returned HTTP ${error.status}. ${error.detail}`;
     }
   }
   const status = error instanceof LifeRequestError ? error.status : httpStatus(error);

@@ -17,7 +17,7 @@ use liberado_life::{
     CompleteTaskRequest, CreateEventRequest, CreateReminderRequest, CreateTaskRequest,
     HabitDueQuery, HabitHistoryQuery, LifeError, LifeService, ListEventsQuery, ListRemindersQuery,
     ListTasksQuery, ReopenTaskRequest, SetHabitRemindersRequest, SnoozeReminderRequest,
-    SnoozeTaskRequest,
+    SnoozeTaskRequest, UpdateTaskRequest,
 };
 use liberado_outbox::{HabitRecurrence, parse_habit_recurrence};
 use serde::Deserialize;
@@ -173,6 +173,25 @@ pub async fn life_snooze_task(
     let prov = provenance_for_principal(who);
     tracing::info!(caller = principal_label(who), task_id = %id, "life_snooze_task");
     match life.snooze_task(&id, &req, &prov).await {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(err) => life_err_response(err),
+    }
+}
+
+pub async fn life_update_task(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    principal: Option<Extension<Principal>>,
+    Json(req): Json<UpdateTaskRequest>,
+) -> Response {
+    let life = match require_life(&state) {
+        Ok(l) => l,
+        Err(err) => return life_err_response(err),
+    };
+    let who = principal.as_ref().map(|e| &e.0);
+    let prov = provenance_for_principal(who);
+    tracing::info!(caller = principal_label(who), task_id = %id, "life_update_task");
+    match life.update_task(&id, &req, &prov).await {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => life_err_response(err),
     }

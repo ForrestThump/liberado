@@ -9,9 +9,10 @@ use liberado_life::{
     AppendDailyNoteRequest, ArchiveTaskRequest, CheckinHabitRequest, CompleteTaskRequest,
     CreateEventRequest, CreateReminderRequest, CreateTaskRequest, HabitHistoryQuery, LifeError,
     LifeService, ListEventsQuery, ListRemindersQuery, ListTasksQuery, ReopenTaskRequest,
-    SnoozeReminderRequest, SnoozeTaskRequest, dispatch_tool, store::CasDecision, tool_schemas,
+    SnoozeReminderRequest, SnoozeTaskRequest, UpdateTaskRequest, dispatch_tool, store::CasDecision,
+    tool_schemas,
 };
-use liberado_outbox::{EVENT_COMPLETE, EVENT_CREATE, Outbox};
+use liberado_outbox::{EVENT_COMPLETE, EVENT_CREATE, EVENT_EDIT, Outbox};
 use liberado_vault::Vault;
 use serde_json::json;
 use tempfile::TempDir;
@@ -153,6 +154,212 @@ async fn tasks_stable_ids_survive_edits_above_and_support_snooze_and_complete() 
     let stored = reopened.get_task(&task_id).unwrap().unwrap();
     assert_eq!(stored.status, "done");
     assert_eq!(stored.text, "Pay water bill");
+}
+
+#[tokio::test]
+async fn create_task_stores_markdown_markers_whole_and_fields_without_a_note() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+    for (key, text) in [
+        ("hash", "Email Sam #2 about the deck"),
+        ("due", "Book room 📅 tomorrow at noon"),
+        ("block", "Review the outline ^revised"),
+        ("repeat", "Plan the rewrite 🔁 notes"),
+    ] {
+        let created = svc
+            .create_task(
+                &CreateTaskRequest {
+                    text: text.into(),
+                    due_date: Some("2026-12-10".into()),
+                    scheduled_date: Some("2026-12-03".into()),
+                    priority: Some("HIGH".into()),
+                    note_path: None,
+                    idempotency_key: Some(key.into()),
+                },
+                &prov,
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.task.text, text);
+        assert_eq!(created.task.due_date.as_deref(), Some("2026-12-10"));
+        assert_eq!(created.task.scheduled_date.as_deref(), Some("2026-12-03"));
+        assert_eq!(created.task.priority.as_deref(), Some("high"));
+        assert_eq!(created.task.status, "open");
+        assert!(created.task.has_stable_id);
+    }
+    assert!(!dir.path().join("vault/Tasks/Inbox.md").exists());
+}
+
+#[tokio::test]
+async fn update_task_changes_fields_clears_them_and_records_provenance() {
+    let (dir, svc) = setup().await;
+    let prov = WriteProvenance::agent("life-mcp", "grok-bot");
+    let created = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Draft report".into(),
+                due_date: Some("2026-12-01".into()),
+                scheduled_date: Some("2026-11-30".into()),
+                priority: Some("high".into()),
+                note_path: None,
+                idempotency_key: Some("draft-report".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    let id = created.task.id.clone();
+    let inbox = dir.path().join("vault/Tasks/Inbox.md");
+
+    let updated = svc
+        .update_task(
+            &id,
+            &UpdateTaskRequest {
+                text: Some("  Draft final report  ".into()),
+                due_date: Some(Some("2026-12-08".into())),
+                scheduled_date: Some(Some("2026-12-02".into())),
+                priority: Some(Some("medium".into())),
+                note_path: None,
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.task.text, "Draft final report");
+    assert_eq!(updated.task.due_date.as_deref(), Some("2026-12-08"));
+    assert_eq!(updated.task.scheduled_date.as_deref(), Some("2026-12-02"));
+    assert_eq!(updated.task.priority.as_deref(), Some("medium"));
+    assert!(!inbox.exists(), "update does not write the inbox note");
+
+    let cleared = svc
+        .update_task(
+            &id,
+            &UpdateTaskRequest {
+                due_date: Some(None),
+                scheduled_date: Some(Some("   ".into())),
+                priority: Some(Some("normal".into())),
+                ..UpdateTaskRequest::default()
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.task.text, "Draft final report");
+    assert!(cleared.task.due_date.is_none());
+    assert!(cleared.task.scheduled_date.is_none());
+    assert!(cleared.task.priority.is_none());
+
+    let untouched = svc
+        .update_task(
+            &id,
+            &UpdateTaskRequest {
+                text: Some("Only text".into()),
+                ..UpdateTaskRequest::default()
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    assert_eq!(untouched.task.text, "Only text");
+    assert!(untouched.task.due_date.is_none());
+    assert!(untouched.task.scheduled_date.is_none());
+    assert!(untouched.task.priority.is_none());
+
+    let outbox = Outbox::open(&dir.path().join("liberado.db")).unwrap();
+    let events = outbox.list_task_events(&id).unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        vec![EVENT_CREATE, EVENT_EDIT, EVENT_EDIT, EVENT_EDIT]
+    );
+    let last = events.last().unwrap();
+    assert!(last.provenance.contains("life-mcp"));
+    assert!(last.provenance.contains("grok-bot"));
+    assert!(last.due_date.is_none());
+    let row = outbox.get_task(&id).unwrap().unwrap();
+    assert_eq!(row.text, "Only text");
+    assert!(row.provenance.contains("grok-bot"));
+}
+
+#[tokio::test]
+async fn update_task_validates_requests_and_hides_missing_or_archived_rows() {
+    let (_dir, svc) = setup().await;
+    let prov = WriteProvenance::human();
+    let created = svc
+        .create_task(
+            &CreateTaskRequest {
+                text: "Trim the hedge".into(),
+                due_date: None,
+                scheduled_date: None,
+                priority: None,
+                note_path: Some("Projects/Garden.md".into()),
+                idempotency_key: Some("hedge".into()),
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
+    let id = created.task.id.clone();
+
+    for req in [
+        UpdateTaskRequest::default(),
+        UpdateTaskRequest {
+            text: Some("   ".into()),
+            ..UpdateTaskRequest::default()
+        },
+        UpdateTaskRequest {
+            due_date: Some(Some("2026-13-01".into())),
+            ..UpdateTaskRequest::default()
+        },
+        UpdateTaskRequest {
+            priority: Some(Some("urgent".into())),
+            ..UpdateTaskRequest::default()
+        },
+    ] {
+        let err = svc.update_task(&id, &req, &prov).await.unwrap_err();
+        assert!(matches!(err, LifeError::BadRequest(_)));
+    }
+    let missing = svc
+        .update_task(
+            "lib-missing99",
+            &UpdateTaskRequest {
+                text: Some("Changed".into()),
+                ..UpdateTaskRequest::default()
+            },
+            &prov,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, LifeError::NotFound(_)));
+    let wrong_note = svc
+        .update_task(
+            &id,
+            &UpdateTaskRequest {
+                text: Some("Changed".into()),
+                note_path: Some("Notes/Other.md".into()),
+                ..UpdateTaskRequest::default()
+            },
+            &prov,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong_note, LifeError::NotFound(_)));
+
+    svc.archive_task(&id, &ArchiveTaskRequest::default(), &prov)
+        .await
+        .unwrap();
+    let archived = svc
+        .update_task(
+            &id,
+            &UpdateTaskRequest {
+                text: Some("Changed".into()),
+                ..UpdateTaskRequest::default()
+            },
+            &prov,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(archived, LifeError::NotFound(_)));
 }
 
 #[tokio::test]
@@ -782,7 +989,7 @@ async fn parallel_same_note_writes_and_external_cas_conflict_never_lose_data() {
 #[tokio::test]
 async fn mcp_dispatch_exposes_all_20_tools_and_executes_round_trip() {
     let (_dir, svc) = setup().await;
-    assert_eq!(tool_schemas().len(), 21);
+    assert_eq!(tool_schemas().len(), 22);
 
     let prov = WriteProvenance::agent("life-mcp", "grok-bot");
     let out = dispatch_tool(

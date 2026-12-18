@@ -3,7 +3,7 @@
 //! Life domain service shared by `/api/life/*`, the Streamable HTTP `/mcp/life`
 //! endpoint, and the `liberado-life-mcp` stdio bridge.
 //!
-//! Tasks and habits are rows in `liberado.db`. Task list, create, complete,
+//! Tasks and habits are rows in `liberado.db`. Task list, create, edit, complete,
 //! reopen, snooze, and archive write that file and do not rewrite a note. Habit
 //! list, check-in, streak, history, archive, reminder times, recurrence, and due
 //! days read and write that same file. A habit completion is its own row. The habits note is left
@@ -47,5 +47,6 @@ pub use task_import::TaskImportReport;
 pub use tasks::{
     ArchiveTaskRequest, ArchiveTaskResponse, CompleteTaskRequest, CompleteTaskResponse,
     CreateTaskRequest, CreateTaskResponse, LifeTask, ListTasksQuery, ReopenTaskRequest,
-    ReopenTaskResponse, SnoozeTaskRequest, SnoozeTaskResponse,
+    ReopenTaskResponse, SnoozeTaskRequest, SnoozeTaskResponse, UpdateTaskRequest,
+    UpdateTaskResponse,
 };

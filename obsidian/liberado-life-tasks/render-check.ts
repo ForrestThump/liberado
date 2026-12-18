@@ -5,6 +5,7 @@ import {
   apiBaseUrl,
   applyTaskCompletion,
   applyTaskReopen,
+  applyTaskUpdate,
   cellsFor,
   completeTaskUrl,
   completionFromApi,
@@ -17,8 +18,12 @@ import {
   reopenTaskUrl,
   statusColorKey,
   taskCheckboxState,
+  taskEditIssue,
   taskPageFromApi,
+  taskUpdateBody,
+  taskUpdateUrl,
   tasksUrl,
+  updateTaskFromApi,
   habitArchiveBody,
   habitArchiveUrl,
   habitCheckinBody,
@@ -54,6 +59,7 @@ const fixtures = [
     note_path: "notes/a.md",
     due_date: "2026-12-02",
     scheduled_date: "2026-12-05",
+    priority: "high",
     recurring: false,
   },
   {
@@ -133,12 +139,13 @@ check("status-color-other", statusColorKey("later") === "other");
 const detail = detailFields(tasks[0]);
 check(
   "detail-labels",
-  detail.map((field) => field.label).join(",") === "id,status,due,scheduled,done",
+  detail.map((field) => field.label).join(",") === "id,status,due,scheduled,done,priority",
 );
-check("detail-count", detail.length === 5);
+check("detail-count", detail.length === 6);
 check("detail-due", detail[2]?.value === "2026-12-02");
 check("detail-scheduled", detail[3]?.value === "2026-12-05");
 check("detail-done", detail[4]?.value === "");
+check("detail-priority", detail[5]?.value === "high");
 check("detail-empty-date", detailFields(tasks[2])[3]?.value === "");
 const origin = DEFAULT_BASE_URL;
 check("default-base-url", origin === "http://127.0.0.1:4201");
@@ -213,8 +220,8 @@ check("completion-date", completion.doneDate === "2026-12-15");
 check("completion-flags", !completion.alreadyCompleted && !completion.recurring);
 const completed = applyTaskCompletion(
   [
-    { id: "a", text: "one", status: "open", due: "", scheduled: "", done: "" },
-    { id: "b", text: "two", status: "open", due: "", scheduled: "", done: "" },
+    { id: "a", text: "one", status: "open", due: "", scheduled: "", done: "", priority: "" },
+    { id: "b", text: "two", status: "open", due: "", scheduled: "", done: "", priority: "" },
   ],
   completion,
 );
@@ -252,6 +259,59 @@ check(
 );
 check("reopen-source-unchanged", tasks[1]?.status === "done");
 check("reopen-other-untouched", reopenedTasks[0]?.status === "open");
+check("update-url", taskUpdateUrl(origin, "lib-1") === `${origin}/api/life/tasks/lib-1`);
+check("update-url-trim", taskUpdateUrl(`${origin}/`, " a ") === `${origin}/api/life/tasks/a`);
+check("update-url-slash", taskUpdateUrl(origin, "a/b") === null);
+check("update-url-empty", taskUpdateUrl(origin, "  ") === null);
+check(
+  "update-body",
+  taskUpdateBody({ text: "Pay water", due: "2026-12-09", scheduled: "", priority: "high" }) ===
+    '{"text":"Pay water","due_date":"2026-12-09","scheduled_date":null,"priority":"high"}',
+);
+check(
+  "update-body-clear",
+  taskUpdateBody({ text: "Pay water", due: "", scheduled: "", priority: "normal" }) ===
+    '{"text":"Pay water","due_date":null,"scheduled_date":null,"priority":null}',
+);
+check(
+  "update-body-empty-text",
+  taskUpdateBody({ text: "  ", due: "", scheduled: "", priority: "" }) === null,
+);
+check(
+  "update-issue-text",
+  taskEditIssue({ text: " ", due: "", scheduled: "", priority: "" }) === "text",
+);
+check(
+  "update-body-bad-date",
+  taskUpdateBody({ text: "x", due: "soon", scheduled: "", priority: "" }) === null,
+);
+check(
+  "update-issue-priority",
+  taskEditIssue({ text: "x", due: "", scheduled: "", priority: "urgent" }) === "priority",
+);
+const edited = updateTaskFromApi(
+  {
+    task: {
+      id: "a",
+      text: "alpha",
+      status: "open",
+      due_date: "2026-12-09",
+      priority: "high",
+    },
+  },
+  "a",
+);
+check("update-parse", edited.due === "2026-12-09" && edited.priority === "high");
+let editMismatch = false;
+try {
+  updateTaskFromApi({ task: { id: "b", text: "x", status: "open" } }, "a");
+} catch {
+  editMismatch = true;
+}
+check("update-parse-mismatch", editMismatch);
+const editedTasks = applyTaskUpdate(tasks, edited);
+check("update-applied", editedTasks[0]?.due === "2026-12-09" && editedTasks[0]?.priority === "high");
+check("update-source-unchanged", tasks[0]?.due === "2026-12-02");
 const habits = habitsFromApi([
   {
     habit: "bravo",

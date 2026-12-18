@@ -267,6 +267,10 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::get(api::life_list_tasks).post(api::life_create_task),
         )
         .route(
+            "/api/life/tasks/{id}",
+            axum::routing::patch(api::life_update_task),
+        )
+        .route(
             "/api/life/tasks/{id}/complete",
             axum::routing::post(api::life_complete_task),
         )
