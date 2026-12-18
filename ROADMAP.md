@@ -68,7 +68,7 @@ proposal until a human approves it.
 | `review-proof` | No repository review is proven | old roadmap 19 | One clean review comment and one blocker comment land, a restart creates no duplicate, and a new commit does not run until that commit is armed | 60 | open |
 | `acp` | No editor embed | Grok Build; owner, 2026-12-13 | An editor drives a session through the agent client protocol | 62 | open |
 | `harness-baseline` | No saved cross-harness baseline | old roadmap 20 | The same task can be compared again from the saved refs and logs | 65 | open |
-| `agent-identity` | A rename loses the agent's identity | old roadmap 6 | A rename keeps the workspace, the Matrix conversation, and the id | 68 | open |
+| `agent-identity` | A rename loses the agent's identity | old roadmap 6 | A rename keeps the workspace and the id | 68 | open |
 | `phone-nodes` | The phone is not a node | OpenClaw; owner, 2026-12-13 | A paired phone gives the agent camera, screen, or voice on request | 70 | open |
 | `chat-cost` | The same chat costs more than it should | old roadmap 16 | A fixed set of 20 chat tasks uses at least 40 percent fewer tokens, and the pass rate stays the same | 80 | open |
 | `bot-market` | No catalog of prebuilt agents | Grok Bot; owner, 2026-12-13 | A person picks a prebuilt agent and it runs | 90 | open |
