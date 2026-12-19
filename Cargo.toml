@@ -7,10 +7,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Default product workspace. Excludes the frozen coding pack, dev sidecars
-# (sysmap, free-proxy), and WASM-only webui so day-to-day builds, tests, and
-# per-PR CI skip ~100k lines of non-life-substrate crates. Every member stays
-# in the workspace and lockfile (`--workspace` or `-p <crate>` still builds it).
+# Default product workspace. Excludes the frozen coding pack, the dev sysmap
+# sidecar, and WASM-only webui so day-to-day builds, tests, and per-PR CI skip
+# ~100k lines of non-life-substrate crates. provider-free-proxy stays included
+# because bootstrap now links its in-process FreeRouterProvider. Every member
+# stays in the workspace and lockfile (`--workspace` or `-p <crate>` builds it).
 default-members = [
     "crates/agent-workspace",
     "crates/bootstrap",
@@ -46,6 +47,7 @@ default-members = [
     "crates/orchestrator",
     "crates/outbox",
     "crates/provider",
+    "crates/provider-free-proxy",
     "crates/provider-openai-compat",
     "crates/scratchpad",
     "crates/server",
@@ -143,6 +145,7 @@ liberado-config-loader = { path = "crates/config-loader" }
 liberado-conversation-store = { path = "crates/conversation-store" }
 liberado-provider = { path = "crates/provider" }
 liberado-provider-openai-compat = { path = "crates/provider-openai-compat" }
+liberado-provider-free-proxy = { path = "crates/provider-free-proxy" }
 liberado-vault = { path = "crates/vault" }
 liberado-life = { path = "crates/life" }
 liberado-dispatcher = { path = "crates/dispatcher" }

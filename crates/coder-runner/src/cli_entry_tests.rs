@@ -80,6 +80,40 @@ async fn run_request_surfaces_read_failures_before_any_backend_work() {
 }
 
 #[tokio::test]
+async fn run_headless_with_a_config_profile_checks_the_profile_key_not_the_direct_gate() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("topology.toml"),
+        r#"
+vault_path = "/tmp/vault"
+provider = "testprov"
+
+[[providers]]
+name = "testprov"
+base_url = "http://127.0.0.1:9"
+default_model = "m1"
+api_key_env = "LIBERADO_TEST_NO_SUCH_PROFILE_KEY"
+"#,
+    )
+    .unwrap();
+    let args = HeadlessArgs {
+        prompt: "do a thing".into(),
+        workspace: std::env::temp_dir(),
+        model: None,
+        max_turns: None,
+        config_dir: Some(dir.path().to_path_buf()),
+        api_key_env: Some("LIBERADO_TEST_NO_SUCH_DIRECT_KEY".into()),
+        base_url: None,
+        session_id: None,
+    };
+    let err = run_headless(args)
+        .await
+        .expect_err("the profile's own key env is missing");
+    assert!(err.contains("LIBERADO_TEST_NO_SUCH_PROFILE_KEY"), "{err}");
+    assert!(!err.contains("LIBERADO_TEST_NO_SUCH_DIRECT_KEY"), "{err}");
+}
+
+#[tokio::test]
 async fn run_headless_demands_the_api_key_env_before_touching_the_workspace() {
     let args = HeadlessArgs {
         prompt: "do a thing".into(),

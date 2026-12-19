@@ -287,6 +287,21 @@ pub fn any_listed_key_set(lookup: impl Fn(&str) -> Option<String>) -> bool {
         .any(|s| nonempty(lookup(s.api_key_env).as_deref()))
 }
 
+/// Whether at least one provider key is configured that is actually safe to call at $0.
+///
+/// Mirrors the adapter filter in [`configured_upstreams`] without building any clients: a key
+/// must be non-empty, any required account id must be set, and quota-then-pay vendors are
+/// excluded because their remaining quota is unknown.
+pub fn has_usable_upstream(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    SPECS.iter().any(|spec| {
+        nonempty(lookup(spec.api_key_env).as_deref())
+            && spec.billing != BillingKind::QuotaThenPay
+            && spec
+                .account_id_env
+                .is_none_or(|extra| nonempty(lookup(extra).as_deref()))
+    })
+}
+
 /// Build adapters for every provider whose key is set and that is safe to call at $0.
 ///
 /// Cloudflare is recognized (and skipped when the account id is missing) but omitted from

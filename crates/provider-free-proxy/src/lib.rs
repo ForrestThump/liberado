@@ -7,28 +7,27 @@
 //! a request to a paid model, a paid-after-quota SKU, or an endpoint that starts billing when
 //! a token cap is exceeded.
 //!
-//! ## Why a proxy, not another `Provider` impl
+//! ## In-process provider + optional proxy binary
 //!
-//! Every consumer of inference in Liberado (the daemon's role providers, the coding pack's
-//! `ProfileProviderFactory`, `coder-runner`'s direct mode, the ACP bridge) already knows how to
-//! talk to an OpenAI-compatible `[[providers]]` profile. A proxy that *speaks that wire format*
-//! therefore becomes available everywhere by adding one TOML entry — no changes to bootstrap,
-//! config-loader, coder-runner or acp-bridge:
+//! [`FreeRouterProvider`] exposes this routing core as a `liberado_provider::Provider` for
+//! every config-driven composition root (`bootstrap`, `coder-runner`, `acp-bridge`, daemon role
+//! providers) through a `[[providers]]` entry with `kind = "free-router"` — no sidecar process,
+//! no loopback HTTP hop, and no `base_url`/`api_key_env`:
 //!
 //! ```toml
 //! [[providers]]
 //! name = "free-coding"
-//! base_url = "http://127.0.0.1:8788/v1"
-//! default_model = "auto"             # the proxy resolves "auto" to the best-ranked free model
-//! api_key_env = "LIBERADO_FREE_PROXY_PLACEHOLDER"
+//! kind = "free-router"
+//! default_model = "auto"             # resolves "auto" to the best-ranked free model
 //! ```
 //!
-//! The proxy ignores the caller's key. It boots when **at least one** provider env key below
-//! is set, and it never requires OpenRouter specifically.
+//! `kind` dispatch lives in bootstrap (and the two factories that build profiles directly), so
+//! no composition root silently treats a free-router profile as an OpenAI-compatible host. The
+//! `liberado-free-proxy` binary remains available as an optional OpenAI-compatible HTTP sidecar
+//! for external callers. Both share the same [`ProxyService`] routing/failover core.
 //!
-//! An in-process `Provider` implementation would have been bypassed by at least one composition
-//! root (`acp-bridge` rebuilds an `OpenAiCompatibleProvider` straight from the profile), silently
-//! running paid models on that path. A network seam cannot be bypassed by half the system.
+//! The router ignores any caller API key. It boots when **at least one** provider env key below
+//! is set, and it never requires OpenRouter specifically.
 //!
 //! ## Model selection
 //!
@@ -122,6 +121,7 @@ pub mod bounded;
 pub mod free;
 pub mod http;
 pub mod match_slug;
+pub mod provider;
 pub mod providers;
 pub mod quota;
 pub mod rank;
@@ -134,9 +134,10 @@ pub mod spider;
 
 pub use free::FreeModel;
 pub use http::router as http_router;
+pub use provider::{FreeRouterInitError, FreeRouterProvider};
 pub use providers::{
     BillingKind, Upstream, UpstreamRegistry, any_listed_key_set, configured_upstreams,
-    listed_key_env_names,
+    has_usable_upstream, listed_key_env_names,
 };
 pub use rank::{ModelScores, RankTable};
 pub use resolver::{BestFreeModelResolver, DefaultSources, Origin, Resolution};

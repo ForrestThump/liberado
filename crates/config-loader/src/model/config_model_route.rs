@@ -16,7 +16,7 @@
 use liberado_common::{Error, Result};
 
 use super::config::Config;
-use super::topology::ProviderProfile;
+use super::topology::{ProviderKind, ProviderProfile};
 
 impl Config {
     pub(super) fn validate_model_routes(&self) -> Result<()> {
@@ -102,7 +102,9 @@ fn check_set(
 
 /// A bare slug is unchecked. A vendor/model id fits a provider that already uses one.
 fn model_fits(provider: &ProviderProfile, model: &str) -> bool {
-    !model.contains('/') || provider.default_model.contains('/')
+    provider.kind == ProviderKind::FreeRouter
+        || !model.contains('/')
+        || provider.default_model.contains('/')
 }
 
 fn prefix_note(config: &Config, model: &str, selected: &str) -> String {
@@ -138,7 +140,9 @@ fn provider_census(config: &Config) -> String {
         .providers
         .iter()
         .map(|provider| {
-            let shape = if provider.default_model.contains('/') {
+            let shape = if provider.kind == ProviderKind::FreeRouter {
+                "routes to free models"
+            } else if provider.default_model.contains('/') {
                 "accepts vendor/model ids"
             } else {
                 "direct ids only"

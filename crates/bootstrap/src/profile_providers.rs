@@ -54,15 +54,12 @@ fn record_route(config: &Config, wired: &mut ProfileProviderWiring, profile: &st
         wired.unavailable.insert(id.to_string(), reason);
         return;
     };
-    match super::build_provider_from_profile(config, declared, None) {
-        Some(provider) => {
+    match super::build_provider(config, declared, None) {
+        Ok(provider) => {
             wired.backends.insert(id.to_string(), provider);
         }
-        None => {
-            let reason = format!(
-                "no credentials: environment variable '{}' is unset",
-                declared.api_key_env
-            );
+        Err(error) => {
+            let reason = error.unavailable_reason();
             warn_unavailable(profile, id, &reason);
             wired.unavailable.insert(id.to_string(), reason);
         }

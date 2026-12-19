@@ -19,6 +19,7 @@ fn config_with_fake_provider(path: &str) -> liberado_bootstrap::Config {
     config.topology.provider = "test".into();
     config.topology.providers = vec![ProviderProfile {
         name: "test".into(),
+        kind: liberado_config::ProviderKind::OpenAiCompat,
         base_url: "https://test.invalid".into(),
         default_model: "test-model".into(),
         api_key_env: FAKE_PROVIDER_KEY_ENV.into(),

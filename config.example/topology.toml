@@ -172,8 +172,8 @@ delegation_mode = true
 # max_turns = 12             # face-agent tool turns per user message (compiled default: 8)
 # system_prompt = """optional full override of the human-interface system prompt"""
 
-# Declared inference backends — every one is built by the single, generic
-# `liberado-provider-openai-compat` crate, which speaks any OpenAI-compatible chat-completions API.
+# Declared inference backends. `kind = "openai-compat"` (the default) builds the generic
+# `liberado-provider-openai-compat` client, which speaks any OpenAI-compatible chat-completions API.
 # Adding a backend this system doesn't already ship with (OpenAI direct, Groq, Together, ...) is
 # just one more entry here — no new crate, no Rust code change. Uncomment and edit for Groq, then
 # set `provider = "groq"` above:
@@ -198,23 +198,22 @@ delegation_mode = true
 # model = "deepseek/deepseek-v4-flash-0731"                              # override the fallback provider's default model
 # on_status = [402, 408, 425, 429, 500, 502, 503, 504]                   # optional; this is the default
 
-# The free-coding proxy (`crates/provider-free-proxy`, binary `liberado-free-proxy`): a local
-# OpenAI-compatible proxy that serves ONLY OpenRouter's zero-priced models and picks whichever
-# available one ranks highest on coding benchmarks — OpenRouter's Benchmarks API when it answers,
-# otherwise deterministic leaderboard scraping through liberado-spider-mcp (no LLM in the loop).
-# Run the binary alongside the daemon, then select it here (globally, or per role via [roles.*]):
+# The in-process free-model router (`kind = "free-router"`): serves ONLY genuinely free models
+# across the configured provider-key env vars and picks whichever available one ranks highest on
+# coding benchmarks (OpenRouter's Benchmarks API when it answers, otherwise deterministic
+# leaderboard scraping through liberado-spider-mcp — no LLM in the loop). No sidecar process and
+# no `base_url` / `api_key_env` are needed; it boots when at least one free-provider key such as
+# `OPENROUTER_API_KEY` is set. Select it with `provider = "free-coding"` (globally, or per role
+# via `[roles.*]`).
 #
-#   OPENROUTER_API_KEY=... LIBERADO_FREE_PROXY_BIND=127.0.0.1:8788 liberado-free-proxy
-#
-# `default_model = "auto"` asks the proxy to resolve each request to its best-ranked free model;
-# naming any other slug is refused with 400 unless it is itself currently free. The api_key value
-# is ignored by the proxy (it holds its own upstream key) but must name a SET env var so the
-# generic constructor succeeds.
+# `default_model = "auto"` lets the router resolve each request to its best-ranked free model.
+# Per-role model slugs are ignored for a free-router profile; role temperature and reasoning still
+# apply. Free-router profiles cannot declare a cross-provider `fallback` — the ranked walk already
+# fails over across free candidates.
 # [[providers]]
 # name = "free-coding"
-# base_url = "http://127.0.0.1:8788/v1"
+# kind = "free-router"
 # default_model = "auto"
-# api_key_env = "OPENROUTER_API_KEY"
 
 # --- Per-role model tuning (the execution-path latency knobs) ----------------------------------
 # Override provider / model / sampling PER ROLE, so you can run a fast cheap router and a strong

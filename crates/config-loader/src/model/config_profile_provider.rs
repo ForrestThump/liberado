@@ -11,7 +11,7 @@
 use liberado_common::{Error, Result};
 
 use super::config::Config;
-use super::topology::{ProviderProfile, SessionProfile};
+use super::topology::{ProviderKind, ProviderProfile, SessionProfile};
 
 impl Config {
     pub(super) fn validate_profile_providers(&self) -> Result<()> {
@@ -43,7 +43,9 @@ fn validate_one(config: &Config, profile: &SessionProfile) -> Result<()> {
             profile.name
         )));
     };
-    if declared.base_url.trim().is_empty() || declared.api_key_env.trim().is_empty() {
+    if declared.kind != ProviderKind::FreeRouter
+        && (declared.base_url.trim().is_empty() || declared.api_key_env.trim().is_empty())
+    {
         return Err(Error::Config(format!(
             "topology.session_profiles['{}'].provider '{id}' has no credentials/config \
              (base_url and api_key_env must both be non-empty)",

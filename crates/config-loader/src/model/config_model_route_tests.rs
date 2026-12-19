@@ -18,6 +18,7 @@ fn bare_config() -> Config {
 
 fn provider(name: &str, default_model: &str) -> ProviderProfile {
     ProviderProfile {
+        kind: crate::ProviderKind::OpenAiCompat,
         name: name.into(),
         base_url: format!("https://{name}.example/v1"),
         default_model: default_model.into(),

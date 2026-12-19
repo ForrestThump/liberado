@@ -33,7 +33,9 @@ liberado-executor = { workspace = true }
 liberado-mcp = { workspace = true }
 liberado-provider = { workspace = true }
 liberado-provider-openai-compat = { workspace = true }
+liberado-provider-free-proxy = { workspace = true }
 tracing = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }

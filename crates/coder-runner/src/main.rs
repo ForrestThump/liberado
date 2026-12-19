@@ -20,8 +20,9 @@ use liberado_coder_core::{
 };
 use liberado_coder_tools::repo_map::{self, RepoMapOptions};
 use liberado_common::Outcome;
-use liberado_config_loader::{ProviderProfile, Topology};
+use liberado_config_loader::{ProviderKind, ProviderProfile, Topology};
 use liberado_provider::Provider;
+use liberado_provider_free_proxy::FreeRouterProvider;
 use liberado_provider_openai_compat::OpenAiCompatibleProvider;
 use serde::{Deserialize, Serialize};
 
@@ -170,10 +171,12 @@ async fn build_task_context(
 }
 
 /// The provider factory behind a headless run: a config-dir profile when given, else the direct
-/// api-key/base-url path.
+/// api-key/base-url path. The API-key gate belongs to the direct path only — a config-dir profile
+/// carries its own credentials (or, for `free-router`, its own upstream provider keys), so it
+/// must not demand the default `DEEPSEEK_API_KEY` as well.
 fn build_providers(
     config_dir: &Option<PathBuf>,
-    api_key: String,
+    api_key_env: Option<String>,
     base_url: String,
 ) -> Result<Arc<dyn CoderProviderFactory>, String> {
     match config_dir {
@@ -183,7 +186,12 @@ fn build_providers(
                 profile,
             )?))
         }
-        None => Ok(Arc::new(DirectProviderFactory { api_key, base_url })),
+        None => {
+            let api_key_env = api_key_env.unwrap_or_else(|| DEFAULT_API_KEY_ENV.to_string());
+            let api_key = env::var(&api_key_env)
+                .map_err(|_| format!("{api_key_env} is required for headless task runner"))?;
+            Ok(Arc::new(DirectProviderFactory { api_key, base_url }))
+        }
     }
 }
 
@@ -234,11 +242,8 @@ async fn run_headless(args: HeadlessArgs) -> Result<(), String> {
     } = args;
     let model = model.unwrap_or_else(|| DEFAULT_MODEL.to_string());
     let max_turns = max_turns.unwrap_or(DEFAULT_MAX_TURNS);
-    let api_key_env = api_key_env.unwrap_or_else(|| DEFAULT_API_KEY_ENV.to_string());
     let base_url = base_url.unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
-
-    let api_key = env::var(&api_key_env)
-        .map_err(|_| format!("{api_key_env} is required for headless task runner"))?;
+    let providers = build_providers(&config_dir, api_key_env, base_url)?;
 
     ensure_git_repo(&workspace).await?;
 
@@ -283,7 +288,6 @@ async fn run_headless(args: HeadlessArgs) -> Result<(), String> {
     assembled.request.config.coder.prompt_path = None;
     let request = assembled.request;
 
-    let providers = build_providers(&config_dir, api_key, base_url)?;
     let backend = LiberadoLoopBackend::with_provider_factory(providers);
 
     // Race the backend against a termination signal so an interrupted run still commits what it
@@ -688,7 +692,7 @@ impl CoderProviderFactory for DirectProviderFactory {
         // the minimax-m3 simplifications — see `OpenAiCompatibleProvider::with_overrides`.
         let provider = OpenAiCompatibleProvider::new(&self.api_key, &config.model, &self.base_url)
             .with_extra_client_error_status(vec![429])
-            .with_overrides(None, None, config.reasoning.clone());
+            .with_overrides(None, config.temperature, config.reasoning.clone());
         Ok(Arc::new(provider))
     }
 }
@@ -771,17 +775,29 @@ fn read_tuning(config_dir: Option<&Path>) -> Result<CoderTuning, String> {
 #[derive(Debug, Clone)]
 struct OpenAiProfileProviderFactory {
     profile: ProviderProfile,
-    api_key: String,
+    api_key: Option<String>,
 }
 
 impl OpenAiProfileProviderFactory {
     fn from_profile(profile: ProviderProfile) -> Result<Self, String> {
-        let api_key = env::var(&profile.api_key_env).map_err(|_| {
-            format!(
-                "{} is required for provider '{}'",
-                profile.api_key_env, profile.name
-            )
-        })?;
+        let api_key = match profile.kind {
+            ProviderKind::OpenAiCompat => Some(env::var(&profile.api_key_env).map_err(|_| {
+                format!(
+                    "{} is required for provider '{}'",
+                    profile.api_key_env, profile.name
+                )
+            })?),
+            ProviderKind::FreeRouter => {
+                FreeRouterProvider::from_env(profile.model_env.as_deref(), &profile.default_model)
+                    .map_err(|error| {
+                        format!(
+                            "free-router provider '{}' is unavailable: {error}",
+                            profile.name
+                        )
+                    })?;
+                None
+            }
+        };
         Ok(Self { profile, api_key })
     }
 }
@@ -792,15 +808,42 @@ impl CoderProviderFactory for OpenAiProfileProviderFactory {
         _role: &str,
         config: &CoderRoleConfig,
     ) -> Result<Arc<dyn Provider>, CoderError> {
-        // Same construction path as `DirectProviderFactory` — the only difference is the source
-        // of `extra_client_error_status` (a hardcoded `vec![429]` here vs. the profile's list
-        // there). Item #4 of the minimax-m3 simplifications routes both through
-        // `OpenAiCompatibleProvider::with_overrides`.
-        let provider =
-            OpenAiCompatibleProvider::new(&self.api_key, &config.model, &self.profile.base_url)
-                .with_extra_client_error_status(self.profile.extra_client_error_status.clone())
-                .with_overrides(None, None, config.reasoning.clone());
-        Ok(Arc::new(provider))
+        match self.profile.kind {
+            ProviderKind::OpenAiCompat => {
+                let api_key = self.api_key.as_deref().ok_or_else(|| {
+                    CoderError::Backend(format!(
+                        "{} is required for provider '{}'",
+                        self.profile.api_key_env, self.profile.name
+                    ))
+                })?;
+                // Same construction path as `DirectProviderFactory` — the only difference is the
+                // source of `extra_client_error_status` (a hardcoded `vec![429]` here vs. the
+                // profile's list there). Both route through `with_overrides`.
+                let provider =
+                    OpenAiCompatibleProvider::new(api_key, &config.model, &self.profile.base_url)
+                        .with_extra_client_error_status(
+                            self.profile.extra_client_error_status.clone(),
+                        )
+                        .with_overrides(None, config.temperature, config.reasoning.clone());
+                Ok(Arc::new(provider))
+            }
+            ProviderKind::FreeRouter => {
+                // Role model slugs are intentionally ignored: the router chooses the best free
+                // model from its ranking. Role sampling/reasoning still apply.
+                let provider = FreeRouterProvider::from_env(
+                    self.profile.model_env.as_deref(),
+                    &self.profile.default_model,
+                )
+                .map_err(|error| {
+                    CoderError::Backend(format!(
+                        "free-router provider '{}' is unavailable: {error}",
+                        self.profile.name
+                    ))
+                })?
+                .with_overrides(None, config.temperature, config.reasoning.clone());
+                Ok(Arc::new(provider))
+            }
+        }
     }
 }
 
@@ -1347,7 +1390,7 @@ reasoning = "high"
     #[test]
     fn build_providers_without_config_dir_is_direct() {
         assert!(
-            build_providers(&None, "k".into(), "http://x".into()).is_ok(),
+            build_providers(&None, Some("PATH".into()), "http://x".into()).is_ok(),
             "the direct factory must construct without any config"
         );
     }

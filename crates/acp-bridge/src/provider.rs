@@ -11,7 +11,6 @@ use std::sync::Arc;
 use liberado_provider::{
     CompletionRequest, CompletionResponse, Provider, ProviderError, ProviderResult,
 };
-use liberado_provider_openai_compat::OpenAiCompatibleProvider;
 
 /// Initial model shown in the picker when no API key is present.
 ///
@@ -38,6 +37,9 @@ pub(crate) struct ResolvedProvider {
     /// Backend key: `openrouter` | `deepseek` | `openai` | topology name.
     pub(crate) backend: String,
     pub(crate) model_id: String,
+    /// Whether coding roles should send their configured model slugs. False for a free-router
+    /// profile, which selects its own ranked free model.
+    pub(crate) bind_role_models: bool,
 }
 
 /// Config directory for ACP provider topology — same multi-tier resolution as `main.rs`.
@@ -87,6 +89,7 @@ fn provider_from_liberado_config(
             e
         })
         .ok()?;
+    let bind_role_models = liberado_bootstrap::provider_binds_role_models(&config);
     let provider = liberado_bootstrap::provider_from_config(&config)?;
     let backend = config.topology.provider.clone();
     let model_id = if let Some(m) = model_override {
@@ -105,6 +108,7 @@ fn provider_from_liberado_config(
         provider,
         backend,
         model_id,
+        bind_role_models,
     })
 }
 
@@ -132,20 +136,18 @@ fn provider_from_env_profiles(model_override: Option<String>) -> Result<Resolved
         );
 
     for profile in ordered {
-        if std::env::var_os(&profile.api_key_env).is_none() {
+        if liberado_bootstrap::check_profile_available(profile).is_err() {
             continue;
         }
-        let model = model_override
-            .clone()
-            .unwrap_or_else(|| profile.default_model.clone());
-        let p = OpenAiCompatibleProvider::from_env(
-            &profile.api_key_env,
-            profile.model_env.as_deref(),
-            &model,
-            &profile.base_url,
-            profile.extra_client_error_status.clone(),
-        )
-        .map_err(|e| format!("provider init ({}): {e}", profile.api_key_env))?;
+        let mut config = liberado_config::Config::default();
+        config.topology.providers = profiles.clone();
+        config.topology.provider = profile.name.clone();
+        let provider = liberado_bootstrap::build_provider(&config, profile, None)
+            .map_err(|error| format!("provider init ({}): {error}", profile.name))?;
+        let model = model_override.clone().unwrap_or_else(|| provider.model());
+        if model_override.is_some() {
+            provider.set_model(model.clone());
+        }
         tracing::info!(
             key_env = %profile.api_key_env,
             %model,
@@ -154,9 +156,10 @@ fn provider_from_env_profiles(model_override: Option<String>) -> Result<Resolved
             "acp provider ready"
         );
         return Ok(ResolvedProvider {
-            provider: Arc::new(p),
+            provider,
             backend: profile.name.clone(),
             model_id: model,
+            bind_role_models: profile.kind == liberado_config::ProviderKind::OpenAiCompat,
         });
     }
 
@@ -170,6 +173,7 @@ fn provider_from_env_profiles(model_override: Option<String>) -> Result<Resolved
         }),
         backend: "none".into(),
         model_id: model,
+        bind_role_models: true,
     })
 }
 

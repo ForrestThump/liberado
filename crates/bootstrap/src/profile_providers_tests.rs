@@ -8,6 +8,7 @@ fn routed_config() -> Config {
     let mut cfg = Config::default();
     cfg.topology.providers.push(ProviderProfile {
         name: "routed".into(),
+        kind: liberado_config::ProviderKind::OpenAiCompat,
         base_url: "https://example.test/v1".into(),
         default_model: "deepseek/deepseek-v4-flash".into(),
         api_key_env: "LIBERADO_PROFILE_ROUTE_KEY_UNSET".into(),

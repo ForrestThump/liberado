@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::builder::ConfigBuilder;
 use super::policy::Policy;
 use super::topology::{
-    McpGrant, McpTransport, ProjectConfig, SessionProfile, Topology, empty_table,
+    McpGrant, McpTransport, ProjectConfig, ProviderProfile, SessionProfile, Topology, empty_table,
 };
 
 /// What a session profile resolves to — everything a caller needs to start a session under it.
@@ -451,10 +451,18 @@ impl Config {
                     provider.name
                 )));
             }
+            self.validate_provider_kind_fields(provider)?;
             // Fallback wiring: the named provider must exist (so the build step can resolve it),
             // and it must not be self-referential (that would loop on every fallback-eligible
             // failure, doubling spend on the same backend).
             if let Some(fb) = &provider.fallback {
+                if provider.kind == super::topology::ProviderKind::FreeRouter {
+                    return Err(Error::Config(format!(
+                        "topology.providers['{}'].fallback is not supported for kind = \
+                         \"free-router\" — the router already fails over across ranked free models",
+                        provider.name
+                    )));
+                }
                 if fb.provider == provider.name {
                     return Err(Error::Config(format!(
                         "providers[{}].fallback.provider cannot be the same as the primary \
@@ -462,14 +470,20 @@ impl Config {
                         provider.name
                     )));
                 }
-                if !self
+                let Some(target) = self
                     .topology
                     .providers
                     .iter()
-                    .any(|p| p.name == fb.provider)
-                {
+                    .find(|p| p.name == fb.provider)
+                else {
                     return Err(Error::Config(format!(
                         "providers[{}].fallback.provider '{}' is not a declared providers entry",
+                        provider.name, fb.provider
+                    )));
+                };
+                if target.kind != super::topology::ProviderKind::OpenAiCompat {
+                    return Err(Error::Config(format!(
+                        "providers[{}].fallback.provider '{}' must be kind = \"openai-compat\"",
                         provider.name, fb.provider
                     )));
                 }
@@ -485,6 +499,31 @@ impl Config {
                 "topology.provider '{}' does not match any topology.providers entry",
                 self.topology.provider
             )));
+        }
+        Ok(())
+    }
+
+    fn validate_provider_kind_fields(&self, provider: &ProviderProfile) -> Result<()> {
+        use super::topology::ProviderKind;
+        match provider.kind {
+            ProviderKind::OpenAiCompat => {
+                if provider.base_url.trim().is_empty() || provider.api_key_env.trim().is_empty() {
+                    return Err(Error::Config(format!(
+                        "topology.providers['{}'] has no credentials/config \
+                         (base_url and api_key_env must both be non-empty)",
+                        provider.name
+                    )));
+                }
+            }
+            ProviderKind::FreeRouter => {
+                if !provider.base_url.trim().is_empty() || !provider.api_key_env.trim().is_empty() {
+                    return Err(Error::Config(format!(
+                        "topology.providers['{}'] kind = \"free-router\" does not use \
+                         base_url/api_key_env",
+                        provider.name
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -913,6 +952,10 @@ fn path_is_within(root: &Path, candidate: &Path) -> bool {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "config_provider_kind_tests.rs"]
+mod provider_kind_tests;
 
 #[cfg(test)]
 mod project_auth_tests {

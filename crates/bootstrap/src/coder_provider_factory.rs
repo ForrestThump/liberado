@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 #[cfg(feature = "coding")]
-use super::{build_provider_from_profile, parse_reasoning_level};
+use super::{build_provider, parse_reasoning_level};
 use liberado_config::Config;
 #[cfg(feature = "coding")]
 use liberado_config::ProviderProfile;
@@ -40,7 +40,7 @@ impl ProfileProviderFactory {
     /// keeps whatever provider it already had rather than silently losing coding.
     pub fn for_config(config: &Config) -> Option<Self> {
         let profile = super::resolve_provider_profile(config, &config.topology.provider)?.clone();
-        std::env::var(&profile.api_key_env).ok()?;
+        super::check_profile_available(&profile).ok()?;
         Some(Self {
             #[cfg(feature = "coding")]
             config: config.clone(),
@@ -65,11 +65,7 @@ impl liberado_coder_agent::CoderProviderFactory for ProfileProviderFactory {
             temperature: config.temperature,
             reasoning: parse_reasoning_level(config.reasoning.as_deref()),
         };
-        build_provider_from_profile(&self.config, &self.profile, Some(&role_ov)).ok_or_else(|| {
-            liberado_coder_core::CoderError::Backend(format!(
-                "API key '{}' is unset for provider '{}'",
-                self.profile.api_key_env, self.profile.name
-            ))
-        })
+        build_provider(&self.config, &self.profile, Some(&role_ov))
+            .map_err(|error| liberado_coder_core::CoderError::Backend(error.to_string()))
     }
 }

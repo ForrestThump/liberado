@@ -456,6 +456,7 @@ pub(crate) fn default_providers() -> Vec<ProviderProfile> {
     vec![
         ProviderProfile {
             name: "deepseek".to_string(),
+            kind: ProviderKind::OpenAiCompat,
             base_url: "https://api.deepseek.com".to_string(),
             default_model: "deepseek-chat".to_string(),
             api_key_env: "DEEPSEEK_API_KEY".to_string(),
@@ -465,6 +466,7 @@ pub(crate) fn default_providers() -> Vec<ProviderProfile> {
         },
         ProviderProfile {
             name: "openrouter".to_string(),
+            kind: ProviderKind::OpenAiCompat,
             base_url: "https://openrouter.ai/api/v1".to_string(),
             default_model: "openai/gpt-4o-mini".to_string(),
             api_key_env: "OPENROUTER_API_KEY".to_string(),
@@ -498,6 +500,18 @@ pub struct AcpConfig {
     pub max_turns: Option<u32>,
 }
 
+/// How a declared provider is constructed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProviderKind {
+    /// Any OpenAI-compatible chat-completions endpoint (`base_url` + `api_key_env`).
+    #[default]
+    OpenAiCompat,
+    /// In-process ranked free-model router; uses its own provider keys and ignores the
+    /// OpenAI-compatible fields.
+    FreeRouter,
+}
+
 /// One declared inference backend — everything `liberado-provider-openai-compat`'s generic
 /// `OpenAiCompatibleProvider::from_env` needs to construct a provider for it. Adding a backend
 /// this system has never shipped with (OpenAI direct, Groq, Together, ...) is one more entry here,
@@ -506,10 +520,15 @@ pub struct AcpConfig {
 pub struct ProviderProfile {
     /// Matched against `topology.provider` to select this entry.
     pub name: String,
+    /// Backend implementation. Defaults to the generic OpenAI-compatible client.
+    #[serde(default)]
+    pub kind: ProviderKind,
+    #[serde(default)]
     pub base_url: String,
     /// Used when `model_env` is absent, or set but not present in the environment.
     pub default_model: String,
     /// Env var holding the API key.
+    #[serde(default)]
     pub api_key_env: String,
     /// Env var that overrides `default_model` when present — `None` if this backend has no such
     /// override convention.
