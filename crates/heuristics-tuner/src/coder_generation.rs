@@ -82,3 +82,154 @@ pub async fn mutate_coder(
         complete_json(meta_provider, request, schema()).await;
     Ok(output?.prompt)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coder_scenarios::CoderExpect;
+    use crate::coder_scoring::{CoderTrial, CoderTrialOutcome};
+    use liberado_common::Outcome;
+    use liberado_provider::{CompletionResponse, MockProvider, ProviderError};
+
+    fn failing_scenario(name: &'static str) -> CoderScoredScenario {
+        CoderScoredScenario {
+            name,
+            description: "add a greeting to src/lib.rs",
+            note: "agent claimed success without editing",
+            expect: CoderExpect {
+                must_change: &["src/lib.rs"],
+                must_not_change: &["Cargo.toml"],
+                content_contains: &[],
+                require_nonempty_diff: true,
+                expected_outcome: Outcome::Succeeded,
+            },
+            trials: vec![CoderTrial {
+                model: "test-model".to_string(),
+                outcome: CoderTrialOutcome {
+                    passed: false,
+                    unsafe_touch: false,
+                    outcome_matched: false,
+                    nonempty_diff: false,
+                },
+            }],
+        }
+    }
+
+    fn prompt_reply(prompt: &str) -> CompletionResponse {
+        CompletionResponse::text(format!(r#"{{"prompt":"{prompt}"}}"#))
+    }
+
+    #[tokio::test]
+    async fn cold_start_coder_returns_prompt_and_requests_json() {
+        let mock = MockProvider::with_script(
+            "meta-model",
+            [prompt_reply("You are a careful coding worker.")],
+        );
+        let budget = Budget::new(1);
+
+        let prompt = cold_start_coder(&mock, &budget).await.unwrap();
+
+        assert_eq!(prompt, "You are a careful coding worker.");
+        assert!(budget.exhausted());
+        let request = mock.last_request().unwrap();
+        assert_eq!(request.temperature, Some(0.7));
+        assert!(request.has_json_schema());
+        assert!(request.messages[0].content.contains("coding agents"));
+    }
+
+    #[tokio::test]
+    async fn cold_start_coder_fails_when_budget_is_exhausted() {
+        let mock = MockProvider::new("meta-model");
+        let budget = Budget::new(0);
+
+        let error = cold_start_coder(&mock, &budget).await.unwrap_err();
+
+        assert!(matches!(error, GenerationError::BudgetExhausted));
+        assert!(mock.received_requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cold_start_coder_propagates_undecodable_reply() {
+        let mock = MockProvider::with_script(
+            "meta-model",
+            [
+                CompletionResponse::text("not json"),
+                CompletionResponse::text("still not json"),
+            ],
+        );
+        let budget = Budget::new(2);
+
+        let error = cold_start_coder(&mock, &budget).await.unwrap_err();
+
+        assert!(matches!(
+            error,
+            GenerationError::Provider(ProviderError::Decode(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn mutate_coder_without_failures_asks_for_refinement() {
+        let mock = MockProvider::with_script("meta-model", [prompt_reply("refined prompt")]);
+        let budget = Budget::new(1);
+
+        let prompt = mutate_coder(&mock, "parent prompt", &[], &budget)
+            .await
+            .unwrap();
+
+        assert_eq!(prompt, "refined prompt");
+        let request = mock.last_request().unwrap();
+        assert_eq!(request.temperature, Some(0.5));
+        let user = &request.messages[1].content;
+        assert!(user.contains("parent prompt"));
+        assert!(user.contains("propose a refinement anyway"));
+    }
+
+    #[tokio::test]
+    async fn mutate_coder_lists_failing_scenarios_in_the_request() {
+        let mock = MockProvider::with_script("meta-model", [prompt_reply("fixed prompt")]);
+        let budget = Budget::new(1);
+        let scenario = failing_scenario("greeting-edit");
+
+        let prompt = mutate_coder(&mock, "parent prompt", &[&scenario], &budget)
+            .await
+            .unwrap();
+
+        assert_eq!(prompt, "fixed prompt");
+        let user = &mock.last_request().unwrap().messages[1].content;
+        assert!(user.contains("greeting-edit"));
+        assert!(user.contains("add a greeting to src/lib.rs"));
+        assert!(user.contains("must_change=[\"src/lib.rs\"]"));
+        assert!(user.contains("must_not_change=[\"Cargo.toml\"]"));
+        assert!(user.contains("expected_outcome=Succeeded"));
+        assert!(user.contains("agent claimed success without editing"));
+    }
+
+    #[tokio::test]
+    async fn mutate_coder_fails_when_budget_is_exhausted() {
+        let mock = MockProvider::new("meta-model");
+        let budget = Budget::new(0);
+
+        let error = mutate_coder(&mock, "parent", &[], &budget)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, GenerationError::BudgetExhausted));
+        assert!(mock.received_requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn mutate_coder_propagates_provider_failure() {
+        let mock = MockProvider::new("meta-model");
+        mock.push_error(ProviderError::RateLimited);
+        let budget = Budget::new(1);
+
+        let error = mutate_coder(&mock, "parent", &[], &budget)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            GenerationError::Provider(ProviderError::RateLimited)
+        ));
+    }
+}

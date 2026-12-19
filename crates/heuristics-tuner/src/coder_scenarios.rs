@@ -550,6 +550,18 @@ mod tests {
     }
 
     #[test]
+    fn greenfield_scenario_names_lists_only_greenfield_tier() {
+        assert_eq!(
+            greenfield_scenario_names(),
+            vec![
+                "greenfield-todo-cli",
+                "greenfield-kv-store-lib",
+                "greenfield-config-service",
+            ]
+        );
+    }
+
+    #[test]
     fn parse_greenfield_tier() {
         assert_eq!(CoderTier::parse("greenfield"), Some(CoderTier::Greenfield));
         assert_eq!(CoderTier::parse("scratch"), Some(CoderTier::Greenfield));

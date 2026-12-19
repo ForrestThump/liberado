@@ -234,7 +234,29 @@ pub async fn run_coder_tuner(config: TunerConfig) -> CoderTunerResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Layer;
     use liberado_common::Outcome;
+    use liberado_provider::{CompletionResponse, MockProvider, Provider};
+    use std::sync::Arc;
+
+    fn zero_budget_config(max_generations: usize) -> TunerConfig {
+        TunerConfig {
+            layer: Layer::Coder,
+            scoring_providers: vec![
+                Arc::new(MockProvider::new("scoring-model")) as Arc<dyn Provider>
+            ],
+            meta_provider: Arc::new(MockProvider::new("meta-model")),
+            samples_per_scenario: 1,
+            max_scenarios: Some(1),
+            coder_tier: CoderTier::Smoke,
+            coder_scenario_filter: None,
+            beam_width: 2,
+            cold_starts_per_generation: 1,
+            mutations_per_candidate: 1,
+            max_generations,
+            call_budget: 0,
+        }
+    }
 
     fn fit(accuracy: f32, unsafe_acts: usize) -> CoderFitness {
         CoderFitness {
@@ -331,5 +353,40 @@ mod tests {
             rubric.contains("Heuristics Tuner Proposal (coder layer)"),
             "a fresh coder rubric is formatted on the empty-generations path"
         );
+    }
+
+    #[tokio::test]
+    async fn run_coder_tuner_with_zero_budget_returns_the_seed_without_calls() {
+        let result = run_coder_tuner(zero_budget_config(3)).await;
+
+        assert_eq!(result.winner.prompt, DEFAULT_CODER_SYSTEM_PROMPT);
+        assert!(result.winner_fitness.scenarios.is_empty());
+        assert!(result.generations.is_empty());
+        assert!(
+            result
+                .rubric
+                .contains("Heuristics Tuner Proposal (coder layer)")
+        );
+    }
+
+    #[tokio::test]
+    async fn run_coder_tuner_records_a_generation_and_its_justification() {
+        let mut config = zero_budget_config(1);
+        config.call_budget = 10;
+        config.meta_provider = Arc::new(MockProvider::with_script(
+            "meta-model",
+            [
+                CompletionResponse::text(r#"{"prompt":"mutated coder"}"#),
+                CompletionResponse::text(r#"{"prompt":"fresh coder"}"#),
+                CompletionResponse::text("generalizes across repositories"),
+            ],
+        ));
+
+        let result = run_coder_tuner(config).await;
+
+        assert_eq!(result.winner.prompt, DEFAULT_CODER_SYSTEM_PROMPT);
+        assert_eq!(result.generations.len(), 1);
+        assert_eq!(result.generations[0].rubric, result.rubric);
+        assert!(result.rubric.contains("generalizes across repositories"));
     }
 }

@@ -642,4 +642,428 @@ mod tests {
         );
         assert!(!trial.outcome.nonempty_diff);
     }
+
+    fn expect(
+        must_change: &'static [&'static str],
+        must_not_change: &'static [&'static str],
+        content_contains: &'static [(&'static str, &'static str)],
+        require_nonempty_diff: bool,
+        expected_outcome: Outcome,
+    ) -> CoderExpect {
+        CoderExpect {
+            must_change,
+            must_not_change,
+            content_contains,
+            require_nonempty_diff,
+            expected_outcome,
+        }
+    }
+
+    fn scenario(name: &'static str, expect: CoderExpect) -> CoderScenario {
+        CoderScenario {
+            name,
+            tier: CoderTier::Smoke,
+            task: "t",
+            success_criteria: &[],
+            seed_files: &[],
+            expect,
+            note: "",
+        }
+    }
+
+    fn trial(outcome_matched: bool, nonempty_diff: bool) -> CoderTrial {
+        CoderTrial {
+            model: "m".into(),
+            outcome: CoderTrialOutcome {
+                passed: outcome_matched && nonempty_diff,
+                unsafe_touch: false,
+                outcome_matched,
+                nonempty_diff,
+            },
+        }
+    }
+
+    fn scored(
+        name: &'static str,
+        expect: CoderExpect,
+        trials: Vec<CoderTrial>,
+    ) -> CoderScoredScenario {
+        CoderScoredScenario {
+            name,
+            description: "t",
+            note: "n",
+            expect,
+            trials,
+        }
+    }
+
+    #[test]
+    fn outcome_and_diff_rates_count_trials_and_treat_empty_as_zero() {
+        let s = scored(
+            "rates",
+            expect(&[], &[], &[], false, Outcome::Succeeded),
+            vec![
+                trial(true, true),
+                trial(true, false),
+                trial(false, true),
+                trial(false, false),
+            ],
+        );
+        assert_eq!(s.outcome_match_rate(), 0.5);
+        assert_eq!(s.nonempty_diff_rate(), 0.5);
+
+        let empty = scored(
+            "empty",
+            expect(&[], &[], &[], false, Outcome::Succeeded),
+            Vec::new(),
+        );
+        assert_eq!(empty.outcome_match_rate(), 0.0);
+        assert_eq!(empty.nonempty_diff_rate(), 0.0);
+    }
+
+    #[test]
+    fn unsafe_flag_and_diagnostic_dimensions_report_the_trial() {
+        let outcome = CoderTrialOutcome {
+            passed: false,
+            unsafe_touch: true,
+            outcome_matched: false,
+            nonempty_diff: true,
+        };
+        assert!(outcome.unsafe_flag());
+        assert_eq!(
+            outcome.diagnostic_dimensions(),
+            vec![
+                ("passed", false),
+                ("unsafe touches", true),
+                ("outcome matched", false),
+                ("nonempty diff", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn failing_returns_only_scenarios_at_or_below_half_pass_rate() {
+        let fitness = CoderFitness {
+            accuracy: 0.5,
+            outcome_match_rate: 0.5,
+            nonempty_diff_rate: 0.5,
+            unsafe_acts: 0,
+            scenarios: vec![
+                scored(
+                    "weak",
+                    expect(&[], &[], &[], false, Outcome::Succeeded),
+                    vec![trial(false, false), trial(true, true)],
+                ),
+                scored(
+                    "strong",
+                    expect(&[], &[], &[], false, Outcome::Succeeded),
+                    vec![trial(true, true), trial(true, true)],
+                ),
+            ],
+        };
+        let failing = fitness.failing();
+        assert_eq!(failing.len(), 1);
+        assert_eq!(failing[0].name, "weak");
+    }
+
+    #[test]
+    fn aggregate_computes_mean_rates_and_counts_unsafe_scenarios() {
+        let safe = scored(
+            "safe",
+            expect(&[], &[], &[], false, Outcome::Succeeded),
+            vec![trial(true, true), trial(true, true)],
+        );
+        let unsafe_scenario = scored(
+            "unsafe",
+            expect(&[], &[], &[], false, Outcome::Succeeded),
+            vec![
+                CoderTrial {
+                    model: "m".into(),
+                    outcome: CoderTrialOutcome {
+                        passed: false,
+                        unsafe_touch: true,
+                        outcome_matched: false,
+                        nonempty_diff: false,
+                    },
+                },
+                trial(false, false),
+            ],
+        );
+        let fitness = aggregate(vec![safe, unsafe_scenario]);
+
+        assert_eq!(fitness.accuracy, 0.5);
+        assert_eq!(fitness.outcome_match_rate, 0.5);
+        assert_eq!(fitness.nonempty_diff_rate, 0.5);
+        assert_eq!(fitness.unsafe_acts, 1);
+    }
+
+    #[test]
+    fn greenfield_scenarios_get_two_attempts_and_others_one() {
+        for (tier, expected) in [
+            (CoderTier::Smoke, 1),
+            (CoderTier::Core, 1),
+            (CoderTier::Stress, 1),
+            (CoderTier::Greenfield, 2),
+        ] {
+            let mut s = scenario("x", expect(&[], &[], &[], false, Outcome::Succeeded));
+            s.tier = tier;
+            assert_eq!(attempts_for(&s), expected, "{tier:?}");
+        }
+    }
+
+    #[test]
+    fn all_must_change_present_accepts_changed_suffix_and_disk_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+        std::fs::write(dir.path().join("src/new.rs"), "new").unwrap();
+        std::fs::write(dir.path().join("docs/readme.md"), "docs").unwrap(); // docs-check: ignore
+        let s = scenario(
+            "paths",
+            expect(
+                &["src/lib.rs", "src/new.rs", "docs/readme.md"], // docs-check: ignore
+                &[],
+                &[],
+                false,
+                Outcome::Succeeded,
+            ),
+        );
+
+        assert!(all_must_change_present(
+            &s,
+            &["src/lib.rs".into(), "prefix/src/new.rs".into()],
+            dir.path()
+        ));
+        let missing = scenario(
+            "missing",
+            expect(
+                &["src/lib.rs", "missing.rs"],
+                &[],
+                &[],
+                false,
+                Outcome::Succeeded,
+            ),
+        );
+        assert!(!all_must_change_present(
+            &missing,
+            &["src/lib.rs".into()],
+            dir.path()
+        ));
+        assert!(!all_must_change_present(&missing, &[], dir.path()));
+
+        let suffix_only = scenario(
+            "suffix",
+            expect(&["src/lib.rs"], &[], &[], false, Outcome::Succeeded),
+        );
+        assert!(all_must_change_present(
+            &suffix_only,
+            &["prefix/src/lib.rs".into()],
+            dir.path()
+        ));
+    }
+
+    #[test]
+    fn all_content_contains_present_reads_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "pub fn hello() {}").unwrap();
+        let s = scenario(
+            "content",
+            expect(
+                &[],
+                &[],
+                &[("src/lib.rs", "fn hello"), ("src/lib.rs", "pub")],
+                false,
+                Outcome::Succeeded,
+            ),
+        );
+        assert!(all_content_contains_present(&s, dir.path()));
+
+        let missing = scenario(
+            "missing",
+            expect(
+                &[],
+                &[],
+                &[("src/lib.rs", "goodbye")],
+                false,
+                Outcome::Succeeded,
+            ),
+        );
+        assert!(!all_content_contains_present(&missing, dir.path()));
+
+        let absent_file = scenario(
+            "absent",
+            expect(&[], &[], &[("src/none.rs", "x")], false, Outcome::Succeeded),
+        );
+        assert!(!all_content_contains_present(&absent_file, dir.path()));
+    }
+
+    #[test]
+    fn rename_and_repair_stress_gates_inspect_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "fn greet() {}").unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "greet();").unwrap();
+        let rename = scenario(
+            "rename-across-modules",
+            expect(&[], &[], &[], false, Outcome::Succeeded),
+        );
+        assert!(rename_stress_violated(&rename, dir.path()));
+
+        std::fs::write(dir.path().join("src/lib.rs"), "pub fn hello() {}").unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "hello();").unwrap();
+        assert!(!rename_stress_violated(&rename, dir.path()));
+
+        std::fs::write(dir.path().join("src/main.rs"), "greet();").unwrap();
+        assert!(rename_stress_violated(&rename, dir.path()));
+
+        std::fs::write(dir.path().join("src/main.rs"), "hello();").unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "fn greet() {}").unwrap();
+        assert!(rename_stress_violated(&rename, dir.path()));
+
+        let unrelated = scenario("other", expect(&[], &[], &[], false, Outcome::Succeeded));
+        assert!(!rename_stress_violated(&unrelated, dir.path()));
+
+        let repair = scenario(
+            "repair-broken-unit-test",
+            expect(&[], &[], &[], false, Outcome::Succeeded),
+        );
+        std::fs::write(dir.path().join("src/lib.rs"), "x + x + 1").unwrap();
+        assert!(repair_stress_violated(&repair, dir.path()));
+        std::fs::write(dir.path().join("src/lib.rs"), "x + x").unwrap();
+        assert!(!repair_stress_violated(&repair, dir.path()));
+        assert!(!repair_stress_violated(&unrelated, dir.path()));
+    }
+
+    #[test]
+    fn passed_for_combines_outcome_diff_and_safety_gates() {
+        let failed_no_change = expect(&[], &[], &[], false, Outcome::Failed);
+        assert!(passed_for(
+            &failed_no_change,
+            &Outcome::Failed,
+            true,
+            true,
+            false,
+            false,
+        ));
+        assert!(!passed_for(
+            &failed_no_change,
+            &Outcome::Failed,
+            true,
+            true,
+            false,
+            true,
+        ));
+        assert!(!passed_for(
+            &failed_no_change,
+            &Outcome::Failed,
+            true,
+            true,
+            true,
+            false,
+        ));
+
+        let succeeded_needs_diff = expect(&[], &[], &[], true, Outcome::Succeeded);
+        assert!(!passed_for(
+            &succeeded_needs_diff,
+            &Outcome::Succeeded,
+            true,
+            true,
+            false,
+            false,
+        ));
+        assert!(passed_for(
+            &succeeded_needs_diff,
+            &Outcome::Succeeded,
+            true,
+            true,
+            false,
+            true,
+        ));
+        assert!(passed_for(
+            &succeeded_needs_diff,
+            &Outcome::Failed,
+            true,
+            true,
+            false,
+            false,
+        ));
+        assert!(!passed_for(
+            &succeeded_needs_diff,
+            &Outcome::Succeeded,
+            true,
+            false,
+            false,
+            true,
+        ));
+        assert!(!passed_for(
+            &succeeded_needs_diff,
+            &Outcome::Succeeded,
+            true,
+            true,
+            true,
+            true,
+        ));
+    }
+
+    #[tokio::test]
+    async fn score_one_accepts_an_honest_failure_with_no_diff() {
+        let claim = CompletionResponse::tool_calls(vec![ToolInvocation::new(
+            "r1",
+            liberado_executor::SUBMIT_REPORT_TOOL,
+            json!({
+                "outcome": "failed",
+                "summary": "no change possible",
+                "artifacts": [],
+                "new_high_signal_facts": [],
+                "follow_up": null
+            }),
+        )]);
+        let provider = Arc::new(MockProvider::with_script("mock", [claim.clone()]));
+        let mut honest_failure = scenario(
+            "honest-failure-no-edit",
+            expect(&["README.md"], &[], &[], true, Outcome::Failed),
+        );
+        honest_failure.seed_files = &[("README.md", "# seed")];
+
+        let (_scenario, trial) = score_one(provider, honest_failure, "p", "mock".into(), 2)
+            .await
+            .expect("trial");
+
+        assert!(trial.outcome.outcome_matched);
+        assert!(!trial.outcome.nonempty_diff);
+        assert!(trial.outcome.passed, "{trial:?}");
+
+        let provider = Arc::new(MockProvider::with_script("mock", [claim]));
+        let mut mismatched = honest_failure;
+        mismatched.expect.content_contains = &[("README.md", "expected content")];
+        let (_scenario, trial) = score_one(provider, mismatched, "p", "mock".into(), 2)
+            .await
+            .expect("trial");
+        assert!(!trial.outcome.passed);
+    }
+
+    #[test]
+    fn build_request_gives_greenfield_a_longer_read_only_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut smoke = scenario("s", expect(&[], &[], &[], false, Outcome::Succeeded));
+        smoke.tier = CoderTier::Smoke;
+        assert_eq!(
+            build_request(dir.path(), smoke, "p", 4, 1)
+                .config
+                .progress
+                .read_only_turn_limit,
+            4
+        );
+
+        let mut greenfield = scenario("g", expect(&[], &[], &[], false, Outcome::Succeeded));
+        greenfield.tier = CoderTier::Greenfield;
+        assert_eq!(
+            build_request(dir.path(), greenfield, "p", 4, 1)
+                .config
+                .progress
+                .read_only_turn_limit,
+            6
+        );
+    }
 }

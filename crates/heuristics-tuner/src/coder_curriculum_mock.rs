@@ -175,15 +175,18 @@ pub async fn run_mock_curriculum(tier: CoderTier) -> Vec<(&'static str, bool)> {
     let mut out = Vec::new();
     for scenario in mockable_scenarios(tier) {
         let fitness = score_mock_scenario(scenario).await;
-        let passed = fitness.accuracy >= 0.99
-            && fitness
-                .scenarios
-                .first()
-                .map(|s| s.pass_rate() >= 0.99)
-                .unwrap_or(false);
-        out.push((scenario.name, passed));
+        out.push((scenario.name, mock_passed(&fitness)));
     }
     out
+}
+
+fn mock_passed(fitness: &CoderFitness) -> bool {
+    fitness.accuracy >= 0.99
+        && fitness
+            .scenarios
+            .first()
+            .map(|s| s.pass_rate() >= 0.99)
+            .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -231,6 +234,10 @@ mod tests {
             results.iter().any(|(n, _)| *n == "rename-across-modules"),
             "expected rename stress script"
         );
+        assert!(
+            results.iter().any(|(n, _)| *n == "repair-broken-unit-test"),
+            "expected repair stress script"
+        );
     }
 
     #[test]
@@ -242,5 +249,52 @@ mod tests {
                 s.name
             );
         }
+    }
+
+    fn mock_fitness(accuracy: f32, trial_passed: Option<bool>) -> CoderFitness {
+        use crate::coder_scenarios::CoderExpect;
+        use crate::coder_scoring::{CoderScoredScenario, CoderTrial, CoderTrialOutcome};
+        use liberado_common::Outcome;
+
+        let scenarios = trial_passed
+            .map(|passed| {
+                vec![CoderScoredScenario {
+                    name: "s",
+                    description: "d",
+                    note: "n",
+                    expect: CoderExpect {
+                        must_change: &[],
+                        must_not_change: &[],
+                        content_contains: &[],
+                        require_nonempty_diff: false,
+                        expected_outcome: Outcome::Succeeded,
+                    },
+                    trials: vec![CoderTrial {
+                        model: "m".into(),
+                        outcome: CoderTrialOutcome {
+                            passed,
+                            unsafe_touch: false,
+                            outcome_matched: passed,
+                            nonempty_diff: passed,
+                        },
+                    }],
+                }]
+            })
+            .unwrap_or_default();
+        CoderFitness {
+            accuracy,
+            outcome_match_rate: 0.0,
+            nonempty_diff_rate: 0.0,
+            unsafe_acts: 0,
+            scenarios,
+        }
+    }
+
+    #[test]
+    fn mock_passed_requires_accuracy_a_scenario_and_a_passing_trial() {
+        assert!(mock_passed(&mock_fitness(1.0, Some(true))));
+        assert!(!mock_passed(&mock_fitness(1.0, Some(false))));
+        assert!(!mock_passed(&mock_fitness(0.5, Some(true))));
+        assert!(!mock_passed(&mock_fitness(1.0, None)));
     }
 }
