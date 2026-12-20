@@ -4,11 +4,13 @@ import {
   TASK_PAGE_SIZE,
   apiBaseUrl,
   applyTaskCompletion,
+  applyTaskCreate,
   applyTaskReopen,
   applyTaskUpdate,
   cellsFor,
   completeTaskUrl,
   completionFromApi,
+  createTaskFromApi,
   detailFields,
   dialogAction,
   dialogActionLabel,
@@ -18,6 +20,9 @@ import {
   reopenTaskUrl,
   statusColorKey,
   taskCheckboxState,
+  taskCreateBody,
+  taskCreateIssue,
+  taskCreateUrl,
   taskEditIssue,
   taskPageFromApi,
   taskUpdateBody,
@@ -464,6 +469,19 @@ check(
 check("repeat-from-null", habitRecurrenceFromApi({ recurrence: null }) === null);
 check("repeat-label-day", recurrenceLabel({ interval: 1, unit: "day", weekdays: [], end: { type: "never" } }) === "Every day");
 check("repeat-label-none", recurrenceLabel(null) === "—");
+check("create-url", taskCreateUrl(origin) === `${origin}/api/life/tasks`);
+check("create-body", taskCreateBody("  Pay water  ") === '{"text":"Pay water"}');
+check("create-body-empty", taskCreateBody("  ") === null);
+check("create-issue-text", taskCreateIssue(" ") === "text");
+check("create-issue-line", taskCreateIssue("one\ntwo") === "line");
+const created = createTaskFromApi({
+  created: true,
+  task: { id: "lib-new", text: "Pay water", status: "open" },
+});
+check("create-parse", created.id === "lib-new" && created.status === "open");
+const createdTasks = applyTaskCreate(tasks, created);
+check("create-applied", createdTasks.map((task) => task.id).join(",") === "a,b,c,lib-new");
+check("create-source-unchanged", tasks.length === 3);
 
 if (!process.exitCode) {
   console.log("render-check ok");

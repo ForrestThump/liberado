@@ -27,12 +27,14 @@ import {
   type TaskWrite,
   apiBaseUrl,
   applyTaskCompletion,
+  applyTaskCreate,
   applyTaskReopen,
   applyTaskUpdate,
   cellsFor,
   collectTaskPages,
   completeTaskUrl,
   completionFromApi,
+  createTaskFromApi,
   detailFields,
   dialogAction,
   dialogActionLabel,
@@ -62,6 +64,9 @@ import {
   statusColorKey,
   statusOptions,
   taskCheckboxState,
+  taskCreateBody,
+  taskCreateIssue,
+  taskCreateUrl,
   taskEditIssue,
   taskPageFromApi,
   taskUpdateBody,
@@ -186,6 +191,10 @@ class LifeTasksView extends ItemView {
   private messageEl: HTMLElement | null = null;
   private countEl: HTMLElement | null = null;
   private statusSelect: HTMLSelectElement | null = null;
+  private nameInput: HTMLInputElement | null = null;
+  private createButton: HTMLButtonElement | null = null;
+  private createErrorEl: HTMLElement | null = null;
+  private createBusy = false;
   private loadGeneration = 0;
   private readonly busyTasks = new Set<string>();
 
@@ -213,6 +222,10 @@ class LifeTasksView extends ItemView {
 
   async onClose(): Promise<void> {
     this.frameReady = false;
+    this.nameInput = null;
+    this.createButton = null;
+    this.createErrorEl = null;
+    this.statusSelect = null;
     this.contentEl.empty();
   }
 
@@ -286,6 +299,19 @@ class LifeTasksView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("liberado-life-tasks");
+
+    const form = root.createEl("form", { cls: "liberado-life-task-create" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.submitNewTask();
+    });
+    const nameLabel = form.createEl("label");
+    nameLabel.setText("New task");
+    this.nameInput = nameLabel.createEl("input", { type: "text" });
+    this.nameInput.placeholder = "Name";
+    this.createButton = form.createEl("button", { text: "Add", cls: "mod-cta" });
+    this.createButton.type = "submit";
+    this.createErrorEl = root.createDiv({ cls: "liberado-life-detail-error" });
 
     const filters = root.createDiv({ cls: "liberado-life-filters" });
 
@@ -574,6 +600,70 @@ class LifeTasksView extends ItemView {
     this.syncStatusOptions();
     this.paintRows();
     return saved;
+  }
+
+  private async submitNewTask(): Promise<void> {
+    if (this.createBusy) return;
+    const text = this.nameInput?.value ?? "";
+    const issue = taskCreateIssue(text);
+    if (issue === "text") {
+      this.createErrorEl?.setText("Enter a task name.");
+      return;
+    }
+    if (issue === "line") {
+      this.createErrorEl?.setText("Enter a single-line task name.");
+      return;
+    }
+    this.createBusy = true;
+    this.createButton?.setText("Saving…");
+    if (this.createButton) this.createButton.disabled = true;
+    if (this.nameInput) this.nameInput.disabled = true;
+    this.createErrorEl?.setText("");
+    try {
+      await this.postCreate(text);
+      if (this.nameInput) this.nameInput.value = "";
+    } catch (error) {
+      this.createErrorEl?.setText(dialogErrorText(error));
+    } finally {
+      this.createBusy = false;
+      this.createButton?.setText("Add");
+      if (this.createButton) this.createButton.disabled = false;
+      if (this.nameInput) this.nameInput.disabled = false;
+    }
+  }
+
+  private async postCreate(text: string): Promise<void> {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
+    const token = this.plugin.settings.apiToken.trim();
+    if (!token) throw new LifeRequestError("missing-token");
+    const body = taskCreateBody(text);
+    if (!body) throw new LifeRequestError("bad-edit");
+    const response = await withTimeout(
+      requestUrl({
+        url: taskCreateUrl(base),
+        method: "POST",
+        throw: false,
+        contentType: "application/json",
+        body,
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      LIST_TIMEOUT_MS,
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw new LifeRequestError("http", response.status, errorDetail(response.json));
+    }
+    let created: TaskRow;
+    try {
+      created = createTaskFromApi(response.json);
+    } catch {
+      throw new LifeRequestError("bad-response");
+    }
+    this.tasks = applyTaskCreate(this.tasks, created);
+    this.message = "";
+    this.syncStatusOptions();
+    this.paintRows();
+    await this.reload();
   }
 
   private async postTaskWrite(id: string, write: TaskWrite): Promise<void> {

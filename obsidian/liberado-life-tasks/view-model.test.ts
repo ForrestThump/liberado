@@ -11,17 +11,22 @@ import {
   TASK_PRIORITIES,
   apiBaseUrl,
   applyTaskCompletion,
+  applyTaskCreate,
   applyTaskReopen,
   applyTaskUpdate,
   cellsFor,
   collectTaskPages,
   completeTaskUrl,
   completionFromApi,
+  createTaskFromApi,
   detailFields,
   normalizeBaseUrl,
   reopenFromApi,
   reopenTaskUrl,
   taskCheckboxState,
+  taskCreateBody,
+  taskCreateIssue,
+  taskCreateUrl,
   taskEditIssue,
   taskPageFromApi,
   taskUpdateBody,
@@ -410,6 +415,53 @@ test("open filter keeps open rows across a paged list", () => {
   assert.equal(visibleTasks(rows, "all", "", "due").length, 3);
 });
 
+test("task create posts a trimmed name and keeps a blank name off the wire", () => {
+  const base = `${DEFAULT_BASE_URL}/`;
+  assert.equal(taskCreateUrl(base), `${DEFAULT_BASE_URL}/api/life/tasks`);
+  assert.equal(taskCreateUrl(DEFAULT_BASE_URL), `${DEFAULT_BASE_URL}/api/life/tasks`);
+  assert.equal(taskCreateBody("  Pay water  "), JSON.stringify({ text: "Pay water" }));
+  assert.equal(taskCreateIssue("  "), "text");
+  assert.equal(taskCreateBody("  "), null);
+  assert.equal(taskCreateIssue("one\ntwo"), "line");
+  assert.equal(taskCreateBody("one\ntwo"), null);
+  assert.equal(taskCreateIssue("Pay water"), null);
+});
+
+test("create responses are validated and join the list", () => {
+  const created = createTaskFromApi({
+    created: true,
+    task: {
+      id: "lib-new",
+      text: "Pay water",
+      status: "open",
+      due_date: "2026-12-09",
+      priority: "high",
+    },
+  });
+  assert.equal(created.id, "lib-new");
+  assert.equal(created.text, "Pay water");
+  assert.equal(created.status, "open");
+  assert.equal(created.due, "2026-12-09");
+  assert.equal(created.priority, "high");
+
+  const tasks = [task({ id: "lib-a", text: "alpha" })];
+  const added = applyTaskCreate(tasks, created);
+  assert.equal(added.length, 2);
+  assert.equal(added[1]?.id, "lib-new");
+  assert.equal(tasks.length, 1);
+
+  const replaced = applyTaskCreate(added, { ...created, text: "Pay the water bill" });
+  assert.equal(replaced.length, 2);
+  assert.equal(replaced[1]?.text, "Pay the water bill");
+
+  const archived = applyTaskCreate(tasks, { ...created, status: "archived" });
+  assert.equal(archived, tasks);
+
+  assert.throws(() => createTaskFromApi({ created: true, task: { text: "x", status: "open" } }));
+  assert.throws(() => createTaskFromApi({ created: true }));
+  assert.throws(() => createTaskFromApi(null));
+});
+
 test("plugin sources never open the task database", () => {
   const source = ["main.ts", "view-model.ts", "render-check.ts"]
     .map((file) => readFileSync(file, "utf8"))
@@ -418,4 +470,16 @@ test("plugin sources never open the task database", () => {
   assert.equal(source.includes("liberado.db"), false);
   assert.equal(source.includes("sqlite"), false);
   assert.equal(source.includes("node:fs"), false);
+});
+
+test("the tasks pane create control calls Liberado", () => {
+  const main = readFileSync("main.ts", "utf8");
+  assert.equal(main.includes("liberado-life-task-create"), true);
+  assert.equal(main.includes('nameLabel.setText("New task")'), true);
+  assert.equal(main.includes('this.nameInput.placeholder = "Name"'), true);
+  assert.equal(main.includes('text: "Add"'), true);
+  assert.equal(main.includes("taskCreateUrl(base)"), true);
+  assert.equal(main.includes('method: "POST"'), true);
+  assert.equal(main.includes("vault.modify"), false);
+  assert.equal(main.includes("vault.create"), false);
 });

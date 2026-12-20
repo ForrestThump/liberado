@@ -88,6 +88,46 @@ export function tasksUrl(baseUrl: string, query: TasksQuery = {}): string {
   return `${baseOrigin(baseUrl)}/api/life/tasks?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`;
 }
 
+/** POST /api/life/tasks. The daemon stores the row. This call does not edit the vault. */
+export function taskCreateUrl(baseUrl: string): string {
+  return `${baseOrigin(baseUrl)}/api/life/tasks`;
+}
+
+/** Why a new-task draft must not be sent. */
+export function taskCreateIssue(text: string): "text" | "line" | null {
+  const trimmed = text.trim();
+  if (!trimmed) return "text";
+  if (trimmed.includes("\n") || trimmed.includes("\r")) return "line";
+  return null;
+}
+
+/** `{text}` for create. Null when the name is blank or not a single line. */
+export function taskCreateBody(text: string): string | null {
+  if (taskCreateIssue(text)) return null;
+  return JSON.stringify({ text: text.trim() });
+}
+
+/** Response from POST /api/life/tasks. The stored row must have an id. */
+export function createTaskFromApi(body: unknown): TaskRow {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = taskFromJson((body as Record<string, unknown>).task);
+  if (!row.id.trim()) {
+    throw new Error("unexpected response");
+  }
+  return row;
+}
+
+/** Insert or replace the created row. Archived rows stay out of the list. */
+export function applyTaskCreate(tasks: TaskRow[], created: TaskRow): TaskRow[] {
+  if (created.status === "archived") return tasks;
+  if (tasks.some((task) => task.id === created.id)) {
+    return tasks.map((task) => (task.id === created.id ? created : task));
+  }
+  return [...tasks, created];
+}
+
 /** Same characters the life API accepts in a task id path segment. */
 const TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
 
