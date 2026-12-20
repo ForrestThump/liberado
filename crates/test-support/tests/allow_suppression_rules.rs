@@ -56,8 +56,12 @@ const SUPPRESSIONS: &[&str] = &["clippy::too_many_arguments", "dead_code"];
 /// This is the debt list, not a baseline to be proud of. Raising an entry is the act the review
 /// asked to be made visible; lowering one is always welcome.
 const KNOWN: &[(&str, &str, usize)] = &[
+    // Hidden after a mid-file `#[cfg(test)]` on `role_factory`; the production allow remains.
+    ("acp-bridge/src/coding_run.rs", "dead_code", 1),
     ("acp-bridge/src/wire.rs", "dead_code", 1),
     ("bootstrap/src/fallback_builder.rs", "dead_code", 1),
+    // Hidden after a mid-file `#[cfg(test)]` import; the three production allows remain.
+    ("bootstrap/src/lib.rs", "clippy::too_many_arguments", 3),
     (
         "cli/src/module_health_cmd.rs",
         "clippy::too_many_arguments",
