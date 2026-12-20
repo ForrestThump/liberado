@@ -30,15 +30,14 @@
 //!
 //! ## Scope, and its limits
 //!
-//! Scanned: every `crates/*/src/**/*.rs`, above the first `#[cfg(test)]` in each file — the same
-//! crude production/test split `subprocess_rules.rs` and `config_literal_rules.rs` use, and for
-//! the same reason: parsing Rust is the alternative, and a heuristic that fails toward
-//! over-strictness is noticed at once, while under-strictness is how the original problem
-//! survived. Lines are stripped from `//` onward, so the rule can be documented in the files it
+//! Scanned: every `crates/*/src/**/*.rs`. A `#[cfg(test)]` item is skipped, then scanning
+//! resumes, so a test module declared in the middle of a production file cannot hide later
+//! production allows. A file whose inner attribute is `#![cfg(test)]` is test code and is not
+//! scanned. Lines are stripped from `//` onward, so the rule can be documented in the files it
 //! governs. A multi-line `#[allow(\n … \n)]` is still caught, because the needle is matched
 //! anywhere in the code part of a line rather than only in an attribute on one line.
 //!
-//! One refinement the `#[cfg(test)]` cut cannot make: a test module pulled in with
+//! One refinement the `#[cfg(test)]` skip cannot make: a test module pulled in with
 //! `#[path = "…_tests.rs"]` carries no `#[cfg(test)]` inside itself, so it would be scanned as
 //! production. Files whose *name* says they are tests (`*_tests.rs`, `tests.rs`,
 //! `*_test_support.rs`) are therefore skipped. That is a naming convention rather than a
@@ -47,6 +46,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use tree_sitter::{Node, Parser};
 
 /// The suppressions this gate governs, as they appear inside an `allow`/`expect` attribute.
 const SUPPRESSIONS: &[&str] = &["clippy::too_many_arguments", "dead_code"];
@@ -65,6 +65,12 @@ const KNOWN: &[(&str, &str, usize)] = &[
     ),
     ("coder-agent/src/fanout.rs", "clippy::too_many_arguments", 3),
     ("coder-agent/src/gates.rs", "dead_code", 1),
+    // Hidden until the scan stopped cutting at the file's first test-module declaration.
+    (
+        "coder-agent/src/session_pack.rs",
+        "clippy::too_many_arguments",
+        1,
+    ),
     (
         "coder-agent/src/session_pack/attempt.rs",
         "clippy::too_many_arguments",
@@ -123,10 +129,13 @@ const KNOWN: &[(&str, &str, usize)] = &[
         1,
     ),
     ("memory-store/src/note.rs", "clippy::too_many_arguments", 1),
+    // Test-only API base override; production composition still exposes the helper.
+    ("notify/src/lib.rs", "dead_code", 1),
     ("orchestrator/src/lib.rs", "clippy::too_many_arguments", 1),
     ("server/src/bindings.rs", "dead_code", 3),
+    // Hidden until the scan stopped cutting at `#[cfg(test)] mod t1_conformance`.
+    ("server/src/lib.rs", "clippy::too_many_arguments", 2),
     ("server/src/state.rs", "dead_code", 1),
-    ("server/src/t1_conformance.rs", "dead_code", 1),
     ("tui/src/render/chat.rs", "clippy::too_many_arguments", 3),
     ("tui/src/render/mod.rs", "dead_code", 3),
     ("webui/src/components/sidebar/mod.rs", "dead_code", 1),
@@ -154,17 +163,106 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Source lines above the first `#[cfg(test)]`, 1-based.
+fn rust_parser() -> Parser {
+    let mut parser = Parser::new();
+    let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+    parser
+        .set_language(&language)
+        .expect("load tree-sitter Rust grammar");
+    parser
+}
+
+/// True when this attribute is the test-only cfg the old cut keyed on.
+fn attr_is_cfg_test(text: &str) -> bool {
+    text.contains("#[cfg(test)]") || text.contains("#![cfg(test)]")
+}
+
+fn previous_attr_is_cfg_test(node: Node, source: &[u8]) -> bool {
+    let mut prev = node.prev_sibling();
+    while let Some(sibling) = prev {
+        match sibling.kind() {
+            "attribute_item" => {
+                if attr_is_cfg_test(sibling.utf8_text(source).unwrap_or_default()) {
+                    return true;
+                }
+                prev = sibling.prev_sibling();
+            }
+            "line_comment" | "block_comment" => prev = sibling.prev_sibling(),
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn file_is_cfg_test(node: Node, source: &[u8]) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|child| {
+        child.kind() == "inner_attribute_item"
+            && attr_is_cfg_test(child.utf8_text(source).unwrap_or_default())
+    })
+}
+
+/// Whether `node` is compiled only under `cfg(test)`.
+///
+/// tree-sitter-rust stores attributes as siblings of the item they apply to, not as
+/// children. A parent such as `impl` therefore has `#[cfg(test)]` among its children
+/// whenever one method is test-only; treating those child attributes as the parent's
+/// would hide every production allow in the impl.
+fn item_is_cfg_test(node: Node, source: &[u8]) -> bool {
+    if node.kind() == "source_file" {
+        return file_is_cfg_test(node, source);
+    }
+    previous_attr_is_cfg_test(node, source)
+}
+
+fn mark_rows(mask: &mut [bool], node: Node) {
+    let start = node.start_position().row;
+    let end = node.end_position().row;
+    for row in start..=end {
+        if let Some(slot) = mask.get_mut(row) {
+            *slot = true;
+        }
+    }
+}
+
+fn mark_cfg_test(node: Node, source: &[u8], in_test: bool, mask: &mut [bool]) {
+    let is_test = in_test || item_is_cfg_test(node, source);
+    if is_test {
+        mark_rows(mask, node);
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        mark_cfg_test(child, source, false, mask);
+    }
+}
+
+/// Lines that belong to a `#[cfg(test)]` item, including a whole `#![cfg(test)]` file.
+fn cfg_test_mask(source: &str) -> Vec<bool> {
+    let line_count = source.lines().count();
+    let mut mask = vec![false; line_count];
+    if line_count == 0 {
+        return mask;
+    }
+    let tree = rust_parser()
+        .parse(source, None)
+        .expect("parse Rust source for the allow-suppression gate");
+    mark_cfg_test(tree.root_node(), source.as_bytes(), false, &mut mask);
+    mask
+}
+
+/// Production source lines, 1-based.
+///
+/// A `#[cfg(test)]` item is omitted and scanning continues after it. Cutting at the first
+/// marker hid every later production allow, including files that declare a test module near
+/// the top and keep production code below it.
 fn production_lines(source: &str) -> Vec<(usize, &str)> {
-    let cut = source
-        .lines()
-        .position(|l| l.contains("#[cfg(test)]"))
-        .unwrap_or(usize::MAX);
+    let mask = cfg_test_mask(source);
     source
         .lines()
         .enumerate()
-        .take_while(|(i, _)| *i < cut)
-        .map(|(i, l)| (i + 1, l))
+        .filter(|(i, _)| !mask.get(*i).copied().unwrap_or(false))
+        .map(|(i, line)| (i + 1, line))
         .collect()
 }
 
@@ -263,6 +361,18 @@ fn production_suppressions_match_the_recorded_debt_list() {
     );
 }
 
+fn suppression_hits(sample: &str) -> Vec<(usize, &'static str)> {
+    production_lines(sample)
+        .into_iter()
+        .flat_map(|(n, line)| {
+            SUPPRESSIONS
+                .iter()
+                .filter(move |lint| suppresses(line, lint))
+                .map(move |lint| (n, *lint))
+        })
+        .collect()
+}
+
 /// The scanner must be able to fail.
 ///
 /// A checker that reports all-clean because its path handling or its test/production split is
@@ -279,18 +389,9 @@ fn the_scanner_actually_detects_a_suppression() {
                   #[allow(dead_code)]\n\
                   fn fixture() {}\n\
                   }\n";
-    let hits: Vec<(usize, &str)> = production_lines(sample)
-        .into_iter()
-        .flat_map(|(n, l)| {
-            SUPPRESSIONS
-                .iter()
-                .filter(move |lint| suppresses(l, lint))
-                .map(move |lint| (n, *lint))
-        })
-        .collect();
     assert_eq!(
-        hits,
-        vec![(1, "clippy::too_many_arguments"), (3, "dead_code"),],
+        suppression_hits(sample),
+        vec![(1, "clippy::too_many_arguments"), (3, "dead_code")],
         "the matcher must see both suppressions and must not see the one under #[cfg(test)]"
     );
 
@@ -300,8 +401,63 @@ fn the_scanner_actually_detects_a_suppression() {
     assert!(
         production_lines(commented)
             .into_iter()
-            .all(|(_, l)| !suppresses(l, "dead_code")),
+            .all(|(_, line)| !suppresses(line, "dead_code")),
         "a comment naming the lint must be allowed"
+    );
+}
+
+/// A test cfg in the middle of a file must not hide later production allows.
+#[test]
+fn a_mid_file_test_cfg_does_not_hide_later_production_allows() {
+    let declared = "#[cfg(test)]\n\
+                    mod tests;\n\
+                    #[allow(dead_code)]\n\
+                    fn unused() {}\n";
+    assert_eq!(
+        suppression_hits(declared),
+        vec![(3, "dead_code")],
+        "a test module declaration must not hide a later production allow"
+    );
+
+    let block = "#[cfg(test)]\n\
+                 mod tests {\n\
+                 #[allow(dead_code)]\n\
+                 fn fixture() {}\n\
+                 }\n\
+                 #[allow(clippy::too_many_arguments)]\n\
+                 fn wide(a: u8, b: u8) {}\n";
+    assert_eq!(
+        suppression_hits(block),
+        vec![(6, "clippy::too_many_arguments")],
+        "production after a test module block must still be counted"
+    );
+
+    let commented_marker = "#[allow(dead_code)] // exercised by #[cfg(test)]\n\
+                            fn helper() {}\n";
+    assert_eq!(
+        suppression_hits(commented_marker),
+        vec![(1, "dead_code")],
+        "a comment that names #[cfg(test)] must not hide the allow on that line"
+    );
+
+    let test_file = "#![cfg(test)]\n\
+                     #[allow(dead_code)]\n\
+                     fn fixture() {}\n";
+    assert!(
+        suppression_hits(test_file).is_empty(),
+        "a #![cfg(test)] file is test code and must stay out of the production inventory"
+    );
+
+    let impl_with_test_helper = "impl Wide {\n\
+                                 #[allow(clippy::too_many_arguments)]\n\
+                                 fn prod(&self, a: u8) {}\n\
+                                 #[cfg(test)]\n\
+                                 fn helper(&self) {}\n\
+                                 }\n";
+    assert_eq!(
+        suppression_hits(impl_with_test_helper),
+        vec![(2, "clippy::too_many_arguments")],
+        "a cfg(test) method must not hide production allows in the same impl"
     );
 }
 
