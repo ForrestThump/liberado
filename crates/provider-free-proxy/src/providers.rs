@@ -45,6 +45,9 @@ pub struct Upstream {
     pub billing: BillingKind,
     pub allow: ModelAllow,
     pub quota: QuotaBudget,
+    /// Whether to send the OpenRouter-style top-level `reasoning` object. Direct
+    /// OpenAI-compatible vendors (Gemini, Groq, …) reject that unknown field.
+    pub reasoning_field: bool,
 }
 
 impl std::fmt::Debug for Upstream {
@@ -58,6 +61,7 @@ impl std::fmt::Debug for Upstream {
             .field("billing", &self.billing)
             .field("allow", &self.allow)
             .field("quota", &self.quota)
+            .field("reasoning_field", &self.reasoning_field)
             .finish()
     }
 }
@@ -71,6 +75,11 @@ impl Upstream {
     /// Whether sending one more request is known not to bill.
     pub fn may_send(&self) -> bool {
         self.quota.allows_request(self.billing)
+    }
+
+    /// Whether the upstream accepts the OpenRouter-style `reasoning` object.
+    pub fn accepts_reasoning_field(&self) -> bool {
+        self.reasoning_field
     }
 
     /// Build an adapter. Production wiring goes through [`configured_upstreams`].
@@ -92,6 +101,7 @@ impl Upstream {
             billing,
             allow,
             quota: QuotaBudget::unknown(),
+            reasoning_field: true,
         }
     }
 
@@ -342,6 +352,7 @@ pub fn configured_upstreams(lookup: impl Fn(&str) -> Option<String>) -> Vec<Upst
             billing: spec.billing,
             allow: spec.allow,
             quota: QuotaBudget::unknown(),
+            reasoning_field: spec.id == "openrouter",
         });
     }
     out
@@ -453,6 +464,24 @@ mod tests {
         ]));
         assert!(ups.is_empty());
         assert!(!any_listed_key_set(lookup_of(&[("GROQ_API_KEY", "  ")])));
+    }
+
+    #[test]
+    fn only_openrouter_receives_the_reasoning_object_field() {
+        let ups = configured_upstreams(lookup_of(&[
+            ("OPENROUTER_API_KEY", "sk-or"),
+            ("GROQ_API_KEY", "gsk-test"),
+            ("GEMINI_API_KEY", "gm-test"),
+        ]));
+        assert_eq!(ups.len(), 3);
+        for up in &ups {
+            assert_eq!(
+                up.accepts_reasoning_field(),
+                up.id == "openrouter",
+                "{}",
+                up.id
+            );
+        }
     }
 
     #[test]

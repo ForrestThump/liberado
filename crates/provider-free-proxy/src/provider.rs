@@ -176,12 +176,16 @@ impl FreeRouterProvider {
             .candidates_for(&body)
             .await
             .map_err(map_route_error)?;
+        let reasoning = body.get("reasoning").cloned();
         let mut attempted = 0usize;
         let mut last_error: Option<ProviderError> = None;
 
         for candidate in candidates {
             attempted += 1;
-            match self.attempt_candidate(&mut body, &candidate).await? {
+            match self
+                .attempt_candidate(&mut body, &candidate, reasoning.as_ref())
+                .await?
+            {
                 CandidateAttempt::Ready(response) => return Ok((response, name_map)),
                 CandidateAttempt::Retry(error) => last_error = Some(error),
                 CandidateAttempt::Skip => {}
@@ -199,6 +203,7 @@ impl FreeRouterProvider {
         &self,
         body: &mut Value,
         candidate: &RouteCandidate,
+        reasoning: Option<&Value>,
     ) -> ProviderResult<CandidateAttempt> {
         let Some(upstream) = self.service.config.registry.get(&candidate.provider) else {
             return Err(ProviderError::Transport(format!(
@@ -220,6 +225,7 @@ impl FreeRouterProvider {
                 candidate.provider
             )));
         };
+        Self::apply_reasoning(body, reasoning, upstream.accepts_reasoning_field());
         ProxyService::rewrite_model(body, &candidate.upstream_id);
         match self.post_candidate(&url, upstream.bearer(), body).await {
             Ok(response) => self.classify_candidate_response(response, candidate).await,
@@ -233,6 +239,16 @@ impl FreeRouterProvider {
                 );
                 Ok(CandidateAttempt::Retry(ProviderError::Transport(message)))
             }
+        }
+    }
+
+    fn apply_reasoning(body: &mut Value, reasoning: Option<&Value>, accepts: bool) {
+        if accepts {
+            if let Some(reasoning) = reasoning {
+                body["reasoning"] = reasoning.clone();
+            }
+        } else if let Some(object) = body.as_object_mut() {
+            object.remove("reasoning");
         }
     }
 

@@ -42,16 +42,31 @@ fn fm(id: &str) -> FreeModel {
     FreeModel::fixture(id, 100_000, true).with_provider("test")
 }
 
-fn provider_at(base: String, max_attempts: u32) -> FreeRouterProvider {
-    let resolver = Arc::new(BestFreeModelResolver::new(
+fn fixed_resolver() -> Arc<BestFreeModelResolver> {
+    Arc::new(BestFreeModelResolver::new(
         Arc::new(FixedDiscovery(vec![fm("best/m"), fm("second/m")])),
         Arc::new(FailingBenchmarks),
         Arc::new(EmptyScrapes),
         Duration::from_secs(3600),
-    ));
+    ))
+}
+
+fn provider_at(base: String, max_attempts: u32) -> FreeRouterProvider {
     let service = ProxyService::new(
-        resolver,
+        fixed_resolver(),
         ProxyConfig::single(format!("{base}/api/v1"), "sk-key", max_attempts),
+    );
+    FreeRouterProvider::from_service(service, "auto")
+}
+
+fn provider_using(upstream: providers::Upstream, max_attempts: u32) -> FreeRouterProvider {
+    let service = ProxyService::new(
+        fixed_resolver(),
+        ProxyConfig {
+            max_attempts,
+            attempt_timeout: DEFAULT_ATTEMPT_TIMEOUT,
+            registry: providers::UpstreamRegistry::from_upstreams([upstream]),
+        },
     );
     FreeRouterProvider::from_service(service, "auto")
 }
@@ -198,6 +213,62 @@ async fn a_payload_400_does_not_spend_another_candidate() {
         bodies.lock().unwrap().is_empty(),
         "second candidate must not be called"
     );
+}
+
+#[tokio::test]
+async fn provider_reported_400_walks_to_the_next_candidate() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "best/m" })))
+        .respond_with(ResponseTemplate::new(400).set_body_string(
+            r#"{"error":{"message":"Provider returned error","code":400,"metadata":{"provider_name":"Nvidia"}}}"#,
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "second/m" })))
+        .respond_with(Capture(Arc::clone(&bodies)))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let response = provider_at(server.uri(), 2)
+        .complete(one_turn())
+        .await
+        .expect("provider-side 400 fails over");
+    assert_eq!(response.content.as_deref(), Some("ok"));
+    assert_eq!(bodies.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn reasoning_is_omitted_for_an_upstream_that_rejects_it() {
+    let server = MockServer::start().await;
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .respond_with(Capture(Arc::clone(&bodies)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut upstream = providers::Upstream::new_for_tests(
+        "test",
+        format!("{}/api/v1", server.uri()),
+        "sk-key",
+        providers::BillingKind::RateLimitedFree,
+    );
+    upstream.reasoning_field = false;
+
+    provider_using(upstream, 2)
+        .with_reasoning_effort(Some("high".into()))
+        .complete(one_turn())
+        .await
+        .expect("completion");
+    let bodies = bodies.lock().unwrap();
+    assert!(bodies[0].get("reasoning").is_none(), "{}", bodies[0]);
 }
 
 #[tokio::test]

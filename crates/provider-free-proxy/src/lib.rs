@@ -80,8 +80,10 @@
 //!   transport error, 402, 403, unknown-model) walks down the ranked list to the next-best remaining
 //!   free model, up to [`DEFAULT_MAX_ATTEMPTS`](crate::settings::DEFAULT_MAX_ATTEMPTS)
 //!   candidates per request. Each attempt uses **that model's** provider base and key. A 400
-//!   payload error does not spend another candidate. Quota-then-pay candidates are skipped
-//!   *before* a request when remaining quota is unknown or would not cover it.
+//!   payload error does not spend another candidate; an OpenRouter provider-side 400
+//!   (`"Provider returned error"`) does. The OpenRouter-style `reasoning` object is sent only
+//!   to upstreams that accept it; direct OpenAI-compatible vendors omit that field. Quota-then-pay
+//!   candidates are skipped *before* a request when remaining quota is unknown or would not cover it.
 //!
 //! ## Environment
 //!

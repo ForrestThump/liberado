@@ -47,7 +47,9 @@ default_model = "auto"
 
 `default_model = "auto"` selects the best-ranked free model. A free-router provider cannot
 declare a `fallback`; its ranked walk already fails over across free candidates. Role model
-slugs are ignored for this kind. Role temperature and reasoning settings still apply.
+slugs are ignored for this kind. Role temperature and reasoning settings still apply; the
+OpenRouter-style `reasoning` object is sent only to adapters that accept it, while direct
+OpenAI-compatible vendors omit that field.
 
 Set `topology.provider = "free-coding"` to switch the default backend. Change the value back to
 the paid provider name to switch back. No rebuild is needed.

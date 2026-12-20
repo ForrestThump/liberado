@@ -39,6 +39,7 @@ const MODEL_ERROR_MARKERS: &[&str] = &[
     "rate limit exceeded",
     "too many requests",
     "resource_exhausted",
+    "provider returned error",
 ];
 
 /// Default per-candidate HTTP timeout. A hanging peer must not pin the whole ranking walk.
@@ -334,6 +335,10 @@ mod tests {
         assert!(svc.should_fail_over(400, "Rate limit exceeded for this model"));
         assert!(svc.should_fail_over(400, "too many requests"));
         assert!(svc.should_fail_over(400, "RESOURCE_EXHAUSTED: quota"));
+        assert!(svc.should_fail_over(
+            400,
+            r#"{"error":{"message":"Provider returned error","metadata":{"provider_name":"Nvidia"}}}"#
+        ));
         assert!(!svc.should_fail_over(400, "'messages' must be an array"));
     }
 
