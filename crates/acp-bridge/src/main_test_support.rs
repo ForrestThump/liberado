@@ -25,6 +25,7 @@ pub(crate) fn test_bridge_with_tuning(
     Arc::new(Bridge {
         provider,
         backend: "mock".into(),
+        bind_role_models: true,
         catalog: Mutex::new(Vec::new()),
         current_model: Mutex::new("mock-model".into()),
         default_mode: AgentMode::Coding,

@@ -44,12 +44,12 @@ pub use model::{
     CredentialRef, CronDeliveryTuning, CronSchedule, DEFAULT_BIND, DispatchTuning, EnterKey, Grant,
     HookConfig, LifeConfig, MainAgentConfig, MaintenanceTuning, McpConfig, McpPoolingTuning,
     McpTransport, ModelCompactionSettings, Policy, PoolConfig, ProjectConfig, ProviderFallback,
-    ProviderProfile, RemindersConfig, ResolvedProfile, RoleOverride, ScheduleCatchUpSpec,
-    ScheduleTiming, SessionProfile, ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig,
-    ShepherdReviewConfig, SubagentIsolation, TelegramApprovalsTuning, ToolImpact, Topology, Tuning,
-    UnmappedPolicy, VaultRemindersConfig, WEEKLY_SPENDING_JOB, WebAuthnConfig, WebUiConfig,
-    WeeklySpendingConfig, ZonePolicy, has_enabled_weekly_schedule, managed_binary_path,
-    resolve_declared_zone, weekly_open_clock,
+    ProviderKind, ProviderProfile, RemindersConfig, ResolvedProfile, RoleOverride,
+    ScheduleCatchUpSpec, ScheduleTiming, SessionProfile, ShepherdAuthConfig, ShepherdConfig,
+    ShepherdProjectConfig, ShepherdReviewConfig, SubagentIsolation, TelegramApprovalsTuning,
+    ToolImpact, Topology, Tuning, UnmappedPolicy, VaultRemindersConfig, WEEKLY_SPENDING_JOB,
+    WebAuthnConfig, WebUiConfig, WeeklySpendingConfig, ZonePolicy, has_enabled_weekly_schedule,
+    managed_binary_path, resolve_declared_zone, weekly_open_clock,
 };
 pub use source::{ConfigLoadError, ConfigSource};
 pub use validation::validate_merged_config;

@@ -116,6 +116,8 @@ struct Bridge {
     provider: Arc<dyn Provider>,
     /// Inference backend label (`openrouter` | `deepseek` | `openai` | …).
     backend: String,
+    /// False for a free-router profile: coding roles keep the router's own model selection.
+    bind_role_models: bool,
     catalog: Mutex<Vec<CatalogModel>>,
     current_model: Mutex<String>,
     /// Default mode for new sessions (`--mode` / `LIBERADO_ACP_MODE`).
@@ -475,6 +477,7 @@ async fn resolve_bridge_startup() -> Result<Arc<Bridge>, Box<dyn std::error::Err
     Ok(Arc::new(Bridge {
         provider: resolved.provider,
         backend: resolved.backend,
+        bind_role_models: resolved.bind_role_models,
         catalog: Mutex::new(catalog),
         current_model: Mutex::new(resolved.model_id),
         default_mode,
@@ -1219,7 +1222,8 @@ async fn run_goal_prompt(
     };
 
     let model = bridge.current_model.lock().await.clone();
-    let factory = coding_run::role_factory(Arc::clone(&bridge.provider));
+    let factory =
+        coding_run::role_factory_with(Arc::clone(&bridge.provider), bridge.bind_role_models);
 
     emit_agent_text_chunk(
         sink,

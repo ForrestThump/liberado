@@ -15,7 +15,7 @@
 //! `Arc<dyn Provider>`; the fallback wiring or its absence is invisible at the
 //! `Provider`-trait boundary.
 
-use liberado_config::{Config, ProviderFallback, ProviderProfile};
+use liberado_config::{Config, ProviderFallback, ProviderKind, ProviderProfile};
 use liberado_provider::Provider;
 use liberado_provider_openai_compat::OpenAiCompatibleProvider;
 
@@ -38,6 +38,15 @@ pub fn attach_fallback(
         warn_undeclared(primary_profile, fb_cfg);
         return primary;
     };
+    if fb_profile.kind != ProviderKind::OpenAiCompat {
+        tracing::warn!(
+            primary_provider = %primary_profile.name,
+            fallback_provider = %fb_cfg.provider,
+            kind = ?fb_profile.kind,
+            "fallback provider must be kind = \"openai-compat\" — primary will run without fallback"
+        );
+        return primary;
+    }
     build_and_attach(primary_profile, fb_profile, fb_cfg, primary)
 }
 

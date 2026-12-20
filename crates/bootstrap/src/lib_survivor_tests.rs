@@ -52,6 +52,7 @@ impl Drop for KeyGuard {
 
 fn profile(name: &str, model: &str) -> ProviderProfile {
     ProviderProfile {
+        kind: liberado_config::ProviderKind::OpenAiCompat,
         name: name.to_string(),
         base_url: format!("https://{name}.invalid"),
         default_model: model.to_string(),
@@ -354,6 +355,7 @@ async fn a_config_with_fallback_wires_a_working_fallback_end_to_end() {
         vec![
             ProviderProfile {
                 name: "minimax".into(),
+                kind: liberado_config::ProviderKind::OpenAiCompat,
                 base_url: primary.uri(),
                 default_model: "MiniMax-M3".into(),
                 api_key_env: TEST_KEY_ENV.into(),
@@ -367,6 +369,7 @@ async fn a_config_with_fallback_wires_a_working_fallback_end_to_end() {
             },
             ProviderProfile {
                 name: "openrouter".into(),
+                kind: liberado_config::ProviderKind::OpenAiCompat,
                 base_url: fallback.uri(),
                 default_model: "openai/gpt-4o-mini".into(),
                 api_key_env: TEST_KEY_ENV.into(),

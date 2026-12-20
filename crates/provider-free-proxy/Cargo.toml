@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 liberado-common = { workspace = true }
+liberado-provider = { workspace = true }
 axum = { version = "0.8", features = ["json"] }
 regex = { workspace = true }
 reqwest = { workspace = true }
@@ -22,6 +23,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+futures = { workspace = true }
 tokio = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"

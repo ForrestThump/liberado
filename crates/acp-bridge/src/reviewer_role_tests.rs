@@ -99,6 +99,30 @@ async fn the_role_provider_sends_configured_reasoning_effort() {
     );
 }
 
+#[tokio::test]
+async fn free_router_role_factory_keeps_request_model_and_reasoning() {
+    let inner = Arc::new(MockProvider::with_script(
+        "auto",
+        [CompletionResponse::text("ok")],
+    ));
+    let factory = role_factory_with(Arc::clone(&inner) as Arc<dyn Provider>, false);
+    let mut critic = tuning_with_critic("deepseek-v4-flash").critic;
+    critic.reasoning = Some("high".into());
+    let provider = factory.provider_for("critic", &critic).unwrap();
+
+    provider
+        .complete(
+            CompletionRequest::new(vec![Message::user("review")]).with_model(Some("auto".into())),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(provider.model(), "auto");
+    let sent = inner.last_request().expect("request sent");
+    assert_eq!(sent.model, Some("auto".into()));
+    assert_eq!(sent.reasoning, Some("high".into()));
+}
+
 /// With no critic model configured, fall back to the session's rather than dispatching to an
 /// empty model id, which fails at the provider with a worse message.
 #[test]

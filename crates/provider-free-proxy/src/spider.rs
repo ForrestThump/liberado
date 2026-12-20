@@ -50,10 +50,14 @@ impl SpiderClient {
     /// From the same environment variables spider-mcp's own stdio bridge documents:
     /// `SPIDER_MCP_URL` (required; absent means scraping is disabled) and `SPIDER_MCP_TOKEN`.
     pub fn from_env() -> Option<Self> {
-        let base_url = std::env::var("SPIDER_MCP_URL")
-            .ok()
-            .filter(|s| !s.trim().is_empty())?;
-        Some(Self::new(base_url, std::env::var("SPIDER_MCP_TOKEN").ok()))
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// Environment-driven constructor through an injected lookup, for deterministic tests and
+    /// the in-process provider.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let base_url = lookup("SPIDER_MCP_URL").filter(|s| !s.trim().is_empty())?;
+        Some(Self::new(base_url, lookup("SPIDER_MCP_TOKEN")))
     }
 
     /// Fetch one page as markdown. Any failure — transport, non-2xx, error-shaped body,

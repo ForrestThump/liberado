@@ -721,23 +721,25 @@ fn workspace_env(
 #[derive(Clone)]
 struct RoleBoundProvider {
     inner: Arc<dyn Provider>,
-    model: String,
+    /// `None` leaves the role model unbound (free-router mode): the session/request model and the
+    /// router's own `auto` selection are preserved, while reasoning overrides still apply.
+    model: Option<String>,
     reasoning: Option<String>,
 }
 
 #[async_trait::async_trait]
 impl Provider for RoleBoundProvider {
     fn model(&self) -> String {
-        self.model.clone()
+        self.model.clone().unwrap_or_else(|| self.inner.model())
     }
 
     async fn complete(&self, request: CompletionRequest) -> ProviderResult<CompletionResponse> {
+        let request = match &self.model {
+            Some(model) => request.with_model(Some(model.clone())),
+            None => request,
+        };
         self.inner
-            .complete(
-                request
-                    .with_model(Some(self.model.clone()))
-                    .with_reasoning(self.reasoning.clone()),
-            )
+            .complete(request.with_reasoning(self.reasoning.clone()))
             .await
     }
 
@@ -745,12 +747,12 @@ impl Provider for RoleBoundProvider {
         &self,
         request: CompletionRequest,
     ) -> ProviderResult<CompletionStream> {
+        let request = match &self.model {
+            Some(model) => request.with_model(Some(model.clone())),
+            None => request,
+        };
         self.inner
-            .complete_stream(
-                request
-                    .with_model(Some(self.model.clone()))
-                    .with_reasoning(self.reasoning.clone()),
-            )
+            .complete_stream(request.with_reasoning(self.reasoning.clone()))
             .await
     }
 
@@ -762,6 +764,7 @@ impl Provider for RoleBoundProvider {
 #[derive(Clone)]
 struct RoleProviderFactory {
     provider: Arc<dyn Provider>,
+    bind_role_models: bool,
 }
 
 impl CoderProviderFactory for RoleProviderFactory {
@@ -772,15 +775,28 @@ impl CoderProviderFactory for RoleProviderFactory {
     ) -> Result<Arc<dyn Provider>, liberado_coder_core::CoderError> {
         Ok(Arc::new(RoleBoundProvider {
             inner: Arc::clone(&self.provider),
-            model: config.model.clone(),
+            model: self.bind_role_models.then(|| config.model.clone()),
             reasoning: config.reasoning.clone(),
         }))
     }
 }
 
 /// Build providers that share the ACP connection profile but honour each coding role's model.
+#[cfg(test)]
 pub fn role_factory(provider: Arc<dyn Provider>) -> Arc<dyn CoderProviderFactory> {
-    Arc::new(RoleProviderFactory { provider })
+    role_factory_with(provider, true)
+}
+
+/// Build role providers, optionally ignoring role model slugs (free-router mode) while still
+/// forwarding role reasoning effort.
+pub fn role_factory_with(
+    provider: Arc<dyn Provider>,
+    bind_role_models: bool,
+) -> Arc<dyn CoderProviderFactory> {
+    Arc::new(RoleProviderFactory {
+        provider,
+        bind_role_models,
+    })
 }
 
 /// Payload fragment for logging / diagnostics (not a GoalSpec — ACP owns the wire session).

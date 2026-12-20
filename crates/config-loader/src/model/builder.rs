@@ -1524,6 +1524,7 @@ fn provider_profile(name: &str) -> crate::ProviderProfile {
     use crate::ProviderProfile;
     ProviderProfile {
         name: name.into(),
+        kind: crate::ProviderKind::OpenAiCompat,
         base_url: format!("https://{name}.example.com"),
         default_model: "some-model".into(),
         api_key_env: format!("{}_API_KEY", name.to_uppercase()),
