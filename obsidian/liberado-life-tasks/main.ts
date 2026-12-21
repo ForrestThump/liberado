@@ -14,6 +14,7 @@ import {
   type SortKey,
   DEFAULT_BASE_URL,
   TASK_PAGE_SIZE,
+  type HabitCreate,
   type HabitHistory,
   type HabitRecurrence,
   type HabitRow,
@@ -21,6 +22,7 @@ import {
   type Weekday,
   TASK_PRIORITIES,
   type TaskCompletion,
+  type TaskCreate,
   type TaskEdit,
   type TaskReopen,
   type TaskRow,
@@ -42,6 +44,7 @@ import {
   habitArchiveUrl,
   habitCheckinBody,
   habitCheckinUrl,
+  habitCreateIssue,
   habitHistoryFromApi,
   habitHistoryUrl,
   WEEKDAYS,
@@ -191,10 +194,6 @@ class LifeTasksView extends ItemView {
   private messageEl: HTMLElement | null = null;
   private countEl: HTMLElement | null = null;
   private statusSelect: HTMLSelectElement | null = null;
-  private nameInput: HTMLInputElement | null = null;
-  private createButton: HTMLButtonElement | null = null;
-  private createErrorEl: HTMLElement | null = null;
-  private createBusy = false;
   private loadGeneration = 0;
   private readonly busyTasks = new Set<string>();
 
@@ -222,9 +221,6 @@ class LifeTasksView extends ItemView {
 
   async onClose(): Promise<void> {
     this.frameReady = false;
-    this.nameInput = null;
-    this.createButton = null;
-    this.createErrorEl = null;
     this.statusSelect = null;
     this.contentEl.empty();
   }
@@ -300,19 +296,6 @@ class LifeTasksView extends ItemView {
     root.empty();
     root.addClass("liberado-life-tasks");
 
-    const form = root.createEl("form", { cls: "liberado-life-task-create" });
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void this.submitNewTask();
-    });
-    const nameLabel = form.createEl("label");
-    nameLabel.setText("New task");
-    this.nameInput = nameLabel.createEl("input", { type: "text" });
-    this.nameInput.placeholder = "Name";
-    this.createButton = form.createEl("button", { text: "Add", cls: "mod-cta" });
-    this.createButton.type = "submit";
-    this.createErrorEl = root.createDiv({ cls: "liberado-life-detail-error" });
-
     const filters = root.createDiv({ cls: "liberado-life-filters" });
 
     const statusLabel = filters.createEl("label");
@@ -366,6 +349,7 @@ class LifeTasksView extends ItemView {
     }
     this.tableBody = table.createEl("tbody");
     this.compactList = root.createEl("ul", { cls: "liberado-life-compact" });
+    addFloatingAddButton(root, "Add task", () => this.openCreateDialog());
     this.bindLayout();
     this.frameReady = true;
     this.syncStatusOptions();
@@ -461,6 +445,10 @@ class LifeTasksView extends ItemView {
       (id, write) => this.postTaskWrite(id, write),
       (id, edit) => this.patchTask(id, edit),
     ).open();
+  }
+
+  private openCreateDialog(): void {
+    new TaskCreateModal(this.app, (draft) => this.postCreate(draft)).open();
   }
 
   private addTaskCheckbox(parent: HTMLElement, task: TaskRow): void {
@@ -602,42 +590,12 @@ class LifeTasksView extends ItemView {
     return saved;
   }
 
-  private async submitNewTask(): Promise<void> {
-    if (this.createBusy) return;
-    const text = this.nameInput?.value ?? "";
-    const issue = taskCreateIssue(text);
-    if (issue === "text") {
-      this.createErrorEl?.setText("Enter a task name.");
-      return;
-    }
-    if (issue === "line") {
-      this.createErrorEl?.setText("Enter a single-line task name.");
-      return;
-    }
-    this.createBusy = true;
-    this.createButton?.setText("Saving…");
-    if (this.createButton) this.createButton.disabled = true;
-    if (this.nameInput) this.nameInput.disabled = true;
-    this.createErrorEl?.setText("");
-    try {
-      await this.postCreate(text);
-      if (this.nameInput) this.nameInput.value = "";
-    } catch (error) {
-      this.createErrorEl?.setText(dialogErrorText(error));
-    } finally {
-      this.createBusy = false;
-      this.createButton?.setText("Add");
-      if (this.createButton) this.createButton.disabled = false;
-      if (this.nameInput) this.nameInput.disabled = false;
-    }
-  }
-
-  private async postCreate(text: string): Promise<void> {
+  private async postCreate(draft: TaskCreate): Promise<void> {
     const base = this.plugin.daemonBaseUrl();
     if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
-    const body = taskCreateBody(text);
+    const body = taskCreateBody(draft);
     if (!body) throw new LifeRequestError("bad-edit");
     const response = await withTimeout(
       requestUrl({
@@ -698,10 +656,6 @@ class LifeHabitsView extends ItemView {
   private layoutBound = false;
   private messageEl: HTMLElement | null = null;
   private countEl: HTMLElement | null = null;
-  private nameInput: HTMLInputElement | null = null;
-  private createButton: HTMLButtonElement | null = null;
-  private createErrorEl: HTMLElement | null = null;
-  private createBusy = false;
   private loadGeneration = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: LiberadoLifeTasksPlugin) {
@@ -728,9 +682,6 @@ class LifeHabitsView extends ItemView {
 
   async onClose(): Promise<void> {
     this.frameReady = false;
-    this.nameInput = null;
-    this.createButton = null;
-    this.createErrorEl = null;
     this.contentEl.empty();
   }
 
@@ -785,18 +736,6 @@ class LifeHabitsView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("liberado-life-habits");
-    const form = root.createEl("form", { cls: "liberado-life-habit-create" });
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void this.submitNewHabit();
-    });
-    const nameLabel = form.createEl("label");
-    nameLabel.setText("New habit");
-    this.nameInput = nameLabel.createEl("input", { type: "text" });
-    this.nameInput.placeholder = "Name";
-    this.createButton = form.createEl("button", { text: "Add", cls: "mod-cta" });
-    this.createButton.type = "submit";
-    this.createErrorEl = root.createDiv({ cls: "liberado-life-detail-error" });
     this.messageEl = root.createDiv({ cls: "liberado-life-message" });
     this.countEl = root.createDiv({ cls: "liberado-life-count" });
     const table = root.createEl("table", { cls: "liberado-life-table" });
@@ -806,6 +745,7 @@ class LifeHabitsView extends ItemView {
     }
     this.tableBody = table.createEl("tbody");
     this.compactList = root.createEl("ul", { cls: "liberado-life-compact" });
+    addFloatingAddButton(root, "Add habit", () => this.openCreateDialog());
     this.bindLayout();
     this.frameReady = true;
     this.paintRows();
@@ -834,28 +774,18 @@ class LifeHabitsView extends ItemView {
     this.applyLayout();
   }
 
-  private async submitNewHabit(): Promise<void> {
-    if (this.createBusy) return;
-    const name = this.nameInput?.value ?? "";
-    if (!habitCheckinBody(name)) {
-      this.createErrorEl?.setText("Enter a habit name.");
-      return;
+  private openCreateDialog(): void {
+    new HabitCreateModal(this.app, (draft) => this.createHabit(draft)).open();
+  }
+
+  private async createHabit(draft: HabitCreate): Promise<void> {
+    if (habitCreateIssue(draft)) throw new LifeRequestError("bad-id");
+    await this.postCheckin(draft.name);
+    if (draft.times.length > 0) {
+      await this.putReminders(draft.name, draft.times);
     }
-    this.createBusy = true;
-    this.createButton?.setText("Saving…");
-    if (this.createButton) this.createButton.disabled = true;
-    if (this.nameInput) this.nameInput.disabled = true;
-    this.createErrorEl?.setText("");
-    try {
-      await this.postCheckin(name);
-      if (this.nameInput) this.nameInput.value = "";
-    } catch (error) {
-      this.createErrorEl?.setText(habitErrorText(error));
-    } finally {
-      this.createBusy = false;
-      this.createButton?.setText("Add");
-      if (this.createButton) this.createButton.disabled = false;
-      if (this.nameInput) this.nameInput.disabled = false;
+    if (draft.recurrence) {
+      await this.putRecurrence(draft.name, draft.recurrence);
     }
   }
 
@@ -1053,6 +983,432 @@ class LifeHabitsView extends ItemView {
       throw new LifeRequestError("http", response.status, errorDetail(response.json));
     }
     return habitRecurrenceFromApi(response.json);
+  }
+}
+
+function addFloatingAddButton(root: HTMLElement, label: string, onClick: () => void): void {
+  const button = root.createEl("button", { cls: "liberado-life-add-fab", text: "+" });
+  button.type = "button";
+  button.setAttr("aria-label", label);
+  button.addEventListener("click", onClick);
+}
+
+class TaskCreateModal extends Modal {
+  private readonly onCreate: (draft: TaskCreate) => Promise<void>;
+  private textInput: HTMLInputElement | null = null;
+  private dueInput: HTMLInputElement | null = null;
+  private scheduledInput: HTMLInputElement | null = null;
+  private prioritySelect: HTMLSelectElement | null = null;
+  private saveButton: HTMLButtonElement | null = null;
+  private cancelButton: HTMLButtonElement | null = null;
+  private errorEl: HTMLElement | null = null;
+  private busy = false;
+
+  constructor(app: App, onCreate: (draft: TaskCreate) => Promise<void>) {
+    super(app);
+    this.onCreate = onCreate;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.addClass("liberado-life-detail");
+    contentEl.createEl("h2", { text: "New task" });
+    const form = contentEl.createEl("form", { cls: "liberado-life-detail-form" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.save();
+    });
+    this.textInput = this.addField(form, "Name", "text");
+    this.textInput.placeholder = "Name";
+    this.dueInput = this.addField(form, "Due", "date");
+    this.scheduledInput = this.addField(form, "Scheduled", "date");
+    const priorityRow = form.createEl("label");
+    priorityRow.createSpan({ text: "Priority" });
+    this.prioritySelect = priorityRow.createEl("select");
+    for (const priority of ["", ...TASK_PRIORITIES]) {
+      const option = this.prioritySelect.createEl("option", {
+        text: priority === "" ? "None" : priority,
+      });
+      option.value = priority;
+    }
+    const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
+    const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
+    this.saveButton = buttons.createEl("button", { text: "Add", cls: "mod-cta" });
+    this.saveButton.type = "button";
+    this.saveButton.addEventListener("click", () => {
+      void this.save();
+    });
+    this.cancelButton = buttons.createEl("button", { text: "Cancel" });
+    this.cancelButton.type = "button";
+    this.cancelButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.close();
+    });
+    this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
+    this.textInput.focus();
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+    this.textInput = null;
+    this.dueInput = null;
+    this.scheduledInput = null;
+    this.prioritySelect = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.errorEl = null;
+  }
+
+  private addField(parent: HTMLElement, label: string, type: string): HTMLInputElement {
+    const row = parent.createEl("label");
+    row.createSpan({ text: label });
+    return row.createEl("input", { type });
+  }
+
+  private draft(): TaskCreate {
+    return {
+      text: this.textInput?.value ?? "",
+      due: this.dueInput?.value ?? "",
+      scheduled: this.scheduledInput?.value ?? "",
+      priority: this.prioritySelect?.value ?? "",
+    };
+  }
+
+  private async save(): Promise<void> {
+    if (this.busy) return;
+    const draft = this.draft();
+    const issue = taskCreateIssue(draft);
+    if (issue === "text") {
+      this.errorEl?.setText("Enter a task name.");
+      return;
+    }
+    if (issue === "line") {
+      this.errorEl?.setText("Enter a single-line task name.");
+      return;
+    }
+    if (issue === "date") {
+      this.errorEl?.setText("Enter dates as YYYY-MM-DD.");
+      return;
+    }
+    if (issue === "priority") {
+      this.errorEl?.setText("Choose a listed priority.");
+      return;
+    }
+    this.busy = true;
+    if (this.saveButton) {
+      this.saveButton.disabled = true;
+      this.saveButton.setText("Saving…");
+    }
+    if (this.cancelButton) this.cancelButton.disabled = true;
+    this.errorEl?.setText("");
+    try {
+      await this.onCreate(draft);
+      this.close();
+    } catch (error) {
+      this.busy = false;
+      if (this.saveButton) {
+        this.saveButton.disabled = false;
+        this.saveButton.setText("Add");
+      }
+      if (this.cancelButton) this.cancelButton.disabled = false;
+      this.errorEl?.setText(dialogErrorText(error));
+    }
+  }
+}
+
+class HabitCreateModal extends Modal {
+  private readonly onCreate: (draft: HabitCreate) => Promise<void>;
+  private nameInput: HTMLInputElement | null = null;
+  private draftTimes: string[] = [];
+  private timesEl: HTMLElement | null = null;
+  private repeatOn = false;
+  private repeatBox: HTMLInputElement | null = null;
+  private repeatFields: HTMLElement | null = null;
+  private repeatInterval = "1";
+  private repeatUnit: RecurrenceUnit = "day";
+  private repeatDays = new Set<Weekday>();
+  private repeatEnd: "never" | "on" | "after" = "never";
+  private repeatDate = "";
+  private repeatCount = "1";
+  private weekdayEl: HTMLElement | null = null;
+  private endDateEl: HTMLElement | null = null;
+  private endCountEl: HTMLElement | null = null;
+  private intervalInput: HTMLInputElement | null = null;
+  private unitSelect: HTMLSelectElement | null = null;
+  private endSelect: HTMLSelectElement | null = null;
+  private dateInput: HTMLInputElement | null = null;
+  private countInput: HTMLInputElement | null = null;
+  private saveButton: HTMLButtonElement | null = null;
+  private cancelButton: HTMLButtonElement | null = null;
+  private errorEl: HTMLElement | null = null;
+  private busy = false;
+
+  constructor(app: App, onCreate: (draft: HabitCreate) => Promise<void>) {
+    super(app);
+    this.onCreate = onCreate;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.addClass("liberado-life-detail");
+    contentEl.createEl("h2", { text: "New habit" });
+    const form = contentEl.createEl("form", { cls: "liberado-life-detail-form" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.save();
+    });
+    const row = form.createEl("label");
+    row.createSpan({ text: "Name" });
+    this.nameInput = row.createEl("input", { type: "text" });
+    this.nameInput.placeholder = "Name";
+    contentEl.createEl("h3", { text: "Reminders" });
+    this.timesEl = contentEl.createDiv({ cls: "liberado-life-habit-times" });
+    const timeActions = contentEl.createDiv({ cls: "liberado-life-detail-buttons" });
+    const addTime = timeActions.createEl("button", { text: "Add time" });
+    addTime.type = "button";
+    addTime.addEventListener("click", () => this.addTime());
+    this.paintTimes();
+    contentEl.createEl("h3", { text: "Repeat" });
+    const repeatToggle = contentEl.createEl("label", { cls: "liberado-life-habit-repeat-toggle" });
+    this.repeatBox = repeatToggle.createEl("input");
+    this.repeatBox.type = "checkbox";
+    this.repeatBox.checked = this.repeatOn;
+    this.repeatBox.addEventListener("change", () => {
+      this.repeatOn = this.repeatBox?.checked === true;
+      this.syncRepeatVisible();
+    });
+    repeatToggle.appendText("Repeat");
+    this.repeatFields = contentEl.createDiv({ cls: "liberado-life-habit-repeat-fields" });
+    this.paintRepeat(this.repeatFields);
+    this.syncRepeatVisible();
+    const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
+    const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
+    this.saveButton = buttons.createEl("button", { text: "Add", cls: "mod-cta" });
+    this.saveButton.type = "button";
+    this.saveButton.addEventListener("click", () => {
+      void this.save();
+    });
+    this.cancelButton = buttons.createEl("button", { text: "Cancel" });
+    this.cancelButton.type = "button";
+    this.cancelButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.close();
+    });
+    this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
+    this.nameInput.focus();
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+    this.nameInput = null;
+    this.timesEl = null;
+    this.repeatBox = null;
+    this.repeatFields = null;
+    this.weekdayEl = null;
+    this.endDateEl = null;
+    this.endCountEl = null;
+    this.intervalInput = null;
+    this.unitSelect = null;
+    this.endSelect = null;
+    this.dateInput = null;
+    this.countInput = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.errorEl = null;
+  }
+
+  private paintTimes(): void {
+    const host = this.timesEl;
+    if (!host) return;
+    host.empty();
+    if (this.draftTimes.length === 0) {
+      host.setText("No reminders.");
+      return;
+    }
+    this.draftTimes.forEach((time, index) => {
+      const row = host.createDiv({ cls: "liberado-life-habit-time" });
+      const input = row.createEl("input");
+      input.type = "time";
+      input.step = "60";
+      input.value = time;
+      input.addEventListener("input", () => {
+        this.draftTimes[index] = input.value;
+      });
+      const remove = row.createEl("button", { text: "Remove" });
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        if (this.busy) return;
+        this.draftTimes.splice(index, 1);
+        this.paintTimes();
+      });
+    });
+  }
+
+  private addTime(): void {
+    if (this.busy) return;
+    this.draftTimes.push("");
+    this.paintTimes();
+    const inputs = this.timesEl?.querySelectorAll("input");
+    inputs?.item(inputs.length - 1)?.focus();
+  }
+
+  private paintRepeat(host: HTMLElement): void {
+    const every = host.createDiv({ cls: "liberado-life-habit-repeat" });
+    every.createSpan({ text: "Every" });
+    this.intervalInput = every.createEl("input");
+    this.intervalInput.type = "number";
+    this.intervalInput.min = "1";
+    this.intervalInput.step = "1";
+    this.intervalInput.value = this.repeatInterval;
+    this.intervalInput.addEventListener("input", () => {
+      this.repeatInterval = this.intervalInput?.value ?? "";
+    });
+    this.unitSelect = every.createEl("select");
+    for (const unit of ["day", "week", "month", "year"] as const) {
+      const option = this.unitSelect.createEl("option", { text: unit });
+      option.value = unit;
+    }
+    this.unitSelect.value = this.repeatUnit;
+    this.unitSelect.addEventListener("change", () => {
+      const value = this.unitSelect?.value ?? "day";
+      this.repeatUnit = value === "week" || value === "month" || value === "year" ? value : "day";
+      this.syncRepeatExtras();
+    });
+    this.weekdayEl = host.createDiv({ cls: "liberado-life-habit-weekdays" });
+    for (const day of WEEKDAYS) {
+      const label = this.weekdayEl.createEl("label");
+      const box = label.createEl("input");
+      box.type = "checkbox";
+      box.checked = this.repeatDays.has(day);
+      box.addEventListener("change", () => {
+        if (box.checked) this.repeatDays.add(day);
+        else this.repeatDays.delete(day);
+      });
+      label.appendText(weekdayLabel(day));
+    }
+    const end = host.createDiv({ cls: "liberado-life-habit-repeat" });
+    end.createSpan({ text: "End" });
+    this.endSelect = end.createEl("select");
+    for (const [value, text] of [
+      ["never", "never"],
+      ["on", "on a date"],
+      ["after", "after a count"],
+    ] as const) {
+      const option = this.endSelect.createEl("option", { text });
+      option.value = value;
+    }
+    this.endSelect.value = this.repeatEnd;
+    this.endSelect.addEventListener("change", () => {
+      const value = this.endSelect?.value;
+      this.repeatEnd = value === "on" || value === "after" ? value : "never";
+      this.syncRepeatExtras();
+    });
+    this.endDateEl = host.createDiv({ cls: "liberado-life-habit-end-date" });
+    this.dateInput = this.endDateEl.createEl("input");
+    this.dateInput.type = "date";
+    this.dateInput.value = this.repeatDate;
+    this.dateInput.addEventListener("input", () => {
+      this.repeatDate = this.dateInput?.value ?? "";
+    });
+    this.endCountEl = host.createDiv({ cls: "liberado-life-habit-end-count" });
+    this.endCountEl.createSpan({ text: "Times" });
+    this.countInput = this.endCountEl.createEl("input");
+    this.countInput.type = "number";
+    this.countInput.min = "1";
+    this.countInput.step = "1";
+    this.countInput.value = this.repeatCount;
+    this.countInput.addEventListener("input", () => {
+      this.repeatCount = this.countInput?.value ?? "";
+    });
+    this.syncRepeatExtras();
+  }
+
+  private syncRepeatVisible(): void {
+    this.repeatFields?.toggleClass("is-hidden", !this.repeatOn);
+  }
+
+  private syncRepeatExtras(): void {
+    this.weekdayEl?.toggleClass("is-hidden", this.repeatUnit !== "week");
+    this.endDateEl?.toggleClass("is-hidden", this.repeatEnd !== "on");
+    this.endCountEl?.toggleClass("is-hidden", this.repeatEnd !== "after");
+  }
+
+  private currentRule(): HabitRecurrence {
+    const interval = Number(this.repeatInterval);
+    const count = Number(this.repeatCount);
+    const end =
+      this.repeatEnd === "on"
+        ? { type: "on" as const, date: this.repeatDate.trim() }
+        : this.repeatEnd === "after"
+          ? { type: "after" as const, count: Number.isInteger(count) ? count : 0 }
+          : { type: "never" as const };
+    return {
+      interval: Number.isInteger(interval) ? interval : 0,
+      unit: this.repeatUnit,
+      weekdays: WEEKDAYS.filter((day) => this.repeatDays.has(day)),
+      end,
+    };
+  }
+
+  private draft(): HabitCreate {
+    return {
+      name: this.nameInput?.value ?? "",
+      times: [...this.draftTimes],
+      recurrence: this.repeatOn ? this.currentRule() : null,
+    };
+  }
+
+  private async save(): Promise<void> {
+    if (this.busy) return;
+    const draft = this.draft();
+    const issue = habitCreateIssue(draft);
+    if (issue === "name") {
+      this.errorEl?.setText("Enter a habit name.");
+      return;
+    }
+    if (issue === "duplicate") {
+      this.errorEl?.setText("Use each time once.");
+      return;
+    }
+    if (issue === "blank" || issue === "invalid") {
+      this.errorEl?.setText("Enter each time as HH:MM.");
+      return;
+    }
+    if (issue === "weekdays") {
+      this.errorEl?.setText("Pick at least one day.");
+      return;
+    }
+    if (issue === "date") {
+      this.errorEl?.setText("Enter an end date.");
+      return;
+    }
+    if (issue === "count") {
+      this.errorEl?.setText("Enter how many times.");
+      return;
+    }
+    if (issue) {
+      this.errorEl?.setText("Enter a number of at least 1.");
+      return;
+    }
+    this.busy = true;
+    if (this.saveButton) {
+      this.saveButton.disabled = true;
+      this.saveButton.setText("Saving…");
+    }
+    if (this.cancelButton) this.cancelButton.disabled = true;
+    this.errorEl?.setText("");
+    try {
+      await this.onCreate(draft);
+      this.close();
+    } catch (error) {
+      this.busy = false;
+      if (this.saveButton) {
+        this.saveButton.disabled = false;
+        this.saveButton.setText("Add");
+      }
+      if (this.cancelButton) this.cancelButton.disabled = false;
+      this.errorEl?.setText(habitErrorText(error));
+    }
   }
 }
 

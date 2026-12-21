@@ -67,15 +67,29 @@ function tasksUrl(baseUrl, query = {}) {
 function taskCreateUrl(baseUrl) {
   return `${baseOrigin(baseUrl)}/api/life/tasks`;
 }
-function taskCreateIssue(text) {
-  const trimmed = text.trim();
+function taskCreateIssue(draft) {
+  const trimmed = draft.text.trim();
   if (!trimmed) return "text";
   if (trimmed.includes("\n") || trimmed.includes("\r")) return "line";
+  if (draft.due.trim() && !DAY_PATTERN.test(draft.due.trim())) return "date";
+  if (draft.scheduled.trim() && !DAY_PATTERN.test(draft.scheduled.trim())) return "date";
+  const priority = draft.priority.trim().toLowerCase();
+  const known = TASK_PRIORITIES.includes(priority);
+  if (priority && priority !== "normal" && !known) return "priority";
   return null;
 }
-function taskCreateBody(text) {
-  if (taskCreateIssue(text)) return null;
-  return JSON.stringify({ text: text.trim() });
+function taskCreateBody(draft) {
+  if (taskCreateIssue(draft)) return null;
+  const body = {
+    text: draft.text.trim()
+  };
+  const due = draft.due.trim();
+  const scheduled = draft.scheduled.trim();
+  const priority = draft.priority.trim().toLowerCase();
+  if (due) body.due_date = due;
+  if (scheduled) body.scheduled_date = scheduled;
+  if (priority && priority !== "normal") body.priority = priority;
+  return JSON.stringify(body);
 }
 function createTaskFromApi(body) {
   if (!body || typeof body !== "object") {
@@ -339,6 +353,13 @@ function habitCheckinBody(habit) {
   const trimmed = habit.trim();
   if (!trimmed) return null;
   return JSON.stringify({ habit: trimmed });
+}
+function habitCreateIssue(draft) {
+  if (!habitCheckinBody(draft.name)) return "name";
+  const timesIssue = reminderTimesIssue(draft.times);
+  if (timesIssue) return timesIssue;
+  if (draft.recurrence) return recurrenceIssue(draft.recurrence);
+  return null;
 }
 function historyRouteMissing(status) {
   return status === 404 || status === 405;
@@ -676,10 +697,6 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     this.messageEl = null;
     this.countEl = null;
     this.statusSelect = null;
-    this.nameInput = null;
-    this.createButton = null;
-    this.createErrorEl = null;
-    this.createBusy = false;
     this.loadGeneration = 0;
     this.busyTasks = /* @__PURE__ */ new Set();
     this.plugin = plugin;
@@ -699,9 +716,6 @@ var LifeTasksView = class extends import_obsidian.ItemView {
   }
   async onClose() {
     this.frameReady = false;
-    this.nameInput = null;
-    this.createButton = null;
-    this.createErrorEl = null;
     this.statusSelect = null;
     this.contentEl.empty();
   }
@@ -764,18 +778,6 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("liberado-life-tasks");
-    const form = root.createEl("form", { cls: "liberado-life-task-create" });
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void this.submitNewTask();
-    });
-    const nameLabel = form.createEl("label");
-    nameLabel.setText("New task");
-    this.nameInput = nameLabel.createEl("input", { type: "text" });
-    this.nameInput.placeholder = "Name";
-    this.createButton = form.createEl("button", { text: "Add", cls: "mod-cta" });
-    this.createButton.type = "submit";
-    this.createErrorEl = root.createDiv({ cls: "liberado-life-detail-error" });
     const filters = root.createDiv({ cls: "liberado-life-filters" });
     const statusLabel = filters.createEl("label");
     statusLabel.setText("Status");
@@ -824,6 +826,7 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     }
     this.tableBody = table.createEl("tbody");
     this.compactList = root.createEl("ul", { cls: "liberado-life-compact" });
+    addFloatingAddButton(root, "Add task", () => this.openCreateDialog());
     this.bindLayout();
     this.frameReady = true;
     this.syncStatusOptions();
@@ -912,6 +915,9 @@ var LifeTasksView = class extends import_obsidian.ItemView {
       (id, write) => this.postTaskWrite(id, write),
       (id, edit) => this.patchTask(id, edit)
     ).open();
+  }
+  openCreateDialog() {
+    new TaskCreateModal(this.app, (draft) => this.postCreate(draft)).open();
   }
   addTaskCheckbox(parent, task) {
     const state = taskCheckboxState(task);
@@ -1046,41 +1052,12 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     this.paintRows();
     return saved;
   }
-  async submitNewTask() {
-    if (this.createBusy) return;
-    const text = this.nameInput?.value ?? "";
-    const issue = taskCreateIssue(text);
-    if (issue === "text") {
-      this.createErrorEl?.setText("Enter a task name.");
-      return;
-    }
-    if (issue === "line") {
-      this.createErrorEl?.setText("Enter a single-line task name.");
-      return;
-    }
-    this.createBusy = true;
-    this.createButton?.setText("Saving\u2026");
-    if (this.createButton) this.createButton.disabled = true;
-    if (this.nameInput) this.nameInput.disabled = true;
-    this.createErrorEl?.setText("");
-    try {
-      await this.postCreate(text);
-      if (this.nameInput) this.nameInput.value = "";
-    } catch (error) {
-      this.createErrorEl?.setText(dialogErrorText(error));
-    } finally {
-      this.createBusy = false;
-      this.createButton?.setText("Add");
-      if (this.createButton) this.createButton.disabled = false;
-      if (this.nameInput) this.nameInput.disabled = false;
-    }
-  }
-  async postCreate(text) {
+  async postCreate(draft) {
     const base = this.plugin.daemonBaseUrl();
     if (!base) throw new LifeRequestError("bad-base-url");
     const token = this.plugin.settings.apiToken.trim();
     if (!token) throw new LifeRequestError("missing-token");
-    const body = taskCreateBody(text);
+    const body = taskCreateBody(draft);
     if (!body) throw new LifeRequestError("bad-edit");
     const response = await withTimeout(
       (0, import_obsidian.requestUrl)({
@@ -1140,10 +1117,6 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     this.layoutBound = false;
     this.messageEl = null;
     this.countEl = null;
-    this.nameInput = null;
-    this.createButton = null;
-    this.createErrorEl = null;
-    this.createBusy = false;
     this.loadGeneration = 0;
     this.plugin = plugin;
   }
@@ -1162,9 +1135,6 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
   }
   async onClose() {
     this.frameReady = false;
-    this.nameInput = null;
-    this.createButton = null;
-    this.createErrorEl = null;
     this.contentEl.empty();
   }
   async reload() {
@@ -1217,18 +1187,6 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("liberado-life-habits");
-    const form = root.createEl("form", { cls: "liberado-life-habit-create" });
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void this.submitNewHabit();
-    });
-    const nameLabel = form.createEl("label");
-    nameLabel.setText("New habit");
-    this.nameInput = nameLabel.createEl("input", { type: "text" });
-    this.nameInput.placeholder = "Name";
-    this.createButton = form.createEl("button", { text: "Add", cls: "mod-cta" });
-    this.createButton.type = "submit";
-    this.createErrorEl = root.createDiv({ cls: "liberado-life-detail-error" });
     this.messageEl = root.createDiv({ cls: "liberado-life-message" });
     this.countEl = root.createDiv({ cls: "liberado-life-count" });
     const table = root.createEl("table", { cls: "liberado-life-table" });
@@ -1238,6 +1196,7 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     }
     this.tableBody = table.createEl("tbody");
     this.compactList = root.createEl("ul", { cls: "liberado-life-compact" });
+    addFloatingAddButton(root, "Add habit", () => this.openCreateDialog());
     this.bindLayout();
     this.frameReady = true;
     this.paintRows();
@@ -1262,28 +1221,17 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
     this.paintCompact(this.habits);
     this.applyLayout();
   }
-  async submitNewHabit() {
-    if (this.createBusy) return;
-    const name = this.nameInput?.value ?? "";
-    if (!habitCheckinBody(name)) {
-      this.createErrorEl?.setText("Enter a habit name.");
-      return;
+  openCreateDialog() {
+    new HabitCreateModal(this.app, (draft) => this.createHabit(draft)).open();
+  }
+  async createHabit(draft) {
+    if (habitCreateIssue(draft)) throw new LifeRequestError("bad-id");
+    await this.postCheckin(draft.name);
+    if (draft.times.length > 0) {
+      await this.putReminders(draft.name, draft.times);
     }
-    this.createBusy = true;
-    this.createButton?.setText("Saving\u2026");
-    if (this.createButton) this.createButton.disabled = true;
-    if (this.nameInput) this.nameInput.disabled = true;
-    this.createErrorEl?.setText("");
-    try {
-      await this.postCheckin(name);
-      if (this.nameInput) this.nameInput.value = "";
-    } catch (error) {
-      this.createErrorEl?.setText(habitErrorText(error));
-    } finally {
-      this.createBusy = false;
-      this.createButton?.setText("Add");
-      if (this.createButton) this.createButton.disabled = false;
-      if (this.nameInput) this.nameInput.disabled = false;
+    if (draft.recurrence) {
+      await this.putRecurrence(draft.name, draft.recurrence);
     }
   }
   openHabit(habit) {
@@ -1467,6 +1415,405 @@ var LifeHabitsView = class extends import_obsidian.ItemView {
       throw new LifeRequestError("http", response.status, errorDetail(response.json));
     }
     return habitRecurrenceFromApi(response.json);
+  }
+};
+function addFloatingAddButton(root, label, onClick) {
+  const button = root.createEl("button", { cls: "liberado-life-add-fab", text: "+" });
+  button.type = "button";
+  button.setAttr("aria-label", label);
+  button.addEventListener("click", onClick);
+}
+var TaskCreateModal = class extends import_obsidian.Modal {
+  constructor(app, onCreate) {
+    super(app);
+    this.textInput = null;
+    this.dueInput = null;
+    this.scheduledInput = null;
+    this.prioritySelect = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.errorEl = null;
+    this.busy = false;
+    this.onCreate = onCreate;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("liberado-life-detail");
+    contentEl.createEl("h2", { text: "New task" });
+    const form = contentEl.createEl("form", { cls: "liberado-life-detail-form" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.save();
+    });
+    this.textInput = this.addField(form, "Name", "text");
+    this.textInput.placeholder = "Name";
+    this.dueInput = this.addField(form, "Due", "date");
+    this.scheduledInput = this.addField(form, "Scheduled", "date");
+    const priorityRow = form.createEl("label");
+    priorityRow.createSpan({ text: "Priority" });
+    this.prioritySelect = priorityRow.createEl("select");
+    for (const priority of ["", ...TASK_PRIORITIES]) {
+      const option = this.prioritySelect.createEl("option", {
+        text: priority === "" ? "None" : priority
+      });
+      option.value = priority;
+    }
+    const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
+    const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
+    this.saveButton = buttons.createEl("button", { text: "Add", cls: "mod-cta" });
+    this.saveButton.type = "button";
+    this.saveButton.addEventListener("click", () => {
+      void this.save();
+    });
+    this.cancelButton = buttons.createEl("button", { text: "Cancel" });
+    this.cancelButton.type = "button";
+    this.cancelButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.close();
+    });
+    this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
+    this.textInput.focus();
+  }
+  onClose() {
+    this.contentEl.empty();
+    this.textInput = null;
+    this.dueInput = null;
+    this.scheduledInput = null;
+    this.prioritySelect = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.errorEl = null;
+  }
+  addField(parent, label, type) {
+    const row = parent.createEl("label");
+    row.createSpan({ text: label });
+    return row.createEl("input", { type });
+  }
+  draft() {
+    return {
+      text: this.textInput?.value ?? "",
+      due: this.dueInput?.value ?? "",
+      scheduled: this.scheduledInput?.value ?? "",
+      priority: this.prioritySelect?.value ?? ""
+    };
+  }
+  async save() {
+    if (this.busy) return;
+    const draft = this.draft();
+    const issue = taskCreateIssue(draft);
+    if (issue === "text") {
+      this.errorEl?.setText("Enter a task name.");
+      return;
+    }
+    if (issue === "line") {
+      this.errorEl?.setText("Enter a single-line task name.");
+      return;
+    }
+    if (issue === "date") {
+      this.errorEl?.setText("Enter dates as YYYY-MM-DD.");
+      return;
+    }
+    if (issue === "priority") {
+      this.errorEl?.setText("Choose a listed priority.");
+      return;
+    }
+    this.busy = true;
+    if (this.saveButton) {
+      this.saveButton.disabled = true;
+      this.saveButton.setText("Saving\u2026");
+    }
+    if (this.cancelButton) this.cancelButton.disabled = true;
+    this.errorEl?.setText("");
+    try {
+      await this.onCreate(draft);
+      this.close();
+    } catch (error) {
+      this.busy = false;
+      if (this.saveButton) {
+        this.saveButton.disabled = false;
+        this.saveButton.setText("Add");
+      }
+      if (this.cancelButton) this.cancelButton.disabled = false;
+      this.errorEl?.setText(dialogErrorText(error));
+    }
+  }
+};
+var HabitCreateModal = class extends import_obsidian.Modal {
+  constructor(app, onCreate) {
+    super(app);
+    this.nameInput = null;
+    this.draftTimes = [];
+    this.timesEl = null;
+    this.repeatOn = false;
+    this.repeatBox = null;
+    this.repeatFields = null;
+    this.repeatInterval = "1";
+    this.repeatUnit = "day";
+    this.repeatDays = /* @__PURE__ */ new Set();
+    this.repeatEnd = "never";
+    this.repeatDate = "";
+    this.repeatCount = "1";
+    this.weekdayEl = null;
+    this.endDateEl = null;
+    this.endCountEl = null;
+    this.intervalInput = null;
+    this.unitSelect = null;
+    this.endSelect = null;
+    this.dateInput = null;
+    this.countInput = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.errorEl = null;
+    this.busy = false;
+    this.onCreate = onCreate;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("liberado-life-detail");
+    contentEl.createEl("h2", { text: "New habit" });
+    const form = contentEl.createEl("form", { cls: "liberado-life-detail-form" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.save();
+    });
+    const row = form.createEl("label");
+    row.createSpan({ text: "Name" });
+    this.nameInput = row.createEl("input", { type: "text" });
+    this.nameInput.placeholder = "Name";
+    contentEl.createEl("h3", { text: "Reminders" });
+    this.timesEl = contentEl.createDiv({ cls: "liberado-life-habit-times" });
+    const timeActions = contentEl.createDiv({ cls: "liberado-life-detail-buttons" });
+    const addTime = timeActions.createEl("button", { text: "Add time" });
+    addTime.type = "button";
+    addTime.addEventListener("click", () => this.addTime());
+    this.paintTimes();
+    contentEl.createEl("h3", { text: "Repeat" });
+    const repeatToggle = contentEl.createEl("label", { cls: "liberado-life-habit-repeat-toggle" });
+    this.repeatBox = repeatToggle.createEl("input");
+    this.repeatBox.type = "checkbox";
+    this.repeatBox.checked = this.repeatOn;
+    this.repeatBox.addEventListener("change", () => {
+      this.repeatOn = this.repeatBox?.checked === true;
+      this.syncRepeatVisible();
+    });
+    repeatToggle.appendText("Repeat");
+    this.repeatFields = contentEl.createDiv({ cls: "liberado-life-habit-repeat-fields" });
+    this.paintRepeat(this.repeatFields);
+    this.syncRepeatVisible();
+    const actions = contentEl.createDiv({ cls: "liberado-life-detail-actions" });
+    const buttons = actions.createDiv({ cls: "liberado-life-detail-buttons" });
+    this.saveButton = buttons.createEl("button", { text: "Add", cls: "mod-cta" });
+    this.saveButton.type = "button";
+    this.saveButton.addEventListener("click", () => {
+      void this.save();
+    });
+    this.cancelButton = buttons.createEl("button", { text: "Cancel" });
+    this.cancelButton.type = "button";
+    this.cancelButton.addEventListener("click", () => {
+      if (this.busy) return;
+      this.close();
+    });
+    this.errorEl = actions.createDiv({ cls: "liberado-life-detail-error" });
+    this.nameInput.focus();
+  }
+  onClose() {
+    this.contentEl.empty();
+    this.nameInput = null;
+    this.timesEl = null;
+    this.repeatBox = null;
+    this.repeatFields = null;
+    this.weekdayEl = null;
+    this.endDateEl = null;
+    this.endCountEl = null;
+    this.intervalInput = null;
+    this.unitSelect = null;
+    this.endSelect = null;
+    this.dateInput = null;
+    this.countInput = null;
+    this.saveButton = null;
+    this.cancelButton = null;
+    this.errorEl = null;
+  }
+  paintTimes() {
+    const host = this.timesEl;
+    if (!host) return;
+    host.empty();
+    if (this.draftTimes.length === 0) {
+      host.setText("No reminders.");
+      return;
+    }
+    this.draftTimes.forEach((time, index) => {
+      const row = host.createDiv({ cls: "liberado-life-habit-time" });
+      const input = row.createEl("input");
+      input.type = "time";
+      input.step = "60";
+      input.value = time;
+      input.addEventListener("input", () => {
+        this.draftTimes[index] = input.value;
+      });
+      const remove = row.createEl("button", { text: "Remove" });
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        if (this.busy) return;
+        this.draftTimes.splice(index, 1);
+        this.paintTimes();
+      });
+    });
+  }
+  addTime() {
+    if (this.busy) return;
+    this.draftTimes.push("");
+    this.paintTimes();
+    const inputs = this.timesEl?.querySelectorAll("input");
+    inputs?.item(inputs.length - 1)?.focus();
+  }
+  paintRepeat(host) {
+    const every = host.createDiv({ cls: "liberado-life-habit-repeat" });
+    every.createSpan({ text: "Every" });
+    this.intervalInput = every.createEl("input");
+    this.intervalInput.type = "number";
+    this.intervalInput.min = "1";
+    this.intervalInput.step = "1";
+    this.intervalInput.value = this.repeatInterval;
+    this.intervalInput.addEventListener("input", () => {
+      this.repeatInterval = this.intervalInput?.value ?? "";
+    });
+    this.unitSelect = every.createEl("select");
+    for (const unit of ["day", "week", "month", "year"]) {
+      const option = this.unitSelect.createEl("option", { text: unit });
+      option.value = unit;
+    }
+    this.unitSelect.value = this.repeatUnit;
+    this.unitSelect.addEventListener("change", () => {
+      const value = this.unitSelect?.value ?? "day";
+      this.repeatUnit = value === "week" || value === "month" || value === "year" ? value : "day";
+      this.syncRepeatExtras();
+    });
+    this.weekdayEl = host.createDiv({ cls: "liberado-life-habit-weekdays" });
+    for (const day of WEEKDAYS) {
+      const label = this.weekdayEl.createEl("label");
+      const box = label.createEl("input");
+      box.type = "checkbox";
+      box.checked = this.repeatDays.has(day);
+      box.addEventListener("change", () => {
+        if (box.checked) this.repeatDays.add(day);
+        else this.repeatDays.delete(day);
+      });
+      label.appendText(weekdayLabel(day));
+    }
+    const end = host.createDiv({ cls: "liberado-life-habit-repeat" });
+    end.createSpan({ text: "End" });
+    this.endSelect = end.createEl("select");
+    for (const [value, text] of [
+      ["never", "never"],
+      ["on", "on a date"],
+      ["after", "after a count"]
+    ]) {
+      const option = this.endSelect.createEl("option", { text });
+      option.value = value;
+    }
+    this.endSelect.value = this.repeatEnd;
+    this.endSelect.addEventListener("change", () => {
+      const value = this.endSelect?.value;
+      this.repeatEnd = value === "on" || value === "after" ? value : "never";
+      this.syncRepeatExtras();
+    });
+    this.endDateEl = host.createDiv({ cls: "liberado-life-habit-end-date" });
+    this.dateInput = this.endDateEl.createEl("input");
+    this.dateInput.type = "date";
+    this.dateInput.value = this.repeatDate;
+    this.dateInput.addEventListener("input", () => {
+      this.repeatDate = this.dateInput?.value ?? "";
+    });
+    this.endCountEl = host.createDiv({ cls: "liberado-life-habit-end-count" });
+    this.endCountEl.createSpan({ text: "Times" });
+    this.countInput = this.endCountEl.createEl("input");
+    this.countInput.type = "number";
+    this.countInput.min = "1";
+    this.countInput.step = "1";
+    this.countInput.value = this.repeatCount;
+    this.countInput.addEventListener("input", () => {
+      this.repeatCount = this.countInput?.value ?? "";
+    });
+    this.syncRepeatExtras();
+  }
+  syncRepeatVisible() {
+    this.repeatFields?.toggleClass("is-hidden", !this.repeatOn);
+  }
+  syncRepeatExtras() {
+    this.weekdayEl?.toggleClass("is-hidden", this.repeatUnit !== "week");
+    this.endDateEl?.toggleClass("is-hidden", this.repeatEnd !== "on");
+    this.endCountEl?.toggleClass("is-hidden", this.repeatEnd !== "after");
+  }
+  currentRule() {
+    const interval = Number(this.repeatInterval);
+    const count = Number(this.repeatCount);
+    const end = this.repeatEnd === "on" ? { type: "on", date: this.repeatDate.trim() } : this.repeatEnd === "after" ? { type: "after", count: Number.isInteger(count) ? count : 0 } : { type: "never" };
+    return {
+      interval: Number.isInteger(interval) ? interval : 0,
+      unit: this.repeatUnit,
+      weekdays: WEEKDAYS.filter((day) => this.repeatDays.has(day)),
+      end
+    };
+  }
+  draft() {
+    return {
+      name: this.nameInput?.value ?? "",
+      times: [...this.draftTimes],
+      recurrence: this.repeatOn ? this.currentRule() : null
+    };
+  }
+  async save() {
+    if (this.busy) return;
+    const draft = this.draft();
+    const issue = habitCreateIssue(draft);
+    if (issue === "name") {
+      this.errorEl?.setText("Enter a habit name.");
+      return;
+    }
+    if (issue === "duplicate") {
+      this.errorEl?.setText("Use each time once.");
+      return;
+    }
+    if (issue === "blank" || issue === "invalid") {
+      this.errorEl?.setText("Enter each time as HH:MM.");
+      return;
+    }
+    if (issue === "weekdays") {
+      this.errorEl?.setText("Pick at least one day.");
+      return;
+    }
+    if (issue === "date") {
+      this.errorEl?.setText("Enter an end date.");
+      return;
+    }
+    if (issue === "count") {
+      this.errorEl?.setText("Enter how many times.");
+      return;
+    }
+    if (issue) {
+      this.errorEl?.setText("Enter a number of at least 1.");
+      return;
+    }
+    this.busy = true;
+    if (this.saveButton) {
+      this.saveButton.disabled = true;
+      this.saveButton.setText("Saving\u2026");
+    }
+    if (this.cancelButton) this.cancelButton.disabled = true;
+    this.errorEl?.setText("");
+    try {
+      await this.onCreate(draft);
+      this.close();
+    } catch (error) {
+      this.busy = false;
+      if (this.saveButton) {
+        this.saveButton.disabled = false;
+        this.saveButton.setText("Add");
+      }
+      if (this.cancelButton) this.cancelButton.disabled = false;
+      this.errorEl?.setText(habitErrorText(error));
+    }
   }
 };
 var HabitDetailModal = class extends import_obsidian.Modal {
