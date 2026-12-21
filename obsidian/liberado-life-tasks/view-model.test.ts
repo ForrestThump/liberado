@@ -23,10 +23,12 @@ import {
   normalizeBaseUrl,
   reopenFromApi,
   reopenTaskUrl,
+  habitCreateIssue,
   taskCheckboxState,
   taskCreateBody,
   taskCreateIssue,
   taskCreateUrl,
+  type TaskCreate,
   taskEditIssue,
   taskPageFromApi,
   taskUpdateBody,
@@ -415,16 +417,53 @@ test("open filter keeps open rows across a paged list", () => {
   assert.equal(visibleTasks(rows, "all", "", "due").length, 3);
 });
 
+function createDraft(overrides: Partial<TaskCreate> = {}): TaskCreate {
+  return {
+    text: "Pay water",
+    due: "",
+    scheduled: "",
+    priority: "",
+    ...overrides,
+  };
+}
+
 test("task create posts a trimmed name and keeps a blank name off the wire", () => {
   const base = `${DEFAULT_BASE_URL}/`;
   assert.equal(taskCreateUrl(base), `${DEFAULT_BASE_URL}/api/life/tasks`);
   assert.equal(taskCreateUrl(DEFAULT_BASE_URL), `${DEFAULT_BASE_URL}/api/life/tasks`);
-  assert.equal(taskCreateBody("  Pay water  "), JSON.stringify({ text: "Pay water" }));
-  assert.equal(taskCreateIssue("  "), "text");
-  assert.equal(taskCreateBody("  "), null);
-  assert.equal(taskCreateIssue("one\ntwo"), "line");
-  assert.equal(taskCreateBody("one\ntwo"), null);
-  assert.equal(taskCreateIssue("Pay water"), null);
+  assert.equal(taskCreateBody(createDraft({ text: "  Pay water  " })), JSON.stringify({ text: "Pay water" }));
+  assert.equal(taskCreateIssue(createDraft({ text: "  " })), "text");
+  assert.equal(taskCreateBody(createDraft({ text: "  " })), null);
+  assert.equal(taskCreateIssue(createDraft({ text: "one\ntwo" })), "line");
+  assert.equal(taskCreateBody(createDraft({ text: "one\ntwo" })), null);
+  assert.equal(taskCreateIssue(createDraft()), null);
+});
+
+test("task create posts due, scheduled, and priority when the dialog fills them", () => {
+  assert.equal(
+    taskCreateBody(
+      createDraft({
+        text: "  Pay water  ",
+        due: " 2026-12-09 ",
+        scheduled: "2026-12-03",
+        priority: "HIGH",
+      }),
+    ),
+    JSON.stringify({
+      text: "Pay water",
+      due_date: "2026-12-09",
+      scheduled_date: "2026-12-03",
+      priority: "high",
+    }),
+  );
+  assert.equal(taskCreateIssue(createDraft({ due: "soon" })), "date");
+  assert.equal(taskCreateBody(createDraft({ due: "soon" })), null);
+  assert.equal(taskCreateIssue(createDraft({ priority: "urgent" })), "priority");
+  assert.equal(taskCreateBody(createDraft({ priority: "urgent" })), null);
+  assert.equal(
+    taskCreateBody(createDraft({ priority: "normal" })),
+    JSON.stringify({ text: "Pay water" }),
+  );
 });
 
 test("create responses are validated and join the list", () => {
@@ -474,12 +513,43 @@ test("plugin sources never open the task database", () => {
 
 test("the tasks pane create control calls Liberado", () => {
   const main = readFileSync("main.ts", "utf8");
-  assert.equal(main.includes("liberado-life-task-create"), true);
-  assert.equal(main.includes('nameLabel.setText("New task")'), true);
-  assert.equal(main.includes('this.nameInput.placeholder = "Name"'), true);
-  assert.equal(main.includes('text: "Add"'), true);
+  assert.equal(main.includes("liberado-life-task-create"), false);
+  assert.equal(main.includes("liberado-life-add-fab"), true);
+  assert.equal(main.includes('addFloatingAddButton(root, "Add task"'), true);
+  assert.equal(main.includes('contentEl.createEl("h2", { text: "New task" })'), true);
+  assert.equal(main.includes('this.addField(form, "Due", "date")'), true);
+  assert.equal(main.includes('this.addField(form, "Scheduled", "date")'), true);
   assert.equal(main.includes("taskCreateUrl(base)"), true);
   assert.equal(main.includes('method: "POST"'), true);
   assert.equal(main.includes("vault.modify"), false);
   assert.equal(main.includes("vault.create"), false);
+});
+
+test("habit create keeps a blank name and a bad reminder off the wire", () => {
+  assert.equal(habitCreateIssue({ name: "  ", times: [], recurrence: null }), "name");
+  assert.equal(habitCreateIssue({ name: "Walk", times: [], recurrence: null }), null);
+  assert.equal(habitCreateIssue({ name: "Walk", times: ["07:00"], recurrence: null }), null);
+  assert.equal(habitCreateIssue({ name: "Walk", times: [""], recurrence: null }), "blank");
+  assert.equal(habitCreateIssue({ name: "Walk", times: ["7:00"], recurrence: null }), "invalid");
+  assert.equal(
+    habitCreateIssue({
+      name: "Walk",
+      times: [],
+      recurrence: { interval: 1, unit: "week", weekdays: [], end: { type: "never" } },
+    }),
+    "weekdays",
+  );
+});
+
+test("the habits pane create control calls Liberado", () => {
+  const main = readFileSync("main.ts", "utf8");
+  assert.equal(main.includes("liberado-life-habit-create"), false);
+  assert.equal(main.includes('addFloatingAddButton(root, "Add habit"'), true);
+  assert.equal(main.includes('contentEl.createEl("h2", { text: "New habit" })'), true);
+  assert.equal(main.includes('contentEl.createEl("h3", { text: "Reminders" })'), true);
+  assert.equal(main.includes('contentEl.createEl("h3", { text: "Repeat" })'), true);
+  assert.equal(main.includes("habitCheckinUrl(base)"), true);
+  assert.equal(main.includes("habitCheckinBody(habit)"), true);
+  assert.equal(main.includes("habitRemindersUrl(base)"), true);
+  assert.equal(main.includes("habitRecurrenceUrl(base)"), true);
 });

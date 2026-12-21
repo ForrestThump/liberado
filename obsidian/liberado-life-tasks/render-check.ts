@@ -33,6 +33,7 @@ import {
   habitArchiveUrl,
   habitCheckinBody,
   habitCheckinUrl,
+  habitCreateIssue,
   habitRecurrenceBody,
   habitRecurrenceClearBody,
   habitRecurrenceFromApi,
@@ -370,6 +371,12 @@ check("history-url-empty", habitHistoryUrl(origin, "  ") === null);
 check("checkin-url", habitCheckinUrl(origin) === `${origin}/api/life/habits/checkin`);
 check("checkin-body", habitCheckinBody("alpha") === '{"habit":"alpha"}');
 check("checkin-body-empty", habitCheckinBody("  ") === null);
+check("habit-create-name", habitCreateIssue({ name: "  ", times: [], recurrence: null }) === "name");
+check("habit-create-ok", habitCreateIssue({ name: "Walk", times: [], recurrence: null }) === null);
+check(
+  "habit-create-time",
+  habitCreateIssue({ name: "Walk", times: ["7:00"], recurrence: null }) === "invalid",
+);
 const trimmed = JSON.parse(habitCheckinBody("  alpha  ") ?? "{}") as { habit?: string; date?: string };
 check("checkin-trim", trimmed.habit === "alpha" && trimmed.date === undefined);
 check("history-missing-404", historyRouteMissing(404) === true);
@@ -470,10 +477,37 @@ check("repeat-from-null", habitRecurrenceFromApi({ recurrence: null }) === null)
 check("repeat-label-day", recurrenceLabel({ interval: 1, unit: "day", weekdays: [], end: { type: "never" } }) === "Every day");
 check("repeat-label-none", recurrenceLabel(null) === "—");
 check("create-url", taskCreateUrl(origin) === `${origin}/api/life/tasks`);
-check("create-body", taskCreateBody("  Pay water  ") === '{"text":"Pay water"}');
-check("create-body-empty", taskCreateBody("  ") === null);
-check("create-issue-text", taskCreateIssue(" ") === "text");
-check("create-issue-line", taskCreateIssue("one\ntwo") === "line");
+check(
+  "create-body",
+  taskCreateBody({ text: "  Pay water  ", due: "", scheduled: "", priority: "" }) ===
+    '{"text":"Pay water"}',
+);
+check(
+  "create-body-fields",
+  taskCreateBody({
+    text: "Pay water",
+    due: "2026-12-09",
+    scheduled: "2026-12-03",
+    priority: "high",
+  }) ===
+    '{"text":"Pay water","due_date":"2026-12-09","scheduled_date":"2026-12-03","priority":"high"}',
+);
+check(
+  "create-body-empty",
+  taskCreateBody({ text: "  ", due: "", scheduled: "", priority: "" }) === null,
+);
+check(
+  "create-issue-text",
+  taskCreateIssue({ text: " ", due: "", scheduled: "", priority: "" }) === "text",
+);
+check(
+  "create-issue-line",
+  taskCreateIssue({ text: "one\ntwo", due: "", scheduled: "", priority: "" }) === "line",
+);
+check(
+  "create-issue-date",
+  taskCreateIssue({ text: "Pay water", due: "soon", scheduled: "", priority: "" }) === "date",
+);
 const created = createTaskFromApi({
   created: true,
   task: { id: "lib-new", text: "Pay water", status: "open" },

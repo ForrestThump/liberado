@@ -93,18 +93,43 @@ export function taskCreateUrl(baseUrl: string): string {
   return `${baseOrigin(baseUrl)}/api/life/tasks`;
 }
 
+/** Fields the new-task dialog collects. Dates and priority may be blank. */
+export interface TaskCreate {
+  text: string;
+  due: string;
+  scheduled: string;
+  priority: string;
+}
+
 /** Why a new-task draft must not be sent. */
-export function taskCreateIssue(text: string): "text" | "line" | null {
-  const trimmed = text.trim();
+export function taskCreateIssue(draft: TaskCreate): "text" | "line" | "date" | "priority" | null {
+  const trimmed = draft.text.trim();
   if (!trimmed) return "text";
   if (trimmed.includes("\n") || trimmed.includes("\r")) return "line";
+  if (draft.due.trim() && !DAY_PATTERN.test(draft.due.trim())) return "date";
+  if (draft.scheduled.trim() && !DAY_PATTERN.test(draft.scheduled.trim())) return "date";
+  const priority = draft.priority.trim().toLowerCase();
+  const known = (TASK_PRIORITIES as readonly string[]).includes(priority);
+  if (priority && priority !== "normal" && !known) return "priority";
   return null;
 }
 
-/** `{text}` for create. Null when the name is blank or not a single line. */
-export function taskCreateBody(text: string): string | null {
-  if (taskCreateIssue(text)) return null;
-  return JSON.stringify({ text: text.trim() });
+/**
+ * Create body. Blank dates and priority stay off the wire.
+ * Null when the name, a date, or the priority is not sendable.
+ */
+export function taskCreateBody(draft: TaskCreate): string | null {
+  if (taskCreateIssue(draft)) return null;
+  const body: { text: string; due_date?: string; scheduled_date?: string; priority?: string } = {
+    text: draft.text.trim(),
+  };
+  const due = draft.due.trim();
+  const scheduled = draft.scheduled.trim();
+  const priority = draft.priority.trim().toLowerCase();
+  if (due) body.due_date = due;
+  if (scheduled) body.scheduled_date = scheduled;
+  if (priority && priority !== "normal") body.priority = priority;
+  return JSON.stringify(body);
 }
 
 /** Response from POST /api/life/tasks. The stored row must have an id. */
@@ -505,6 +530,24 @@ export function habitCheckinBody(habit: string): string | null {
   const trimmed = habit.trim();
   if (!trimmed) return null;
   return JSON.stringify({ habit: trimmed });
+}
+
+/** Fields the new-habit dialog collects. Times and repeat may be empty. */
+export interface HabitCreate {
+  name: string;
+  times: string[];
+  recurrence: HabitRecurrence | null;
+}
+
+/** Why a new-habit draft must not be sent. */
+export function habitCreateIssue(
+  draft: HabitCreate,
+): "name" | "blank" | "invalid" | "duplicate" | "interval" | "weekdays" | "date" | "count" | null {
+  if (!habitCheckinBody(draft.name)) return "name";
+  const timesIssue = reminderTimesIssue(draft.times);
+  if (timesIssue) return timesIssue;
+  if (draft.recurrence) return recurrenceIssue(draft.recurrence);
+  return null;
 }
 
 /** A route the running daemon does not have answers 404 or 405. */
