@@ -513,9 +513,20 @@ test("plugin sources never open the task database", () => {
 
 test("the tasks pane create control calls Liberado", () => {
   const main = readFileSync("main.ts", "utf8");
+  const styles = readFileSync("styles.css", "utf8");
   assert.equal(main.includes("liberado-life-task-create"), false);
   assert.equal(main.includes("liberado-life-add-fab"), true);
   assert.equal(main.includes('addFloatingAddButton(root, "Add task"'), true);
+  assert.equal(
+    styles.includes(".liberado-life-tasks button.liberado-life-add-fab:not(.clickable-icon)"),
+    true,
+  );
+  assert.equal(
+    styles.includes(".liberado-life-habits button.liberado-life-add-fab:not(.clickable-icon)"),
+    true,
+  );
+  assert.equal(styles.includes("background-color: var(--interactive-accent)"), true);
+  assert.equal(styles.includes("border-radius: 999px"), true);
   assert.equal(main.includes('contentEl.createEl("h2", { text: "New task" })'), true);
   assert.equal(main.includes('this.addField(form, "Due", "date")'), true);
   assert.equal(main.includes('this.addField(form, "Scheduled", "date")'), true);

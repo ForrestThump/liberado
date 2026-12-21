@@ -195,21 +195,27 @@
   padding: 8px 12px 80px;
 }
 
-.liberado-life-add-fab {
+.liberado-life-tasks button.liberado-life-add-fab:not(.clickable-icon),
+.liberado-life-habits button.liberado-life-add-fab:not(.clickable-icon) {
   position: sticky;
   bottom: max(16px, env(safe-area-inset-bottom, 0px));
   align-self: flex-end;
+  flex: 0 0 auto;
   z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   width: 48px;
+  min-width: 48px;
   height: 48px;
+  min-height: 48px;
   margin: auto 0 0;
   padding: 0;
   border: 0;
   border-radius: 999px;
   background: var(--interactive-accent);
+  background-color: var(--interactive-accent);
   color: var(--text-on-accent);
   font-size: 28px;
   line-height: 1;
@@ -217,15 +223,25 @@
   cursor: pointer;
 }
 
-.liberado-life-add-fab:hover,
-.liberado-life-add-fab:focus-visible {
+.liberado-life-tasks button.liberado-life-add-fab:not(.clickable-icon):hover,
+.liberado-life-tasks button.liberado-life-add-fab:not(.clickable-icon):focus-visible,
+.liberado-life-habits button.liberado-life-add-fab:not(.clickable-icon):hover,
+.liberado-life-habits button.liberado-life-add-fab:not(.clickable-icon):focus-visible {
   background: var(--interactive-accent-hover, var(--interactive-accent));
+  background-color: var(--interactive-accent-hover, var(--interactive-accent));
 }
 
-.liberado-life-tasks.is-compact .liberado-life-add-fab,
-.liberado-life-habits.is-compact .liberado-life-add-fab {
+.liberado-life-tasks.is-compact button.liberado-life-add-fab:not(.clickable-icon),
+.liberado-life-habits.is-compact button.liberado-life-add-fab:not(.clickable-icon),
+.is-tablet .liberado-life-tasks button.liberado-life-add-fab:not(.clickable-icon),
+.is-tablet .liberado-life-habits button.liberado-life-add-fab:not(.clickable-icon),
+.is-mobile .liberado-life-tasks button.liberado-life-add-fab:not(.clickable-icon),
+.is-mobile .liberado-life-habits button.liberado-life-add-fab:not(.clickable-icon) {
   width: 52px;
+  min-width: 52px;
   height: 52px;
+  min-height: 52px;
+  padding: 0;
 }
 
 .liberado-life-habit-row {
