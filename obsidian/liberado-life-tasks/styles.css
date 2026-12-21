@@ -185,7 +185,8 @@
   padding: 8px 12px 16px;
 }
 
-.liberado-life-habit-create {
+.liberado-life-habit-create,
+.liberado-life-task-create {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -193,7 +194,8 @@
   margin-bottom: 8px;
 }
 
-.liberado-life-habit-create label {
+.liberado-life-habit-create label,
+.liberado-life-task-create label {
   display: flex;
   flex: 1 1 12em;
   align-items: center;
@@ -201,12 +203,14 @@
   min-width: 0;
 }
 
-.liberado-life-habit-create input {
+.liberado-life-habit-create input,
+.liberado-life-task-create input {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.liberado-life-habits.is-compact .liberado-life-habit-create {
+.liberado-life-habits.is-compact .liberado-life-habit-create,
+.liberado-life-tasks.is-compact .liberado-life-task-create {
   font-size: var(--font-ui-smaller);
 }
 

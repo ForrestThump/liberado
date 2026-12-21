@@ -64,6 +64,36 @@ function tasksUrl(baseUrl, query = {}) {
   const offset = clampInteger(query.offset ?? 0, 0, Number.MAX_SAFE_INTEGER);
   return `${baseOrigin(baseUrl)}/api/life/tasks?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`;
 }
+function taskCreateUrl(baseUrl) {
+  return `${baseOrigin(baseUrl)}/api/life/tasks`;
+}
+function taskCreateIssue(text) {
+  const trimmed = text.trim();
+  if (!trimmed) return "text";
+  if (trimmed.includes("\n") || trimmed.includes("\r")) return "line";
+  return null;
+}
+function taskCreateBody(text) {
+  if (taskCreateIssue(text)) return null;
+  return JSON.stringify({ text: text.trim() });
+}
+function createTaskFromApi(body) {
+  if (!body || typeof body !== "object") {
+    throw new Error("unexpected response");
+  }
+  const row = taskFromJson(body.task);
+  if (!row.id.trim()) {
+    throw new Error("unexpected response");
+  }
+  return row;
+}
+function applyTaskCreate(tasks, created) {
+  if (created.status === "archived") return tasks;
+  if (tasks.some((task) => task.id === created.id)) {
+    return tasks.map((task) => task.id === created.id ? created : task);
+  }
+  return [...tasks, created];
+}
 var TASK_ID_PATTERN = /^[A-Za-z0-9^_-]+$/;
 var DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 var TASK_PRIORITIES = ["highest", "high", "medium", "low", "lowest"];
@@ -646,6 +676,10 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     this.messageEl = null;
     this.countEl = null;
     this.statusSelect = null;
+    this.nameInput = null;
+    this.createButton = null;
+    this.createErrorEl = null;
+    this.createBusy = false;
     this.loadGeneration = 0;
     this.busyTasks = /* @__PURE__ */ new Set();
     this.plugin = plugin;
@@ -665,6 +699,10 @@ var LifeTasksView = class extends import_obsidian.ItemView {
   }
   async onClose() {
     this.frameReady = false;
+    this.nameInput = null;
+    this.createButton = null;
+    this.createErrorEl = null;
+    this.statusSelect = null;
     this.contentEl.empty();
   }
   async reload() {
@@ -726,6 +764,18 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("liberado-life-tasks");
+    const form = root.createEl("form", { cls: "liberado-life-task-create" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.submitNewTask();
+    });
+    const nameLabel = form.createEl("label");
+    nameLabel.setText("New task");
+    this.nameInput = nameLabel.createEl("input", { type: "text" });
+    this.nameInput.placeholder = "Name";
+    this.createButton = form.createEl("button", { text: "Add", cls: "mod-cta" });
+    this.createButton.type = "submit";
+    this.createErrorEl = root.createDiv({ cls: "liberado-life-detail-error" });
     const filters = root.createDiv({ cls: "liberado-life-filters" });
     const statusLabel = filters.createEl("label");
     statusLabel.setText("Status");
@@ -995,6 +1045,68 @@ var LifeTasksView = class extends import_obsidian.ItemView {
     this.syncStatusOptions();
     this.paintRows();
     return saved;
+  }
+  async submitNewTask() {
+    if (this.createBusy) return;
+    const text = this.nameInput?.value ?? "";
+    const issue = taskCreateIssue(text);
+    if (issue === "text") {
+      this.createErrorEl?.setText("Enter a task name.");
+      return;
+    }
+    if (issue === "line") {
+      this.createErrorEl?.setText("Enter a single-line task name.");
+      return;
+    }
+    this.createBusy = true;
+    this.createButton?.setText("Saving\u2026");
+    if (this.createButton) this.createButton.disabled = true;
+    if (this.nameInput) this.nameInput.disabled = true;
+    this.createErrorEl?.setText("");
+    try {
+      await this.postCreate(text);
+      if (this.nameInput) this.nameInput.value = "";
+    } catch (error) {
+      this.createErrorEl?.setText(dialogErrorText(error));
+    } finally {
+      this.createBusy = false;
+      this.createButton?.setText("Add");
+      if (this.createButton) this.createButton.disabled = false;
+      if (this.nameInput) this.nameInput.disabled = false;
+    }
+  }
+  async postCreate(text) {
+    const base = this.plugin.daemonBaseUrl();
+    if (!base) throw new LifeRequestError("bad-base-url");
+    const token = this.plugin.settings.apiToken.trim();
+    if (!token) throw new LifeRequestError("missing-token");
+    const body = taskCreateBody(text);
+    if (!body) throw new LifeRequestError("bad-edit");
+    const response = await withTimeout(
+      (0, import_obsidian.requestUrl)({
+        url: taskCreateUrl(base),
+        method: "POST",
+        throw: false,
+        contentType: "application/json",
+        body,
+        headers: { Authorization: `Bearer ${token}` }
+      }),
+      LIST_TIMEOUT_MS
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw new LifeRequestError("http", response.status, errorDetail(response.json));
+    }
+    let created;
+    try {
+      created = createTaskFromApi(response.json);
+    } catch {
+      throw new LifeRequestError("bad-response");
+    }
+    this.tasks = applyTaskCreate(this.tasks, created);
+    this.message = "";
+    this.syncStatusOptions();
+    this.paintRows();
+    await this.reload();
   }
   async postTaskWrite(id, write) {
     const base = this.plugin.daemonBaseUrl();
