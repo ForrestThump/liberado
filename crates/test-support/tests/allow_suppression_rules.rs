@@ -30,12 +30,14 @@
 //!
 //! ## Scope, and its limits
 //!
-//! Scanned: every `crates/*/src/**/*.rs`. A `#[cfg(test)]` item is skipped, then scanning
-//! resumes, so a test module declared in the middle of a production file cannot hide later
-//! production allows. A file whose inner attribute is `#![cfg(test)]` is test code and is not
-//! scanned. Lines are stripped from `//` onward, so the rule can be documented in the files it
-//! governs. A multi-line `#[allow(\n … \n)]` is still caught, because the needle is matched
-//! anywhere in the code part of a line rather than only in an attribute on one line.
+//! Scanned: every `crates/*/src/**/*.rs`. A `#[cfg(test)]` item and its attached attributes are
+//! skipped, then scanning resumes, so a test module declared in the middle of a production file
+//! cannot hide later production allows. Attribute order does not matter: `#[allow(…)]` before
+//! `#[cfg(test)]` is part of the same test-only item. A file whose inner attribute is
+//! `#![cfg(test)]` is test code and is not scanned. Lines are stripped from `//` onward, so the
+//! rule can be documented in the files it governs. A multi-line `#[allow(\n … \n)]` is still
+//! caught, because the needle is matched anywhere in the code part of a line rather than only
+//! in an attribute on one line.
 //!
 //! One refinement the `#[cfg(test)]` skip cannot make: a test module pulled in with
 //! `#[path = "…_tests.rs"]` carries no `#[cfg(test)]` inside itself, so it would be scanned as
@@ -181,23 +183,6 @@ fn attr_is_cfg_test(text: &str) -> bool {
     text.contains("#[cfg(test)]") || text.contains("#![cfg(test)]")
 }
 
-fn previous_attr_is_cfg_test(node: Node, source: &[u8]) -> bool {
-    let mut prev = node.prev_sibling();
-    while let Some(sibling) = prev {
-        match sibling.kind() {
-            "attribute_item" => {
-                if attr_is_cfg_test(sibling.utf8_text(source).unwrap_or_default()) {
-                    return true;
-                }
-                prev = sibling.prev_sibling();
-            }
-            "line_comment" | "block_comment" => prev = sibling.prev_sibling(),
-            _ => return false,
-        }
-    }
-    false
-}
-
 fn file_is_cfg_test(node: Node, source: &[u8]) -> bool {
     let mut cursor = node.walk();
     node.children(&mut cursor).any(|child| {
@@ -206,22 +191,37 @@ fn file_is_cfg_test(node: Node, source: &[u8]) -> bool {
     })
 }
 
-/// Whether `node` is compiled only under `cfg(test)`.
+/// Row span of `node` and its attached attribute block when the item is compiled only under
+/// `cfg(test)`.
 ///
-/// tree-sitter-rust stores attributes as siblings of the item they apply to, not as
-/// children. A parent such as `impl` therefore has `#[cfg(test)]` among its children
-/// whenever one method is test-only; treating those child attributes as the parent's
-/// would hide every production allow in the impl.
-fn item_is_cfg_test(node: Node, source: &[u8]) -> bool {
+/// tree-sitter-rust stores outer attributes as siblings of the item they apply to, not as
+/// children. A parent such as `impl` therefore has `#[cfg(test)]` among its children whenever
+/// one method is test-only; treating those child attributes as the parent's would hide every
+/// production allow in the impl. The block is inspected backwards so attributes before
+/// `#[cfg(test)]` (for example `#[allow(dead_code)]`) are part of the skipped span too.
+fn cfg_test_span(node: Node, source: &[u8]) -> Option<(usize, usize)> {
     if node.kind() == "source_file" {
-        return file_is_cfg_test(node, source);
+        return file_is_cfg_test(node, source)
+            .then(|| (node.start_position().row, node.end_position().row));
     }
-    previous_attr_is_cfg_test(node, source)
+    let mut start = node.start_position().row;
+    let mut is_test = false;
+    let mut prev = node.prev_sibling();
+    while let Some(sibling) = prev {
+        match sibling.kind() {
+            "attribute_item" => {
+                start = start.min(sibling.start_position().row);
+                is_test |= attr_is_cfg_test(sibling.utf8_text(source).unwrap_or_default());
+                prev = sibling.prev_sibling();
+            }
+            "line_comment" | "block_comment" => prev = sibling.prev_sibling(),
+            _ => break,
+        }
+    }
+    is_test.then_some((start, node.end_position().row))
 }
 
-fn mark_rows(mask: &mut [bool], node: Node) {
-    let start = node.start_position().row;
-    let end = node.end_position().row;
+fn mark_rows(mask: &mut [bool], start: usize, end: usize) {
     for row in start..=end {
         if let Some(slot) = mask.get_mut(row) {
             *slot = true;
@@ -229,15 +229,14 @@ fn mark_rows(mask: &mut [bool], node: Node) {
     }
 }
 
-fn mark_cfg_test(node: Node, source: &[u8], in_test: bool, mask: &mut [bool]) {
-    let is_test = in_test || item_is_cfg_test(node, source);
-    if is_test {
-        mark_rows(mask, node);
+fn mark_cfg_test(node: Node, source: &[u8], mask: &mut [bool]) {
+    if let Some((start, end)) = cfg_test_span(node, source) {
+        mark_rows(mask, start, end);
         return;
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        mark_cfg_test(child, source, false, mask);
+        mark_cfg_test(child, source, mask);
     }
 }
 
@@ -251,7 +250,7 @@ fn cfg_test_mask(source: &str) -> Vec<bool> {
     let tree = rust_parser()
         .parse(source, None)
         .expect("parse Rust source for the allow-suppression gate");
-    mark_cfg_test(tree.root_node(), source.as_bytes(), false, &mut mask);
+    mark_cfg_test(tree.root_node(), source.as_bytes(), &mut mask);
     mask
 }
 
@@ -462,6 +461,73 @@ fn a_mid_file_test_cfg_does_not_hide_later_production_allows() {
         suppression_hits(impl_with_test_helper),
         vec![(2, "clippy::too_many_arguments")],
         "a cfg(test) method must not hide production allows in the same impl"
+    );
+}
+
+/// Rust attributes are order-independent: `cfg(test)` must skip its whole attached block.
+#[test]
+fn cfg_test_skips_its_attached_attributes_in_any_order() {
+    let cfg_first = "#[cfg(test)]\n\
+                     #[allow(dead_code)]\n\
+                     fn helper() {}\n";
+    assert!(
+        suppression_hits(cfg_first).is_empty(),
+        "an allow after cfg(test) belongs to the test item: {:?}",
+        suppression_hits(cfg_first)
+    );
+
+    let allow_first = "#[allow(dead_code)]\n\
+                       #[cfg(test)]\n\
+                       fn helper() {}\n";
+    assert!(
+        suppression_hits(allow_first).is_empty(),
+        "an allow before cfg(test) belongs to the test item: {:?}",
+        suppression_hits(allow_first)
+    );
+
+    let multiple_attrs = "#[allow(dead_code)]\n\
+                          #[cfg(test)]\n\
+                          #[allow(clippy::too_many_arguments)]\n\
+                          fn helper(a: u8, b: u8) {}\n";
+    assert!(
+        suppression_hits(multiple_attrs).is_empty(),
+        "every attribute attached to cfg(test) must be skipped: {:?}",
+        suppression_hits(multiple_attrs)
+    );
+
+    let mixed = "#[allow(dead_code)]\n\
+                 #[cfg(test)]\n\
+                 fn helper() {}\n\
+                 #[allow(dead_code)]\n\
+                 fn prod() {}\n";
+    assert_eq!(
+        suppression_hits(mixed),
+        vec![(4, "dead_code")],
+        "skipping a test item must resume at the next production item"
+    );
+
+    let impl_methods = "impl Wide {\n\
+                        #[allow(clippy::too_many_arguments)]\n\
+                        #[cfg(test)]\n\
+                        fn helper(&self, a: u8) {}\n\
+                        #[allow(clippy::too_many_arguments)]\n\
+                        fn prod(&self, a: u8) {}\n\
+                        }\n";
+    assert_eq!(
+        suppression_hits(impl_methods),
+        vec![(5, "clippy::too_many_arguments")],
+        "test-method attributes must not hide or become production debt in an impl"
+    );
+
+    let trailing_comment = "#[allow(dead_code)]\n\
+                            fn prod() {} // note\n\
+                            #[allow(clippy::too_many_arguments)]\n\
+                            #[cfg(test)]\n\
+                            fn helper(a: u8, b: u8) {}\n";
+    assert_eq!(
+        suppression_hits(trailing_comment),
+        vec![(1, "dead_code")],
+        "a comment before the test attribute block must not mask the prior production item"
     );
 }
 
