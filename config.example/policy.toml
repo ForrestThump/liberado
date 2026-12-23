@@ -65,6 +65,23 @@ capabilities = [
     { Read = { Vault = "decisions" } },
     { Write = { Vault = "decisions" } },
     { ReadSummary = { Named = "finance" } },   # finance is human_only: read a summary, never the detail
+    # Tasks and habits live in SQLite. The child of `delegate` is caller ∩ dispatcher, so the
+    # face grant must hold the life tools the delegated session needs.
+    { ExecuteTool = "liberado-life:life_list_tasks" },
+    { ExecuteTool = "liberado-life:life_create_task" },
+    { ExecuteTool = "liberado-life:life_update_task" },
+    { ExecuteTool = "liberado-life:life_complete_task" },
+    { ExecuteTool = "liberado-life:life_reopen_task" },
+    { ExecuteTool = "liberado-life:life_snooze_task" },
+    { ExecuteTool = "liberado-life:life_archive_task" },
+    { ExecuteTool = "liberado-life:life_list_habits" },
+    { ExecuteTool = "liberado-life:life_checkin_habit" },
+    { ExecuteTool = "liberado-life:life_habit_history" },
+    { ExecuteTool = "liberado-life:life_habit_due_days" },
+    { ExecuteTool = "liberado-life:life_archive_habit" },
+    { ExecuteTool = "liberado-life:life_set_habit_reminders" },
+    { ExecuteTool = "liberado-life:life_set_habit_recurrence" },
+    { ExecuteTool = "liberado-life:life_clear_habit_recurrence" },
     # { ExecuteMcp = "tasks-mcp" },
     # { ExecuteMcp = "liberado-memory-mcp" },
     # { ExecuteMcp = "chat-search" },          # CAS3: conversation look-back (read_only).
@@ -86,6 +103,22 @@ capabilities = [
     { ExecuteMcp = "liberado-memory-mcp" },
     { ExecuteMcp = "code-dispatch" },          # dispatcher-only: self-extension goes through the
                                                 # guard pipeline, never a direct chat tool call.
+    # SQLite task and habit tools. Prefer these over vault task lines.
+    { ExecuteTool = "liberado-life:life_list_tasks" },
+    { ExecuteTool = "liberado-life:life_create_task" },
+    { ExecuteTool = "liberado-life:life_update_task" },
+    { ExecuteTool = "liberado-life:life_complete_task" },
+    { ExecuteTool = "liberado-life:life_reopen_task" },
+    { ExecuteTool = "liberado-life:life_snooze_task" },
+    { ExecuteTool = "liberado-life:life_archive_task" },
+    { ExecuteTool = "liberado-life:life_list_habits" },
+    { ExecuteTool = "liberado-life:life_checkin_habit" },
+    { ExecuteTool = "liberado-life:life_habit_history" },
+    { ExecuteTool = "liberado-life:life_habit_due_days" },
+    { ExecuteTool = "liberado-life:life_archive_habit" },
+    { ExecuteTool = "liberado-life:life_set_habit_reminders" },
+    { ExecuteTool = "liberado-life:life_set_habit_recurrence" },
+    { ExecuteTool = "liberado-life:life_clear_habit_recurrence" },
     # { ExecuteMcp = "chat-search" },          # search conversation history mid-reasoning
                                                 # (read_only — safe for unattended dispatch). Direct
                                                 # chat look-back is the CAS3 opt-in on main-agent
@@ -120,6 +153,22 @@ capabilities = [
     { Read = { Vault = "tasks" } },
     { Write = { Vault = "tasks" } },
     "AskHuman",
+    # SQLite task and habit tools.
+    { ExecuteTool = "liberado-life:life_list_tasks" },
+    { ExecuteTool = "liberado-life:life_create_task" },
+    { ExecuteTool = "liberado-life:life_update_task" },
+    { ExecuteTool = "liberado-life:life_complete_task" },
+    { ExecuteTool = "liberado-life:life_reopen_task" },
+    { ExecuteTool = "liberado-life:life_snooze_task" },
+    { ExecuteTool = "liberado-life:life_archive_task" },
+    { ExecuteTool = "liberado-life:life_list_habits" },
+    { ExecuteTool = "liberado-life:life_checkin_habit" },
+    { ExecuteTool = "liberado-life:life_habit_history" },
+    { ExecuteTool = "liberado-life:life_habit_due_days" },
+    { ExecuteTool = "liberado-life:life_archive_habit" },
+    { ExecuteTool = "liberado-life:life_set_habit_reminders" },
+    { ExecuteTool = "liberado-life:life_set_habit_recurrence" },
+    { ExecuteTool = "liberado-life:life_clear_habit_recurrence" },
 ]
 
 [[grants]]

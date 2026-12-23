@@ -54,3 +54,18 @@ OpenAI-compatible vendors omit that field.
 Set `topology.provider = "free-coding"` to switch the default backend. Change the value back to
 the paid provider name to switch back. No rebuild is needed.
 
+## Agent task tools
+
+Tasks and habits live in SQLite (`liberado.db`). Liberado agents list and edit them with the
+`liberado-life` MCP tools. Register that MCP in `topology.toml`. The daemon MCP pool connects
+`topology.mcps` only. HTTP `/mcp/life` stays available for outside clients.
+
+A whole-server grant `{ ExecuteMcp = "turbovault" }` offers every tool the vault server
+advertises, including `tasks_*`. Those tools read and write Markdown checkbox lines. Liberado
+agent grants name the turbovault tools they need and omit every `tasks_*` name. Vault `search`
+and `read_note` stay available. Leftover checkbox lines in notes are not the task record.
+
+`crates/config-loader/tests/sqlite_task_tools.rs` fails when a committed agent grant or session
+profile offers a turbovault `tasks_*` tool, and when `main-agent`, `dispatcher`, or `life` lacks
+the life task tools.
+

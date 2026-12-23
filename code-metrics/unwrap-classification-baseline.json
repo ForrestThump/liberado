@@ -4,7 +4,7 @@
     "proven_invariant": 65,
     "local_failure": 0,
     "process_fatal": 45,
-    "files_scanned": 804,
+    "files_scanned": 802,
     "files_with_unwraps": 49
   },
   "files": {
@@ -87,7 +87,7 @@
         },
         {
           "file": "crates/cli/src/docs_meta_cmd.rs",
-          "line": 231,
+          "line": 232,
           "column": 20,
           "method": "unwrap",
           "snippet": "doc.meta.as_ref().unwrap()",
@@ -98,7 +98,7 @@
         },
         {
           "file": "crates/cli/src/docs_meta_cmd.rs",
-          "line": 721,
+          "line": 725,
           "column": 28,
           "method": "expect",
           "snippet": "path.parent().expect(\"document has parent\")",
@@ -384,7 +384,7 @@
       "occurrences": [
         {
           "file": "crates/coder-runner/src/main.rs",
-          "line": 935,
+          "line": 978,
           "column": 27,
           "method": "expect",
           "snippet": "tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())\n            .expect(\"install SIGTERM handler\")",
@@ -490,7 +490,7 @@
       "occurrences": [
         {
           "file": "crates/common/src/proposal.rs",
-          "line": 377,
+          "line": 375,
           "column": 23,
           "method": "expect",
           "snippet": "<Hmac<Sha256> as Mac>::new_from_slice(&self.key)\n            .expect(\"HMAC accepts a key of any length\")",
@@ -501,7 +501,7 @@
         },
         {
           "file": "crates/common/src/proposal.rs",
-          "line": 385,
+          "line": 383,
           "column": 27,
           "method": "expect",
           "snippet": "serde_json::to_vec(&proposal.proposed_action)\n            .expect(\"ProposedAction serializes to JSON\")",
@@ -512,7 +512,7 @@
         },
         {
           "file": "crates/common/src/proposal.rs",
-          "line": 396,
+          "line": 394,
           "column": 28,
           "method": "expect",
           "snippet": "serde_json::to_vec(cap).expect(\"Capability serializes to JSON\")",
@@ -523,7 +523,7 @@
         },
         {
           "file": "crates/common/src/proposal.rs",
-          "line": 440,
+          "line": 438,
           "column": 9,
           "method": "expect",
           "snippet": "write!(s, \"{b:02x}\").expect(\"writing to a String cannot fail\")",
@@ -667,7 +667,7 @@
       "occurrences": [
         {
           "file": "crates/heuristics-tuner/src/search.rs",
-          "line": 205,
+          "line": 204,
           "column": 36,
           "method": "expect",
           "snippet": "beam.into_iter().next().expect(\"beam is never empty\")",
@@ -754,7 +754,7 @@
       "occurrences": [
         {
           "file": "crates/markdown/src/lib.rs",
-          "line": 140,
+          "line": 137,
           "column": 17,
           "method": "unwrap",
           "snippet": "trimmed.strip_prefix(\"### \").unwrap()",
@@ -765,7 +765,7 @@
         },
         {
           "file": "crates/markdown/src/lib.rs",
-          "line": 147,
+          "line": 144,
           "column": 17,
           "method": "unwrap",
           "snippet": "trimmed.strip_prefix(\"## \").unwrap()",
@@ -776,7 +776,7 @@
         },
         {
           "file": "crates/markdown/src/lib.rs",
-          "line": 154,
+          "line": 151,
           "column": 17,
           "method": "unwrap",
           "snippet": "trimmed.strip_prefix(\"# \").unwrap()",
@@ -833,7 +833,7 @@
       "occurrences": [
         {
           "file": "crates/orchestrator/src/lib.rs",
-          "line": 1366,
+          "line": 1491,
           "column": 26,
           "method": "expect",
           "snippet": "semaphore\n                .clone()\n                .acquire_owned()\n                .await\n                .expect(\"semaphore is local to this call and never closed\")",
@@ -1273,7 +1273,7 @@
       "occurrences": [
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 176,
+          "line": 177,
           "column": 20,
           "method": "unwrap",
           "snippet": "self\n            .app\n            .clone()\n            .oneshot(\n                Request::builder()\n                    .method(\"POST\")\n                    .uri(uri)\n                    .header(\"content-type\", \"application/json\")\n                    .body(Body::from(body.to_string()))\n                    .unwrap(),\n            )\n            .await\n            .unwrap()",
@@ -1284,7 +1284,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 180,
+          "line": 181,
           "column": 17,
           "method": "unwrap",
           "snippet": "Request::builder()\n                    .method(\"POST\")\n                    .uri(uri)\n                    .header(\"content-type\", \"application/json\")\n                    .body(Body::from(body.to_string()))\n                    .unwrap()",
@@ -1295,7 +1295,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 190,
+          "line": 191,
           "column": 21,
           "method": "unwrap",
           "snippet": "axum::body::to_bytes(resp.into_body(), 64 * 1024)\n            .await\n            .unwrap()",
@@ -1306,7 +1306,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 200,
+          "line": 201,
           "column": 20,
           "method": "unwrap",
           "snippet": "self\n            .app\n            .clone()\n            .oneshot(\n                Request::builder()\n                    .method(\"GET\")\n                    .uri(uri)\n                    .body(Body::empty())\n                    .unwrap(),\n            )\n            .await\n            .unwrap()",
@@ -1317,7 +1317,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 204,
+          "line": 205,
           "column": 17,
           "method": "unwrap",
           "snippet": "Request::builder()\n                    .method(\"GET\")\n                    .uri(uri)\n                    .body(Body::empty())\n                    .unwrap()",
@@ -1328,7 +1328,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 213,
+          "line": 214,
           "column": 21,
           "method": "unwrap",
           "snippet": "axum::body::to_bytes(resp.into_body(), 64 * 1024)\n            .await\n            .unwrap()",
@@ -1339,7 +1339,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 278,
+          "line": 279,
           "column": 9,
           "method": "unwrap",
           "snippet": "self.calls\n            .lock()\n            .unwrap()",
@@ -1350,7 +1350,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 577,
+          "line": 578,
           "column": 10,
           "method": "unwrap",
           "snippet": "self.saw.lock().unwrap()",
@@ -1361,7 +1361,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 1162,
+          "line": 1163,
           "column": 9,
           "method": "unwrap",
           "snippet": "self.ran.lock().unwrap()",
@@ -1372,7 +1372,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 1304,
+          "line": 1305,
           "column": 5,
           "method": "unwrap",
           "snippet": "serde_json::from_str::<serde_json::Value>(&body).unwrap()[\"session_id\"]\n        .as_str()\n        .unwrap()",
@@ -1383,7 +1383,7 @@
         },
         {
           "file": "crates/server/src/t1_conformance.rs",
-          "line": 1304,
+          "line": 1305,
           "column": 5,
           "method": "unwrap",
           "snippet": "serde_json::from_str::<serde_json::Value>(&body).unwrap()",
@@ -1402,7 +1402,7 @@
       "occurrences": [
         {
           "file": "crates/session-store/src/jsonl.rs",
-          "line": 123,
+          "line": 122,
           "column": 9,
           "method": "expect",
           "snippet": "self.ids\n            .lock()\n            .expect(\"id generator mutex poisoned\")",
@@ -1413,7 +1413,7 @@
         },
         {
           "file": "crates/session-store/src/jsonl.rs",
-          "line": 271,
+          "line": 270,
           "column": 9,
           "method": "expect",
           "snippet": "self.write_locks\n            .lock()\n            .expect(\"write-lock registry poisoned\")",
@@ -1424,7 +1424,7 @@
         },
         {
           "file": "crates/session-store/src/jsonl.rs",
-          "line": 457,
+          "line": 456,
           "column": 26,
           "method": "expect",
           "snippet": "prefix.last().expect(\"non-empty\")",

@@ -458,10 +458,17 @@ goal that talks about building a tool while no such MCP is in your catalog is a 
 gap, not something to route around — Clarify instead of assuming one exists. Don't Clarify or \
 DispatchSubagent for a real code-dispatch goal unless the goal itself is ambiguous (e.g. which \
 existing tool to modify is unclear).
-- Simple vault/task lookups and filters (list tasks, filter by tag/area, read one note, search \
-for a known title) should be ExecuteDirect with relevant_mcps naming the vault MCP from the \
-catalog (e.g. turbovault) — not DispatchSubagent. Prefer a seed_calls opening move when the \
-tool is obvious (list_tasks, search, read_note).
+- Simple task lookups and edits (list, create, update, complete, reopen, snooze, archive) \
+should be ExecuteDirect with relevant_mcps naming the life MCP from the catalog \
+(e.g. liberado-life) — not DispatchSubagent. Tasks live in SQLite. Prefer a seed_calls opening \
+move when the tool is obvious (liberado-life:life_list_tasks). Do not send a task goal to the \
+vault MCP.
+- Habit lookups and check-ins use the same life MCP (life_list_habits and the other habit tools).
+- Simple vault lookups (read one note, search for a known title) should be ExecuteDirect with \
+relevant_mcps naming the vault MCP from the catalog (e.g. turbovault) — not DispatchSubagent. \
+Prefer a seed_calls opening move when the tool is obvious (search, read_note). A granted search \
+or read_note can still reach leftover Markdown checkbox lines. Those lines are not the task \
+record.
 - Open-ended analysis across multiple notes or a range of entries (summarizing, finding recurring \
 themes, multi-step synthesis) is complex enough to warrant a DispatchSubagent with its own \
 context slice, even when no single step is individually hard.
@@ -478,8 +485,9 @@ case. Leave it empty if the goal doesn't clearly need any MCP, or if you're unsu
 narrows what the executor sees; it is never the sole source of truth for what's allowed).
 
 For DispatchSubagent, emit goal, allowed_mcps (names from the catalog), and success_criteria. \
-`allowed_mcps` is the subagent's tool scope: list every catalog MCP it will need (vault/note/task \
-goals need the vault MCP name as it appears in the catalog, e.g. turbovault). Prefer a tight list; \
+`allowed_mcps` is the subagent's tool scope: list every catalog MCP it will need (vault/note \
+goals need the vault MCP name as it appears in the catalog, e.g. turbovault; task and habit \
+goals need the life MCP name, e.g. liberado-life). Prefer a tight list; \
 empty allowed_mcps means the full dispatcher grant (broad — avoid unless truly necessary). Do not \
 invent MCP names or capability objects. `seed_calls` may be omitted (empty).
 
@@ -500,8 +508,9 @@ about how much work the goal is, never about which MCPs it uses.
 
 The SYSTEM performs that write, not the executor or subagent — so `delivery` does not need, and is not helped \
 by, a writing tool in `allowed_mcps`. Scope `allowed_mcps` purely by what the subagent or executor must READ \
-to do the work, exactly as you would without `delivery`: a goal that reads notes or tasks still \
-lists the vault MCP, because reading is what it is there for. Just don't add an MCP whose only \
+to do the work, exactly as you would without `delivery`: a goal that reads notes still \
+lists the vault MCP, because reading is what it is there for. A goal that lists or edits tasks \
+lists the life MCP. Just don't add an MCP whose only \
 purpose would be saving the report — there is nothing for it to do. The path must start with one \
 of the vault zones listed below the MCP catalog, spelled exactly (they are case-sensitive; a zone \
 not on that list is refused). When in doubt, omit `delivery`.";

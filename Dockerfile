@@ -1,7 +1,7 @@
 # Liberado daemon — deploy image (P1: the automation daemon).
 #
-# Multi-stage: build the workspace with the official `rust` image, ship `liberado` and
-# `liberado-conformance` on a slim Debian runtime. GitHub Actions also bakes the WASM WebUI into
+# Multi-stage: build the workspace with the official `rust` image, ship `liberado`,
+# `liberado-conformance`, and `liberado-life-mcp` on a slim Debian runtime. GitHub Actions also bakes the WASM WebUI into
 # `/usr/share/liberado/webui` (`BAKE_WEBUI=1`) so the homelab can pull a complete image. The on-box
 # `just deploy-homelab` path leaves `BAKE_WEBUI` at 0: that build stays daemon-only, and Compose can
 # still mount a host bundle over `/webui`. With no bundle at `LIBERADO_WEBUI_DIST`, `serve` 404s the
@@ -59,11 +59,11 @@ COPY . .
 # A default `cargo build -p liberado-cli` does not. `coder-full` stays off.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/build/target,sharing=locked \
-    cargo build --release -p liberado-cli -p liberado-conformance --features coding \
+    cargo build --release -p liberado-cli --features liberado-cli/coding -p liberado-conformance -p liberado-life-mcp \
     && mkdir -p /out/webui \
     && touch /out/webui/.keep \
-    && cp target/release/liberado target/release/liberado-conformance /out/ \
-    && (strip /out/liberado /out/liberado-conformance || true)
+    && cp target/release/liberado target/release/liberado-conformance target/release/liberado-life-mcp /out/ \
+    && (strip /out/liberado /out/liberado-conformance /out/liberado-life-mcp || true)
 
 # Bake the WebUI after the daemon link so the two RAM peaks do not overlap. Default off: on-box
 # `docker build` stays a daemon-only compile. GitHub Actions passes BAKE_WEBUI=1. The Dioxus CLI is a
@@ -100,6 +100,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # From /out, not /build/target - the target dir is a cache mount and does not survive its RUN.
 COPY --from=builder /out/liberado /usr/local/bin/liberado
 COPY --from=builder /out/liberado-conformance /usr/local/bin/liberado-conformance
+COPY --from=builder /out/liberado-life-mcp /usr/local/bin/liberado-life-mcp
 COPY --from=builder /out/webui /usr/share/liberado/webui
 
 # Build provenance — the single answer to "what commit is actually running?".

@@ -255,6 +255,18 @@ generate_index      = ["directory"]
 append_log_entry    = ["directory"]
 visualize           = ["output"]
 
+# SQLite tasks and habits. The stdio bridge talks to this daemon's /api/life/* on loopback.
+# HTTP /mcp/life stays mounted for outside clients. The daemon MCP pool connects topology.mcps
+# only, so agents reach these tools only when this entry is present. The image must ship
+# liberado-life-mcp. Task and habit tools write liberado.db. Event and daily-note tools write
+# the vault; this file does not grant those tools. Reclassify before any grant offers them.
+[[mcps]]
+name = "liberado-life"
+description = "SQLite tasks and habits. Reminders, vault events, and daily notes are also on this server."
+consequence = "reversible"
+transport = { kind = "stdio", command = "/usr/local/bin/liberado-life-mcp", args = [] }
+writes_vault = false
+
 # --- Search ------------------------------------------------------------------
 # turbomcp: multi-provider routing + failover + AI reranking. searxng-mcp was dropped once this was
 # proven in production (see docs/future-work/mcp-suite-standardization.md).
@@ -376,7 +388,8 @@ transport = { kind = "http", url = "https://mcp.deepwiki.com" }
 #
 # CALENDAR OUT 2026-08-31. liberado-caldav-mcp is not currently deployed (operator directive that
 # gated the AI profile off also took this out). The three brief schedules were rewritten to drop
-# the calendar steps and lean on turbovault + weather + search-orchestrator. If caldav-mcp returns,
+# the calendar steps and lean on turbovault notes + weather + search-orchestrator. Task lists
+# come from SQLite through liberado-life. If caldav-mcp returns,
 # add the calendar steps back to the goals in this file AND in services/liberado/config/topology.toml.
 #
 # Times are UTC (cron_expr has no timezone field). Operator wall-clock is topology.timezone
@@ -455,8 +468,9 @@ completions = false
 # (America/Chicago). 11:50 UTC = 06:50 CDT. 11:55 UTC = 06:55 CDT.
 # 02:00 UTC = 21:00 CDT. 08:15 UTC = 03:15 CDT.
 # When the clock is CST (UTC-6), add one hour to these UTC times.
-# Tasks are Obsidian Tasks lines in vault notes. Events are Full Calendar notes,
-# or a titled note under calendar/. Edit the markdown to change the next ping.
+# Tasks live in SQLite (liberado.db). Agents list and edit them with liberado-life tools.
+# Leftover Markdown checkbox lines are not the task record. Events are Full Calendar notes,
+# or a titled note under calendar/. Edit the markdown to change the next event ping.
 
 [[schedules]]
 name = "morning-events"
