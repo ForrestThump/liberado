@@ -326,6 +326,17 @@ consequence = "reversible"
 transport = { kind = "stdio", command = "target/debug/liberado-memory-mcp", args = [] }
 default_zone = "memory"
 
+# SQLite tasks and habits. Build with `cargo build --bin liberado-life-mcp` (dev) or `--release`.
+# The stdio bridge talks to this daemon's /api/life/* . HTTP /mcp/life stays for outside clients.
+# The daemon MCP pool connects topology.mcps only. Task and habit tools write liberado.db.
+# Event and daily-note tools write the vault; grants in policy.toml do not offer those tools.
+[[mcps]]
+name = "liberado-life"
+description = "SQLite tasks and habits. Reminders, vault events, and daily notes are also on this server."
+consequence = "reversible"
+transport = { kind = "stdio", command = "target/debug/liberado-life-mcp", args = [] }
+writes_vault = false
+
 [[mcps]]
 name = "liberado-pdf-mcp"
 description = "PDF manipulation: merge, split, extract, convert"

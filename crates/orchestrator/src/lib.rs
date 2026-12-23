@@ -110,7 +110,11 @@ pub const RESEARCH_MAX_TURNS: u32 = 30;
 pub const DIRECT_INSTRUCTIONS: &str = "\
 You are Liberado's executor. Accomplish the goal using the available tools, taking as few steps as \
 possible. When the goal is done, call `submit_report` with a concise, high-signal result. Do not \
-ask the user anything; if you cannot proceed, submit a report explaining why.";
+ask the user anything; if you cannot proceed, submit a report explaining why. Tasks and habits \
+live in SQLite. Use the life tools to list and edit them (`life_list_tasks`, `life_create_task`, \
+`life_update_task`, `life_complete_task`, `life_reopen_task`, `life_snooze_task`, \
+`life_archive_task`, and the habit tools on the same server). A vault search or read_note can \
+still show leftover Markdown checkbox lines. Those lines are not the task record.";
 
 /// The subagent's system prompt preamble for a `DispatchSubagent` task (success criteria are
 /// appended per-task by `subagent_instructions`). `pub` for the same reason as
@@ -118,8 +122,10 @@ ask the user anything; if you cannot proceed, submit a report explaining why.";
 pub const SUBAGENT_PREAMBLE: &str = "\
 You are a narrowly-scoped Liberado subagent. Use only the tools you have been given to accomplish \
 the goal, then call `submit_report` with the result. Do not exceed your goal. Prefer the smallest \
-tool sequence that answers the goal (e.g. list_tasks or search, then report) — avoid long \
-scratchpad loops or re-reading the same notes when you already have enough to report.";
+tool sequence that answers the goal (e.g. life_list_tasks for a task list, or search, then report) \
+— avoid long scratchpad loops or re-reading the same notes when you already have enough to report. \
+Tasks and habits live in SQLite. The life tools are the way to list and edit them. A vault search \
+or read_note can still show leftover Markdown checkbox lines. Those lines are not the task record.";
 
 /// What an orchestrated decision resolved to.
 ///
