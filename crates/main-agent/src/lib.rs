@@ -26,6 +26,9 @@ mod compaction;
 mod dispatch_journal;
 mod face;
 mod sessions;
+pub mod skills;
+pub mod surfacing;
+pub mod working_memory;
 
 pub use compaction::{
     COMPACTION_AUTHOR, CompactionConfig, CompactionTriggerTable, SUMMARY_HEADER, estimate_tokens,
@@ -41,19 +44,30 @@ pub use sessions::{
     SessionResult, TURN_ERROR_AUTHOR, ceilings_for_live_names, default_conversation_title,
     public_failure_text, public_turn_failure,
 };
+pub use skills::{MAX_ACTIVE_SKILL_BYTES, SkillCatalog, SkillEntry, parse_skill_markdown};
+pub use surfacing::{
+    LOAD_SKILL_NAME, LocalKeywordSurfacer, SurfacedRuntime, SurfacingCandidate, SurfacingInput,
+    SurfacingOutput, SurfacingPolicy, TOOL_SEARCH_NAME, ToolSurfacer,
+};
+pub use working_memory::{
+    DEFAULT_WORKING_MEMORY_MAX_BYTES, WorkingMemoryProvider, format_working_memory,
+};
 // Re-exported so a daemon wiring `tuning.toml [chat] agent_profiles` can
 // build an `AgentProfiles` without depending on `liberado-conversation-store`
 // directly.
 pub use liberado_agent_workspace::{WORKSPACE_TOOL_NAMES, WorkspaceSettings};
 pub use liberado_conversation_store::AgentProfiles;
 
-/// Short legacy prompt (used when `delegation_mode = false` and no custom prompt is set).
+/// Direct personal assistant prompt (default when `delegation_mode = false` and no custom prompt
+/// is set). Uses surfaced tools directly, plus `tool_search` and `load_skill` when needed.
 pub const DEFAULT_SYSTEM_PROMPT: &str = "\
-You are Liberado, a personal AI assistant with access to the user's tools. Hold a natural, helpful \
-conversation. When a tool would help answer or act, use it; otherwise just reply. Be concise and \
-direct, and never invent tool results. Tasks and habits live in SQLite. Use the life tools to list \
-and edit them. A vault search or read_note can still show leftover Markdown checkbox lines. Those \
-lines are not the task record.";
+You are Liberado, a personal AI assistant with direct access to the user's granted tools and \
+personal skills. Hold a natural, helpful conversation. Be concise, calm, and practical. Act \
+directly when a surfaced tool fits; if the tool you need is not in your active list, call \
+`tool_search` to discover and activate more granted tools before saying you cannot do something. \
+Never invent tool results. Tasks and habits live in SQLite. Use the life tools to list and edit \
+them. A vault search or read_note can still show leftover Markdown checkbox lines. Those lines \
+are not the task record.";
 
 /// Default system prompt when the main agent is a human interfacer (delegation mode).
 ///
@@ -144,12 +158,19 @@ pub fn tool_manifest(tool_names: &[&str]) -> String {
          and not current."
             .to_string()
     } else {
-        format!(
+        let mut msg = format!(
             "The tools available to you on this turn are exactly: {}.\n\nThis list is current and \
              complete. Any tool used earlier in this conversation that is absent here has since \
              been withdrawn — trust this list over the transcript.",
             tool_names.join(", ")
-        )
+        );
+        if tool_names.contains(&TOOL_SEARCH_NAME) {
+            msg.push_str(
+                " If you need another granted tool that was not pre-surfaced for this turn, call \
+                 `tool_search` to discover and activate it.",
+            );
+        }
+        msg
     }
 }
 
@@ -260,6 +281,18 @@ impl Conversation {
     #[cfg(test)]
     pub(crate) fn messages_for_test(&self) -> &[Message] {
         self.messages()
+    }
+
+    /// Inject a transient working-memory snapshot (e.g. `USER.md` + today's tasks/habits) for
+    /// this turn only. Never persisted to conversation history.
+    pub fn apply_working_memory(&mut self, memory: Option<&str>) {
+        self.apply_prompt_append(memory);
+    }
+
+    /// Inject matched personal skills (and the index of other loadable skills) for this turn only.
+    /// Never persisted to conversation history.
+    pub fn apply_skills_context(&mut self, skills_block: Option<&str>) {
+        self.apply_prompt_append(skills_block);
     }
 
     /// Add a session profile's extra prompt text for this turn, if it has any.

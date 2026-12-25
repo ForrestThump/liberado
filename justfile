@@ -66,6 +66,13 @@ e2e-webui:
     cargo build --locked --bin liberado --bin liberado-chat-search-mcp --bin liberado-life-mcp
     cargo test --locked -p liberado-cli --test live_e2e -- --nocapture
 
+# Live End-User QA harness: boots a disposable daemon, runs ADHD daily-life scenarios
+# (quick capture, Today view, Gemini Decision 2 tool surfacing, restart working-memory recall),
+# and writes `.liberado/e2e-ux/<run-id>/friction-report.md`. Pass `--mock` for zero-cost offline run.
+e2e-ux *args:
+    cargo build --locked --bin liberado --bin liberado-life-mcp
+    node scripts/live-end-user-qa.mjs {{args}}
+
 # ── Quality gates (what CI runs) ─────────────────────────────────────────────
 
 # CI gate: fmt + clippy on default workspace members. Green is required before every commit.

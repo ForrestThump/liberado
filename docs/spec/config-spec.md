@@ -69,3 +69,31 @@ and `read_note` stay available. Leftover checkbox lines in notes are not the tas
 profile offers a turbovault `tasks_*` tool, and when `main-agent`, `dispatcher`, or `life` lacks
 the life task tools.
 
+## Direct chat loop and tool surfacing
+
+`[main_agent]` defaults to `delegation_mode = false`. Direct chat runs in one loop with
+pre-turn tool and skill surfacing (`[main_agent.tool_surfacing]`) instead of 3-hop delegation.
+
+```toml
+[main_agent]
+delegation_mode = false
+
+[main_agent.tool_surfacing]
+enabled = true
+provider = "gemini_decisions"
+model = "gemini-decision-2"
+api_key_env = "GEMINI_API_KEY"
+threshold = 0.45
+max_tools = 12
+max_skills = 3
+timeout_ms = 2000
+```
+
+When `provider = "gemini_decisions"` and `api_key_env` is set, Liberado evaluates granted tools
+and local personal skills (`skills/personal/`, `<config_dir>/skills/`, `<vault>/skills/`) with
+one batched `noul` call to `https://generativelanguage.googleapis.com/v1beta/decisions`. If the
+key is absent or the endpoint errors, surfacing falls back to deterministic local keyword matching.
+Surfacing only narrows within the session grant; `tool_search` and `load_skill` remain available
+to activate remaining granted tools on demand.
+
+

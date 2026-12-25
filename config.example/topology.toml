@@ -168,9 +168,24 @@ enabled = true
 # follows it, so a top-level key written below becomes `main_agent.<key>`. Liberado rejects unknown
 # main-agent keys at load time. Compaction settings live in [main_agent.compaction] at the end.
 [main_agent]
-delegation_mode = true
-# max_turns = 12             # face-agent tool turns per user message (compiled default: 8)
-# system_prompt = """optional full override of the human-interface system prompt"""
+delegation_mode = false
+# max_turns = 12             # direct chat tool turns per user message (compiled default: 8)
+# system_prompt = """optional full override of the direct assistant system prompt"""
+
+# Pre-turn tool & skill surfacing (Gemini Decision 2 + local keyword fallback + `tool_search`).
+# Scores granted tools and personal skills in one fast forward pass (zero output tokens) so chat
+# stays fast and narrow without 3-hop delegation. Always bounded by policy.toml grants.
+[main_agent.tool_surfacing]
+enabled = true
+provider = "gemini_decisions"
+model = "gemini-decision-2"
+api_key_env = "GEMINI_API_KEY"
+threshold = 0.45
+max_tools = 12
+max_skills = 3
+timeout_ms = 2000
+# always_surface = ["liberado-life:"]
+# skills_dirs = []
 
 # Declared inference backends. `kind = "openai-compat"` (the default) builds the generic
 # `liberado-provider-openai-compat` client, which speaks any OpenAI-compatible chat-completions API.

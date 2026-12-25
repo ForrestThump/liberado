@@ -54,6 +54,8 @@ mod shutdown;
 mod state;
 mod surfaces;
 mod telegram;
+mod tool_surfacer;
+mod working_memory;
 mod workspace_surface;
 
 #[cfg(test)]
@@ -324,6 +326,13 @@ async fn assemble_daemon(
         spending: None,
         life: open_life_service(&vault_path, outbox_for_life, &config).await,
     });
+
+    if let Some(chat) = &state.chat {
+        chat.set_working_memory(Arc::new(working_memory::LifeWorkingMemoryProvider::new(
+            std::path::PathBuf::from(&vault_path),
+            state.life.clone(),
+        )));
+    }
 
     channels::spawn_configured_channels(
         &state,
@@ -901,6 +910,7 @@ async fn build_chat(
     sessions = sessions.with_agent_workspace(workspace);
     sessions = crate::profile_providers::attach(sessions, config);
     sessions = crate::profile_budgets::attach(sessions, config, &surfaces.profiles.renamed_pairs());
+    sessions = attach_tool_surfacing(sessions, config, vault_path);
 
     if compact_enabled {
         info!(
@@ -921,7 +931,24 @@ async fn build_chat(
     }
 
     // Pre-turn classification (legacy mode) + face-agent `delegate` needs a dispatcher for the
-    // classifier; execution is always the hub's dispatch pack.
+    // classifier; direct surfaced chat skips the 3-hop dispatcher loop completely.
+    sessions = maybe_attach_dispatcher(sessions, dispatcher_provider, config, guidance, catalog);
+
+    let sessions = chat_agent_spawn::install(sessions, surfaces.profiles.clone());
+    (Some(sessions), tool_count, tool_names)
+}
+
+fn maybe_attach_dispatcher(
+    sessions: ChatSessions,
+    dispatcher_provider: Arc<dyn Provider>,
+    config: &liberado_config::Config,
+    guidance: Option<Arc<dyn liberado_common::ToolGuidanceSource>>,
+    catalog: Arc<CapabilityCatalog>,
+) -> ChatSessions {
+    let main_agent_cfg = &config.topology.main_agent;
+    if !main_agent_cfg.delegation_mode && main_agent_cfg.tool_surfacing.enabled {
+        return sessions;
+    }
     let dispatcher = chat_dispatcher(
         dispatcher_provider,
         config.tuning.dispatch.clone(),
@@ -929,10 +956,63 @@ async fn build_chat(
         guidance,
         main_agent_cfg.delegation_mode,
     );
-    sessions = sessions.with_dispatch(dispatcher, catalog);
+    sessions.with_dispatch(dispatcher, catalog)
+}
 
-    let sessions = chat_agent_spawn::install(sessions, surfaces.profiles.clone());
-    (Some(sessions), tool_count, tool_names)
+fn attach_tool_surfacing(
+    sessions: ChatSessions,
+    config: &liberado_config::Config,
+    vault_path: &Path,
+) -> ChatSessions {
+    let cfg = &config.topology.main_agent.tool_surfacing;
+    let policy = liberado_main_agent::SurfacingPolicy {
+        enabled: cfg.enabled,
+        threshold: cfg.threshold,
+        max_tools: cfg.max_tools,
+        max_skills: cfg.max_skills,
+        always_surface: cfg.always_surface.clone(),
+    };
+    let surfacer: Arc<dyn liberado_main_agent::ToolSurfacer> =
+        Arc::new(tool_surfacer::GeminiDecisionSurfacer::from_config(cfg));
+    let skill_dirs = resolve_skill_dirs(cfg, vault_path);
+    info!(
+        enabled = cfg.enabled,
+        provider = %cfg.provider,
+        model = %cfg.model,
+        skill_dirs = skill_dirs.len(),
+        "chat: pre-turn tool/skill surfacing configured"
+    );
+    sessions
+        .with_tool_surfacer(surfacer, policy)
+        .with_skill_dirs(skill_dirs)
+}
+
+fn resolve_skill_dirs(
+    cfg: &liberado_config::ToolSurfacingConfig,
+    vault_path: &Path,
+) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    let repo_personal = std::path::PathBuf::from("skills").join("personal");
+    if repo_personal.is_dir() {
+        dirs.push(repo_personal);
+    }
+    if let Some(cfg_dir) = liberado_config::config_dir() {
+        let cfg_skills = cfg_dir.join("skills");
+        if cfg_skills.is_dir() {
+            dirs.push(cfg_skills);
+        }
+    }
+    for extra in &cfg.skills_dirs {
+        let p = std::path::PathBuf::from(extra);
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    }
+    let vault_skills = vault_path.join("skills");
+    if vault_skills.is_dir() {
+        dirs.push(vault_skills);
+    }
+    dirs
 }
 
 /// The face agent's tool surface: `delegate` (plus granted main-agent MCP tools) in delegation
