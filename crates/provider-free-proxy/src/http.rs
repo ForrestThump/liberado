@@ -21,7 +21,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
-use crate::service::{AttemptOutcome, ProxyService, RouteCandidate, RouteError};
+use crate::health::{FailureKind, classify_failure_kind, parse_retry_after};
+use crate::service::{AttemptOutcome, AttemptSendError, ProxyService, RouteCandidate, RouteError};
 
 pub fn router(state: Arc<ProxyService>) -> Router {
     Router::new()
@@ -148,9 +149,12 @@ async fn attempt_candidate(
         AttemptPrep::Stop(step) => return step,
     };
     ProxyService::rewrite_model(body, &candidate.upstream_id);
-    match post_candidate(state, &prepared, body).await {
+    match state
+        .post_chat_json(&prepared.url, prepared.bearer, body)
+        .await
+    {
         Ok(response) => step_from_upstream(state, prepared.slug, response).await,
-        Err(error) => transport_failure_step(prepared.slug, &candidate.provider, error),
+        Err(error) => transport_failure_step(state, prepared.slug, &candidate.provider, error),
     }
 }
 
@@ -209,29 +213,21 @@ fn cannot_build_url_step() -> Step {
     )
 }
 
-async fn post_candidate(
+fn transport_failure_step(
     state: &ProxyService,
-    prepared: &PreparedAttempt<'_>,
-    body: &Value,
-) -> Result<reqwest::Response, reqwest::Error> {
-    state
-        .http
-        .post(&prepared.url)
-        .timeout(state.config.attempt_timeout)
-        .bearer_auth(prepared.bearer)
-        .json(body)
-        .send()
-        .await
-}
-
-fn transport_failure_step(slug: &str, provider: &str, error: reqwest::Error) -> Step {
+    slug: &str,
+    provider: &str,
+    error: AttemptSendError,
+) -> Step {
     // Candidate-scoped: this vendor timed out or the path to it failed. The next
     // ranked model may live on a different provider, so walk on. Exhaustion still
     // answers 502.
-    let error = crate::redact_http::transport(error);
+    let error = error.describe();
+    let cooldown = state.record_failure(slug, FailureKind::Transient);
     tracing::warn!(
         candidate = %slug,
         provider = %provider,
+        cooldown_secs = cooldown.as_secs(),
         %error,
         "upstream transport failure; trying next candidate"
     );
@@ -243,7 +239,10 @@ async fn step_from_upstream(state: &ProxyService, slug: &str, response: reqwest:
         return step_from_failure(classify_failure(state, slug, response).await);
     }
     match state.classify_response(response) {
-        AttemptOutcome::Ready(upstream) => Step::Finish(relay(upstream).await),
+        AttemptOutcome::Ready(upstream) => {
+            state.record_success(slug);
+            Step::Finish(relay(upstream).await)
+        }
         AttemptOutcome::Failed(reason) => classified_failed_step(slug, &reason),
     }
 }
@@ -280,20 +279,30 @@ async fn classify_failure(
     response: reqwest::Response,
 ) -> FailureVerdict {
     let status = response.status();
+    let retry_after = parse_retry_after(response.headers());
     // Bounded read, then clip again for the log line and relay. A payload problem relays
     // straight back instead of burning another free model's quota.
     let text = crate::redact_http::text(failure_body_text(response).await);
     let clipped: String = text.chars().take(2_000).collect();
     let status_code = status.as_u16();
+    if state.should_fail_over(status_code, &text) {
+        let kind = classify_failure_kind(status_code, &text, retry_after);
+        let cooldown = state.record_failure(slug, kind);
+        tracing::warn!(
+            candidate = %slug,
+            status = status_code,
+            cooldown_secs = cooldown.as_secs(),
+            body = %clipped,
+            "upstream refusal; cooling down candidate"
+        );
+        return FailureVerdict::FailOver;
+    }
     tracing::warn!(
         candidate = %slug,
         status = status_code,
         body = %clipped,
         "upstream refusal"
     );
-    if state.should_fail_over(status.as_u16(), &text) {
-        return FailureVerdict::FailOver;
-    }
     FailureVerdict::Relay(error_relay(status, &clipped))
 }
 

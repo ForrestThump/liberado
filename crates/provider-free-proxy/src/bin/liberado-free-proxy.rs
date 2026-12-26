@@ -11,6 +11,7 @@
 //! to boot.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use liberado_provider_free_proxy::providers::{
     UpstreamRegistry, any_listed_key_set, configured_upstreams, listed_key_env_names,
@@ -81,7 +82,7 @@ fn wire_service(
         Arc::clone(&resolver),
         ProxyConfig {
             max_attempts: settings.max_attempts,
-            attempt_timeout: liberado_provider_free_proxy::service::DEFAULT_ATTEMPT_TIMEOUT,
+            attempt_timeout: Duration::from_secs(settings.attempt_timeout_secs),
             registry,
         },
     ));
