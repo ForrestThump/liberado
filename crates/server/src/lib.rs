@@ -814,17 +814,11 @@ async fn build_chat(
     let main_agent_caps = config.policy.capabilities_for("main-agent");
     let dispatcher_caps = config.policy.capabilities_for("dispatcher");
     let main_agent_cfg = &config.topology.main_agent;
-    let unmigrated = unmigrated_dispatcher_mcps(
+    warn_if_unmigrated_dispatcher_mcps(
         main_agent_cfg.delegation_mode,
         &main_agent_caps,
         &dispatcher_caps,
     );
-    if !unmigrated.is_empty() {
-        tracing::warn!(
-            mcps = ?unmigrated,
-            "chat: delegation_mode is false, so MCPs granted only to `dispatcher` are not visible to `main-agent`; copy those grants to `main-agent` in policy.toml or set delegation_mode = true"
-        );
-    }
 
     // Consequence catalog + proposals dir: shared with `configure_daemon`'s own Orchestrator wiring.
     // Snapshots seed guards; `with_live_catalog` keeps consequence/zone lookups hot-reload safe.
@@ -923,23 +917,16 @@ async fn build_chat(
     sessions = crate::profile_budgets::attach(sessions, config, &surfaces.profiles.renamed_pairs());
     sessions = attach_tool_surfacing(sessions, config, vault_path);
 
-    if compact_enabled {
-        info!(
-            face_model = %face_model,
-            trigger_tokens = default_trigger,
-            models_with_triggers,
-            trigger_pct,
-            keep_recent_turns,
-            "chat: automatic context compaction enabled (per-conversation model triggers)"
-        );
-    }
-
-    if !catalog_is_empty {
-        info!(
-            count = consequence_count,
-            "chat: runtime safety guards enabled (capability-scoped tools + RiskGatedToolRuntime)"
-        );
-    }
+    log_chat_boot_summary(&ChatBootLog {
+        compact_enabled,
+        face_model: &face_model,
+        default_trigger,
+        models_with_triggers,
+        trigger_pct,
+        keep_recent_turns,
+        catalog_is_empty,
+        consequence_count,
+    });
 
     // Pre-turn classification (legacy mode) + face-agent `delegate` needs a dispatcher for the
     // classifier; direct surfaced chat skips the 3-hop dispatcher loop completely.
@@ -996,6 +983,50 @@ fn attach_tool_surfacing(
     sessions
         .with_tool_surfacer(surfacer, policy)
         .with_skill_dirs(skill_dirs)
+}
+
+fn warn_if_unmigrated_dispatcher_mcps(
+    delegation_mode: bool,
+    main_caps: &CapabilitySet,
+    dispatcher_caps: &CapabilitySet,
+) {
+    let unmigrated = unmigrated_dispatcher_mcps(delegation_mode, main_caps, dispatcher_caps);
+    if !unmigrated.is_empty() {
+        tracing::warn!(
+            mcps = ?unmigrated,
+            "chat: delegation_mode is false, so MCPs granted only to `dispatcher` are not visible to `main-agent`; copy those grants to `main-agent` in policy.toml or set delegation_mode = true"
+        );
+    }
+}
+
+struct ChatBootLog<'a> {
+    compact_enabled: bool,
+    face_model: &'a str,
+    default_trigger: u32,
+    models_with_triggers: usize,
+    trigger_pct: f32,
+    keep_recent_turns: usize,
+    catalog_is_empty: bool,
+    consequence_count: usize,
+}
+
+fn log_chat_boot_summary(summary: &ChatBootLog<'_>) {
+    if summary.compact_enabled {
+        info!(
+            face_model = %summary.face_model,
+            trigger_tokens = summary.default_trigger,
+            models_with_triggers = summary.models_with_triggers,
+            trigger_pct = summary.trigger_pct,
+            keep_recent_turns = summary.keep_recent_turns,
+            "chat: automatic context compaction enabled (per-conversation model triggers)"
+        );
+    }
+    if !summary.catalog_is_empty {
+        info!(
+            count = summary.consequence_count,
+            "chat: runtime safety guards enabled (capability-scoped tools + RiskGatedToolRuntime)"
+        );
+    }
 }
 
 pub(crate) fn unmigrated_dispatcher_mcps(
