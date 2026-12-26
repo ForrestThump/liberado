@@ -18,13 +18,120 @@ use dioxus::prelude::*;
 use super::chat_fold;
 use super::chat_input::{stream_url, truncate_title};
 use super::chat_reasoning;
+use super::chat_recovery;
 use super::chat_tool_events;
 use super::{ChatMsg, ThinkingStep, fetch_conversation};
 use crate::signal_alive::set_if_alive;
 
+struct ResumeHooks {
+    document: web_sys::Document,
+    window: web_sys::Window,
+    on_visibility: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::Event)>,
+    on_online: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::Event)>,
+}
+
+impl Drop for ResumeHooks {
+    fn drop(&mut self) {
+        use wasm_bindgen::JsCast;
+        let _ = self.document.remove_event_listener_with_callback(
+            "visibilitychange",
+            self.on_visibility.as_ref().unchecked_ref(),
+        );
+        let _ = self
+            .window
+            .remove_event_listener_with_callback("online", self.on_online.as_ref().unchecked_ref());
+    }
+}
+
 thread_local! {
     static CURRENT_SOURCE: std::cell::RefCell<Option<std::rc::Rc<web_sys::EventSource>>> =
         const { std::cell::RefCell::new(None) };
+    static RESUME_HOOKS: std::cell::RefCell<Option<ResumeHooks>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn has_live_stream() -> bool {
+    CURRENT_SOURCE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|s| s.ready_state() != web_sys::EventSource::CLOSED)
+    })
+}
+
+pub(super) fn stop_resume_hooks() {
+    RESUME_HOOKS.with(|cell| {
+        cell.borrow_mut().take();
+    });
+}
+
+/// Reconcile the active conversation when the tab returns to the foreground or regains network.
+///
+/// Mobile browsers often suspend or drop SSE connections while backgrounded; when the reader comes
+/// back, this hook fetches durable history and re-attaches if the turn is still running.
+pub(super) fn install_resume_hooks(api_base: String, targets: StreamTargets) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    stop_resume_hooks();
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+
+    let vis_doc = document.clone();
+    let vis_base = api_base.clone();
+    let on_visibility = Closure::<dyn FnMut(web_sys::Event)>::new(move |_e: web_sys::Event| {
+        maybe_reconcile_on_resume(&vis_doc, &vis_base, targets);
+    });
+
+    let net_doc = document.clone();
+    let net_base = api_base;
+    let on_online = Closure::<dyn FnMut(web_sys::Event)>::new(move |_e: web_sys::Event| {
+        maybe_reconcile_on_resume(&net_doc, &net_base, targets);
+    });
+
+    let _ = document.add_event_listener_with_callback(
+        "visibilitychange",
+        on_visibility.as_ref().unchecked_ref(),
+    );
+    let _ = window.add_event_listener_with_callback("online", on_online.as_ref().unchecked_ref());
+
+    RESUME_HOOKS.with(|cell| {
+        *cell.borrow_mut() = Some(ResumeHooks {
+            document,
+            window,
+            on_visibility,
+            on_online,
+        });
+    });
+}
+
+fn read_optional_id(signal: Signal<Option<String>>) -> Option<String> {
+    signal.try_read().ok().and_then(|s| (*s).clone())
+}
+
+fn current_open_conv_id(targets: StreamTargets) -> Option<String> {
+    read_optional_id(targets.session).or_else(|| read_optional_id(targets.active_conv_id))
+}
+
+fn maybe_reconcile_on_resume(document: &web_sys::Document, api_base: &str, targets: StreamTargets) {
+    let conv_id = current_open_conv_id(targets);
+    if !chat_recovery::should_refresh_on_resume(
+        document.hidden(),
+        conv_id.as_deref(),
+        has_live_stream(),
+    ) {
+        return;
+    }
+    let Some(conv_id) = conv_id else {
+        return;
+    };
+    let base = api_base.to_string();
+    wasm_bindgen_futures::spawn_local(async move {
+        reconcile_conversation(&base, &conv_id, targets, &base, 0).await;
+    });
 }
 
 pub(super) fn close_current_stream() {
@@ -64,6 +171,15 @@ pub(super) struct StreamTurnOptions {
     pub(super) project: Option<String>,
 }
 
+struct ConnectOptions {
+    opened_incognito: bool,
+    // Explicit conversation id to reconcile when the stream ends badly. For sends this is `None`
+    // and `on_err` falls back to `session`, which `on_session` populated as the first SSE event.
+    reconcile: Option<String>,
+    pending_project: Option<String>,
+    attempt: u8,
+}
+
 pub(super) fn open_stream(
     api_base: &str,
     message: &str,
@@ -90,15 +206,19 @@ pub(super) fn open_stream(
     // the mode is on. If `session` is already set we are continuing an existing conversation, and no
     // flag can retroactively make that one private. Conflating the two once destroyed a saved chat.
     let opened_incognito = incognito && targets.session.read().is_none();
-    // A send owns its turn from the start, so a dropped stream means what it says.
+    // A dropped send stream still has a detached turn running on the daemon; `on_err` resolves the
+    // conversation id from `session` and either re-attaches or loads the finished reply.
     connect_stream(
         &url,
         api_base,
         targets,
         api_base_for_title,
-        opened_incognito,
-        None,
-        pending_project,
+        ConnectOptions {
+            opened_incognito,
+            reconcile: None,
+            pending_project,
+            attempt: 0,
+        },
     );
 }
 
@@ -113,16 +233,63 @@ pub(super) fn attach_stream(
     targets: StreamTargets,
     api_base_for_title: &str,
 ) {
+    attach_stream_attempt(api_base, conv_id, targets, api_base_for_title, 0);
+}
+
+fn attach_stream_attempt(
+    api_base: &str,
+    conv_id: &str,
+    targets: StreamTargets,
+    api_base_for_title: &str,
+    attempt: u8,
+) {
     let url = format!("{api_base}/api/conversations/{conv_id}/attach");
     connect_stream(
         &url,
         api_base,
         targets,
         api_base_for_title,
-        false,
-        Some(conv_id.to_string()),
-        None,
+        ConnectOptions {
+            opened_incognito: false,
+            reconcile: Some(conv_id.to_string()),
+            pending_project: None,
+            attempt,
+        },
     );
+}
+
+async fn reconcile_conversation(
+    api_base: &str,
+    conv_id: &str,
+    mut targets: StreamTargets,
+    api_base_for_title: &str,
+    attempt: u8,
+) {
+    let Ok(loaded) = fetch_conversation(api_base, conv_id).await else {
+        let still_open = current_open_conv_id(targets).as_deref() == Some(conv_id);
+        if chat_recovery::should_clear_sending_on_fetch_error(still_open) {
+            let _ = set_if_alive(&mut targets.sending, false);
+        }
+        return;
+    };
+    let still_open = current_open_conv_id(targets).as_deref() == Some(conv_id);
+    if !still_open {
+        return;
+    }
+    let mut rows = loaded.messages;
+    if !loaded.turn_running && loaded.turn_unanswered {
+        rows.push(crate::components::chat_submission::unanswered_turn_note());
+    }
+    let _ = set_if_alive(&mut targets.messages, rows);
+    match chat_recovery::decide_after_disconnect(loaded.turn_running, attempt) {
+        chat_recovery::DisconnectAction::Reattach { next_attempt } => {
+            let _ = set_if_alive(&mut targets.sending, true);
+            attach_stream_attempt(api_base, conv_id, targets, api_base_for_title, next_attempt);
+        }
+        chat_recovery::DisconnectAction::Settle => {
+            let _ = set_if_alive(&mut targets.sending, false);
+        }
+    }
 }
 
 /// Open an SSE connection at `url` and wire it into `targets`. Shared by the send path and the
@@ -132,12 +299,14 @@ fn connect_stream(
     api_base: &str,
     targets: StreamTargets,
     api_base_for_title: &str,
-    opened_incognito: bool,
-    // Conversation to re-read from the store if this stream ends badly. Set for an *attach*, where
-    // the answer may already be on disk and the stream failing says nothing about the turn.
-    reconcile: Option<String>,
-    pending_project: Option<String>,
+    options: ConnectOptions,
 ) {
+    let ConnectOptions {
+        opened_incognito,
+        reconcile,
+        pending_project,
+        attempt,
+    } = options;
     let StreamTargets {
         mut messages,
         mut sending,
@@ -358,30 +527,33 @@ fn connect_stream(
         on_fail.forget();
     }
 
-    // Native EventSource error (connection dropped, or the attach was refused).
+    // Native EventSource error (connection dropped, mobile sleep, or attach 409 after completion).
     //
-    // For an attach this is not evidence about the turn. The commonest cause is a race the client
-    // cannot avoid: the history said a turn was running, it finished before the attach arrived, and
-    // the daemon answered 409 because there is nothing left to join. The answer is already on disk.
-    // Ending quietly here would show the question with no reply — the exact silence this change set
-    // exists to remove — so ask the store rather than guess.
+    // Because daemon turns outlive the SSE connection, a drop says nothing about whether the reply
+    // finished. Always reconcile against `/api/conversations/{id}`: re-attach if still running, or
+    // show the durable reply if it already completed.
     {
         let source_err = source.clone();
         let reconcile_err = reconcile.clone();
         let reconcile_base = api_base.to_string();
+        let reconcile_title_base = api_base_for_title.to_string();
         let on_err = Closure::<dyn FnMut(MessageEvent)>::new(move |_e: MessageEvent| {
             source_err.close();
-            sending.set(false);
             CURRENT_SOURCE.with(|cell| *cell.borrow_mut() = None);
-            if let Some(conv_id) = reconcile_err.clone() {
-                let base = reconcile_base.clone();
-                let mut messages = messages;
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(loaded) = fetch_conversation(&base, &conv_id).await {
-                        let _ = set_if_alive(&mut messages, loaded.messages);
-                    }
-                });
-            }
+            let live_session = read_optional_id(session);
+            let conv_id = chat_recovery::reconcile_conversation_id(
+                reconcile_err.as_deref(),
+                live_session.as_deref(),
+            );
+            let Some(conv_id) = conv_id else {
+                let _ = set_if_alive(&mut sending, false);
+                return;
+            };
+            let base = reconcile_base.clone();
+            let title_base = reconcile_title_base.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                reconcile_conversation(&base, &conv_id, targets, &title_base, attempt).await;
+            });
         });
         source.set_onerror(Some(on_err.as_ref().unchecked_ref()));
         on_err.forget();

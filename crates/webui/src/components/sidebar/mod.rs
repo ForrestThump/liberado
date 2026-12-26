@@ -41,7 +41,7 @@ use self::agents::{
 use self::projects::project_for_open;
 use self::rail::{
     AgentGlyph, BellGlyph, BrandLogo, ChatBubble, ClockGlyph, CollapseGlyph, ExpandGlyph,
-    LibraryGlyph, PluginGlyph, PrimaryNavRow, ProjectGlyph, ThemeSwatch,
+    LibraryGlyph, PluginGlyph, PrimaryNavRow, ProjectGlyph, SunGlyph, ThemeSwatch,
 };
 
 pub(in crate::components) use self::agents::relative_time;
@@ -50,6 +50,7 @@ pub(in crate::components) use self::agents::relative_time;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
+    Today,
     Chat,
     Library,
     Automations,
@@ -388,6 +389,14 @@ pub fn Sidebar(
                     ExpandGlyph {}
                 }
                 button {
+                    class: if route() == Route::Today { "sidebar-rail-btn active" } else { "sidebar-rail-btn" },
+                    r#type: "button",
+                    title: "Today",
+                    "aria-label": "Today",
+                    onclick: move |_| route.set(Route::Today),
+                    SunGlyph {}
+                }
+                button {
                     class: if route() == Route::Chat || route().is_chat_view() {
                         "sidebar-rail-btn active"
                     } else {
@@ -510,6 +519,7 @@ pub fn Sidebar(
 
             nav {
                 class: "sidebar-nav",
+                PrimaryNavRow { route: route, collapsed: collapsed, target: Route::Today, label: "Today", icon: rsx! { SunGlyph {} } }
                 PrimaryNavRow { route: route, collapsed: collapsed, target: Route::Chat, label: "Chat", icon: rsx! { ChatBubble {} } }
                 PrimaryNavRow { route: route, collapsed: collapsed, target: Route::Library, label: "Library", icon: rsx! { LibraryGlyph {} } }
                 PrimaryNavRow { route: route, collapsed: collapsed, target: Route::Automations, label: "Automations", icon: rsx! { ClockGlyph {} } }

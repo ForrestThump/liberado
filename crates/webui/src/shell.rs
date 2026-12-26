@@ -109,6 +109,7 @@ pub(crate) const PHONE_SCROLL_FOLLOW_CSS_END: &str = "/* phone-scroll-follow-end
 /// Every other route uses its view name.
 pub(crate) fn shell_route_title(route: Route) -> &'static str {
     match route {
+        Route::Today => "Today",
         Route::Library => "Library",
         Route::Automations => "Automations",
         Route::Notifications => "Notifications",
