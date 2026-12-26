@@ -5,6 +5,7 @@
 //! upstream OpenAI-compatible wire format and walks the ranked candidates.
 
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use liberado_provider::openai_compat::{
@@ -18,13 +19,12 @@ use liberado_provider::{
 use serde_json::{Value, json};
 
 use crate::bounded::read_capped;
+use crate::health::{FailureKind, classify_failure_kind, parse_retry_after};
 use crate::providers::{
     UpstreamRegistry, configured_upstreams, has_usable_upstream, listed_key_env_names,
 };
 use crate::resolver::{BestFreeModelResolver, DefaultSources};
-use crate::service::{
-    DEFAULT_ATTEMPT_TIMEOUT, ProxyConfig, ProxyService, RouteCandidate, RouteError,
-};
+use crate::service::{ProxyConfig, ProxyService, RouteCandidate, RouteError};
 use crate::settings::ProxySettings;
 use crate::spider::SpiderClient;
 
@@ -87,7 +87,7 @@ impl FreeRouterProvider {
             resolver,
             ProxyConfig {
                 max_attempts: settings.max_attempts,
-                attempt_timeout: DEFAULT_ATTEMPT_TIMEOUT,
+                attempt_timeout: Duration::from_secs(settings.attempt_timeout_secs),
                 registry,
             },
         );
@@ -169,7 +169,7 @@ impl FreeRouterProvider {
         &self,
         request: &CompletionRequest,
         stream: bool,
-    ) -> ProviderResult<(reqwest::Response, ToolNameMap)> {
+    ) -> ProviderResult<(reqwest::Response, ToolNameMap, String)> {
         let (mut body, name_map) = self.build_body(request, stream);
         let candidates = self
             .service
@@ -186,7 +186,9 @@ impl FreeRouterProvider {
                 .attempt_candidate(&mut body, &candidate, reasoning.as_ref())
                 .await?
             {
-                CandidateAttempt::Ready(response) => return Ok((response, name_map)),
+                CandidateAttempt::Ready(response) => {
+                    return Ok((response, name_map, candidate.public_id));
+                }
                 CandidateAttempt::Retry(error) => last_error = Some(error),
                 CandidateAttempt::Skip => {}
             }
@@ -227,13 +229,21 @@ impl FreeRouterProvider {
         };
         Self::apply_reasoning(body, reasoning, upstream.accepts_reasoning_field());
         ProxyService::rewrite_model(body, &candidate.upstream_id);
-        match self.post_candidate(&url, upstream.bearer(), body).await {
+        match self
+            .service
+            .post_chat_json(&url, upstream.bearer(), body)
+            .await
+        {
             Ok(response) => self.classify_candidate_response(response, candidate).await,
             Err(error) => {
-                let message = crate::redact_http::transport(error);
+                let message = error.describe();
+                let cooldown = self
+                    .service
+                    .record_failure(&candidate.public_id, FailureKind::Transient);
                 tracing::warn!(
                     candidate = %candidate.public_id,
                     provider = %candidate.provider,
+                    cooldown_secs = cooldown.as_secs(),
                     error = %message,
                     "free-router upstream transport failure; trying next candidate"
                 );
@@ -252,22 +262,6 @@ impl FreeRouterProvider {
         }
     }
 
-    async fn post_candidate(
-        &self,
-        url: &str,
-        bearer: &str,
-        body: &Value,
-    ) -> reqwest::Result<reqwest::Response> {
-        self.service
-            .http
-            .post(url)
-            .timeout(self.service.config.attempt_timeout)
-            .bearer_auth(bearer)
-            .json(body)
-            .send()
-            .await
-    }
-
     async fn classify_candidate_response(
         &self,
         response: reqwest::Response,
@@ -278,20 +272,31 @@ impl FreeRouterProvider {
             return Ok(CandidateAttempt::Ready(response));
         }
         let code = status.as_u16();
+        let retry_after = parse_retry_after(response.headers());
         let detail = self.read_error_detail(response, candidate).await;
         let detail = crate::redact_http::text(&detail);
         let clipped: String = detail.chars().take(2_000).collect();
-        tracing::warn!(
-            candidate = %candidate.public_id,
-            provider = %candidate.provider,
-            status = code,
-            body = %clipped,
-            "free-router upstream refusal"
-        );
         let error = map_status(code, detail, &[402]);
         if self.service.should_fail_over(code, &clipped) {
+            let kind = classify_failure_kind(code, &clipped, retry_after);
+            let cooldown = self.service.record_failure(&candidate.public_id, kind);
+            tracing::warn!(
+                candidate = %candidate.public_id,
+                provider = %candidate.provider,
+                status = code,
+                cooldown_secs = cooldown.as_secs(),
+                body = %clipped,
+                "free-router upstream refusal; cooling down candidate"
+            );
             Ok(CandidateAttempt::Retry(error))
         } else {
+            tracing::warn!(
+                candidate = %candidate.public_id,
+                provider = %candidate.provider,
+                status = code,
+                body = %clipped,
+                "free-router upstream refusal"
+            );
             Err(error)
         }
     }
@@ -344,21 +349,39 @@ impl Provider for FreeRouterProvider {
     }
 
     async fn complete(&self, request: CompletionRequest) -> ProviderResult<CompletionResponse> {
-        let (response, name_map) = self.send(&request, false).await?;
-        let value: Value = response.json().await.map_err(|error| {
-            ProviderError::Transport(format!(
-                "malformed response body: {}",
-                crate::redact_http::transport(error)
-            ))
-        })?;
-        from_openai_response(&value, &name_map)
+        let (response, name_map, candidate_id) = self.send(&request, false).await?;
+        let value: Value = match response.json().await {
+            Ok(v) => v,
+            Err(error) => {
+                self.service
+                    .record_failure(&candidate_id, FailureKind::Transient);
+                return Err(ProviderError::Transport(format!(
+                    "malformed response body: {}",
+                    crate::redact_http::transport(error)
+                )));
+            }
+        };
+        match from_openai_response(&value, &name_map) {
+            Ok(parsed) => {
+                self.service.record_success(&candidate_id);
+                Ok(parsed)
+            }
+            Err(error) => {
+                self.service
+                    .record_failure(&candidate_id, FailureKind::Transient);
+                Err(error)
+            }
+        }
     }
 
     async fn complete_stream(
         &self,
         request: CompletionRequest,
     ) -> ProviderResult<CompletionStream> {
-        let (response, name_map) = self.send(&request, true).await?;
+        let (response, name_map, candidate_id) = self.send(&request, true).await?;
+        // Streaming hands response ownership to the caller's SSE consumer; promote on accepted
+        // stream headers (bounded by the 180s sticky window).
+        self.service.record_success(&candidate_id);
         Ok(stream_sse_response(response, name_map))
     }
 }
