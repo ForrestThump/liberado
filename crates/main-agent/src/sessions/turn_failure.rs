@@ -8,7 +8,7 @@
 //! come from the session, not from the provider body, so a secret in the raw error stays
 //! out of the sentence.
 
-use liberado_conversation_store::{Author, NewNode, Ulid};
+use liberado_conversation_store::{Author, MessageNode, NewNode, Ulid};
 use liberado_executor::{AgentEvent, ExecError};
 use liberado_provider::{Message, ProviderError};
 
@@ -17,9 +17,29 @@ use super::{ChatSessions, SessionError, SessionResult};
 /// [`Author::Named`] identity of a failed-turn note.
 ///
 /// Named, not `Author::System`: a system node is the face prompt, and history readers drop
-/// those. The stored message is still an assistant message so the next model call can see
-/// that the previous turn failed. The wire role is overridden to `"error"` by this author.
+/// those. Stored on the durable log so a client reload still shows the failure; [`strip_failed_turns`]
+/// drops the error note and its preceding unanswered user prompt from the model-visible view so
+/// transport errors never confuse later turns. The wire role is overridden to `"error"` by this author.
 pub const TURN_ERROR_AUTHOR: &str = "error";
+
+/// Drop failed turns (`Author::Named("error")` and the unanswered `Author::User` prompt
+/// immediately before it) from the model-visible view.
+///
+/// Persisted nodes stay untouched in the conversation store so human-facing history (`history()`,
+/// `history_nodes()`, WebUI, TUI) still renders the failed turn and its error note.
+pub(super) fn strip_failed_turns(nodes: Vec<MessageNode>) -> Vec<MessageNode> {
+    let mut kept: Vec<MessageNode> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        if matches!(&node.author, Author::Named(name) if name == TURN_ERROR_AUTHOR) {
+            if matches!(kept.last().map(|n| &n.author), Some(Author::User)) {
+                kept.pop();
+            }
+            continue;
+        }
+        kept.push(node);
+    }
+    kept
+}
 
 /// Sentence used when a rejection has no profile and no model to name.
 const MODEL_REJECTED: &str = "The model rejected this request. Check the model name and try again.";

@@ -191,3 +191,74 @@ async fn a_rejected_model_names_the_profile_and_the_model() {
         .expect("the failure note is on the transcript");
     assert_eq!(note.message.content, emitted);
 }
+
+#[tokio::test]
+async fn failed_turns_are_stripped_from_next_model_request_but_kept_in_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(SessionStore::open(dir.path()).await);
+    let provider = Arc::new(MockProvider::new("mock"));
+    provider.push(CompletionResponse::text("Hi there."));
+    provider.push_error(ProviderError::RateLimited);
+    provider.push(CompletionResponse::text("You have 2 open tasks."));
+    let executor = Executor::new(provider.clone(), Budget::default());
+    let sessions = ChatSessions::new(store, executor, Arc::new(no_tools_runtime()));
+
+    let id = sessions.create(None).await.unwrap();
+    assert_eq!(sessions.turn(id, "hello").await.unwrap(), "Hi there.");
+    assert!(
+        sessions
+            .turn(id, "What open tasks do I have?")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sessions
+            .turn(id, "What open tasks do I have?")
+            .await
+            .unwrap(),
+        "You have 2 open tasks."
+    );
+
+    // The retry request must carry Turn 1 + the retried prompt only — never the failed prompt or
+    // the synthetic rate-limit error note.
+    let retry_req = &provider.received_requests()[2];
+    let roles_and_text: Vec<(Role, &str)> = retry_req
+        .messages
+        .iter()
+        .filter(|m| m.role != Role::System)
+        .map(|m| (m.role, m.content.as_str()))
+        .collect();
+    assert_eq!(
+        roles_and_text,
+        vec![
+            (Role::User, "hello"),
+            (Role::Assistant, "Hi there."),
+            (Role::User, "What open tasks do I have?"),
+        ]
+    );
+    assert!(
+        !retry_req
+            .messages
+            .iter()
+            .any(|m| m.content.contains("rate limited")),
+        "error note must not enter model context"
+    );
+
+    // Durable history still retains the failed prompt and error note so the UI shows what happened.
+    let nodes = sessions.history_nodes(id).await.unwrap();
+    assert!(
+        nodes
+            .iter()
+            .any(|n| matches!(&n.author, Author::Named(name) if name == TURN_ERROR_AUTHOR)),
+        "error note must stay in durable history"
+    );
+    assert_eq!(
+        nodes
+            .iter()
+            .filter(|n| matches!(n.author, Author::User)
+                && n.message.content == "What open tasks do I have?")
+            .count(),
+        2,
+        "both user attempts remain in durable history"
+    );
+}

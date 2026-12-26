@@ -35,6 +35,10 @@ pub(super) mod chat_fold;
 #[path = "chat_reasoning.rs"]
 pub(super) mod chat_reasoning;
 
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "chat_recovery.rs"]
+pub(super) mod chat_recovery;
+
 #[path = "chat_scroll.rs"]
 pub(super) mod chat_scroll;
 
@@ -264,6 +268,27 @@ pub fn Chat(
     let base_for_profiles = api_base.clone();
     // Cloned before `stop_stream`. That closure is `move` and, on wasm, takes `api_base`.
     let base_for_cards = api_base.clone();
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let base_for_resume = api_base.clone();
+        use_hook(move || {
+            chat_stream::install_resume_hooks(
+                base_for_resume,
+                chat_stream::StreamTargets {
+                    messages,
+                    sending,
+                    session,
+                    active_conv_id,
+                    should_set_title,
+                    ghost_session,
+                    follow: transcript_follow,
+                    list_epoch,
+                },
+            );
+        });
+        use_drop(chat_stream::stop_resume_hooks);
+    }
 
     // `[webui] enter_key` from the daemon, read once. `true` until it answers — that is the
     // historical behaviour, so a slow or unreachable status endpoint degrades to what this composer

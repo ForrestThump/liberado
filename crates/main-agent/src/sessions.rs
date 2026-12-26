@@ -1904,7 +1904,8 @@ impl ChatSessions {
     async fn load(&self, session: Ulid) -> SessionResult<(Vec<MessageNode>, Option<Ulid>)> {
         let nodes = self.store.leaf_path(session, None).await?;
         let parent_leaf = nodes.last().map(|n| n.id);
-        Ok((elide_before_latest_marker(nodes), parent_leaf))
+        let visible = turn_failure::strip_failed_turns(elide_before_latest_marker(nodes));
+        Ok((visible, parent_leaf))
     }
 
     /// Compact `nodes` if warranted, returning the [`Conversation`] to run the turn over and the
