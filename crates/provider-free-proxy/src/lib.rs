@@ -111,6 +111,7 @@
 //! | `LIBERADO_FREE_PROXY_{PROVIDER}_BASE` | optional base override per adapter (`GROQ`, `GEMINI`, `NVIDIA`, …) |
 //! | `LIBERADO_FREE_PROXY_TTL_SECS` | ranking cache lifetime, default 21600 (6 h) |
 //! | `LIBERADO_FREE_PROXY_MAX_ATTEMPTS` | failover depth, default 6 |
+//! | `LIBERADO_FREE_PROXY_ATTEMPT_TIMEOUT_SECS` | per-candidate header timeout in seconds, default 10 |
 //! | `LIBERADO_FREE_PROXY_SCRAPE_TIMEOUT_SECS` | per-scrape budget, default 90 |
 //! | `SPIDER_MCP_URL` | spider-mcp base URL; unset disables the scrape fallback |
 //! | `SPIDER_MCP_TOKEN` | bearer for spider-mcp's REST surface, when it runs with one |
@@ -121,6 +122,7 @@
 pub mod bench_api;
 pub mod bounded;
 pub mod free;
+pub mod health;
 pub mod http;
 pub mod match_slug;
 pub mod provider;
@@ -135,6 +137,7 @@ pub mod settings;
 pub mod spider;
 
 pub use free::FreeModel;
+pub use health::{CandidateHealth, FailureKind, HealthPolicy};
 pub use http::router as http_router;
 pub use provider::{FreeRouterInitError, FreeRouterProvider};
 pub use providers::{

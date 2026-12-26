@@ -20,6 +20,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::free::FreeModel;
+use crate::health::{CandidateHealth, FailureKind};
 use crate::providers::UpstreamRegistry;
 use crate::resolver::{BestFreeModelResolver, Resolution};
 
@@ -42,8 +43,34 @@ const MODEL_ERROR_MARKERS: &[&str] = &[
     "provider returned error",
 ];
 
-/// Default per-candidate HTTP timeout. A hanging peer must not pin the whole ranking walk.
-pub const DEFAULT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default per-candidate header timeout. A hanging peer must not pin the whole ranking walk,
+/// while an active streaming body is allowed to continue once headers arrive.
+pub const DEFAULT_ATTEMPT_TIMEOUT: Duration =
+    Duration::from_secs(crate::settings::DEFAULT_ATTEMPT_TIMEOUT_SECS);
+/// TCP/TLS connect timeout shared by upstream HTTP requests.
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Per-chunk read timeout for established responses so stalled streams still terminate cleanly.
+const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Why sending one upstream request failed before a response arrived.
+#[derive(Debug)]
+pub enum AttemptSendError {
+    Timeout(Duration),
+    Transport(reqwest::Error),
+}
+
+impl AttemptSendError {
+    /// Human-safe, secret-redacted description for logs and `ProviderError::Transport`.
+    pub fn describe(self) -> String {
+        match self {
+            Self::Timeout(limit) => format!(
+                "upstream timed out after {}ms waiting for response headers",
+                limit.as_millis()
+            ),
+            Self::Transport(error) => crate::redact_http::transport(error),
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum RouteError {
@@ -92,6 +119,7 @@ pub struct ProxyService {
     pub resolver: Arc<BestFreeModelResolver>,
     pub http: reqwest::Client,
     pub config: ProxyConfig,
+    pub health: Arc<CandidateHealth>,
 }
 
 /// Static wiring for the proxy.
@@ -130,10 +158,16 @@ impl ProxyConfig {
 
 impl ProxyService {
     pub fn new(resolver: Arc<BestFreeModelResolver>, config: ProxyConfig) -> Self {
+        let http = reqwest::Client::builder()
+            .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+            .read_timeout(DEFAULT_READ_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             resolver,
-            http: reqwest::Client::new(),
+            http,
             config,
+            health: Arc::new(CandidateHealth::with_defaults()),
         }
     }
 
@@ -159,15 +193,49 @@ impl ProxyService {
         })
     }
 
-    /// Ranked candidates for auto-routing: up to `max_attempts`, best first.
+    /// Ranked candidates for auto-routing: health-adjusted (sticky winners first, then healthy in
+    /// benchmark order, then cooled models), capped at `max_attempts`.
     pub async fn top_candidates(&self) -> Result<Vec<RouteCandidate>, RouteError> {
         let resolution = self.resolution().await?;
-        Ok(resolution
+        let ranked: Vec<RouteCandidate> = resolution
             .ranked
             .iter()
-            .take(self.config.max_attempts.max(1) as usize)
             .map(RouteCandidate::from_model)
+            .collect();
+        let ordered = self.health.order_candidates(&ranked);
+        Ok(ordered
+            .into_iter()
+            .take(self.config.max_attempts.max(1) as usize)
             .collect())
+    }
+
+    /// Record a successful upstream reply so this candidate stays sticky for follow-up turns.
+    pub fn record_success(&self, public_id: &str) {
+        self.health.record_success(public_id);
+    }
+
+    /// Record a candidate-scoped refusal or transport failure and return its cooldown duration.
+    pub fn record_failure(&self, public_id: &str, kind: FailureKind) -> Duration {
+        self.health.record_failure(public_id, kind)
+    }
+
+    /// POST `body` to `url` with a response-header timeout (`config.attempt_timeout`).
+    ///
+    /// Wrapping `send()` rather than attaching a whole-body `.timeout()` lets an active streaming
+    /// response run past `attempt_timeout` while still failing over fast when an upstream hangs
+    /// before answering.
+    pub async fn post_chat_json(
+        &self,
+        url: &str,
+        bearer: &str,
+        body: &Value,
+    ) -> Result<reqwest::Response, AttemptSendError> {
+        let fut = self.http.post(url).bearer_auth(bearer).json(body).send();
+        match tokio::time::timeout(self.config.attempt_timeout, fut).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(error)) => Err(AttemptSendError::Transport(error)),
+            Err(_) => Err(AttemptSendError::Timeout(self.config.attempt_timeout)),
+        }
     }
 
     async fn resolution(&self) -> Result<Resolution, RouteError> {
@@ -359,6 +427,26 @@ mod tests {
             service().chat_endpoint_for("test").expect("test upstream"),
             "https://up.example/api/v1/chat/completions"
         );
+    }
+
+    #[tokio::test]
+    async fn cooled_top_candidate_promotes_lower_ranked_healthy_models_into_attempt_window() {
+        let svc = service();
+        svc.record_failure("best/m", FailureKind::RateLimit { retry_after: None });
+        let got = public_ids(svc.top_candidates().await.expect("candidates"));
+        assert_eq!(
+            got,
+            vec!["second/m", "third/m"],
+            "cooling #1 must let #3 enter the max_attempts=2 window"
+        );
+    }
+
+    #[tokio::test]
+    async fn sticky_winner_moves_to_front_of_top_candidates() {
+        let svc = service();
+        svc.record_success("third/m");
+        let got = public_ids(svc.top_candidates().await.expect("candidates"));
+        assert_eq!(got, vec!["third/m", "best/m"]);
     }
 
     fn test_service() -> ProxyService {

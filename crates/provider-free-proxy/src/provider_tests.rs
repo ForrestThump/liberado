@@ -12,7 +12,7 @@ use crate::free::FreeModel;
 use crate::providers;
 use crate::rank::ModelScores;
 use crate::resolver::{CodingBenchmarkSource, FreeModelDiscovery, ScrapeRankingSource};
-use crate::service::ProxyConfig;
+use crate::service::{DEFAULT_ATTEMPT_TIMEOUT, ProxyConfig};
 
 struct FixedDiscovery(Vec<FreeModel>);
 #[async_trait::async_trait]
@@ -390,6 +390,95 @@ async fn list_models_preserves_ranked_order() {
         provider.list_models().await.expect("ranked"),
         vec!["test/best/m".to_string(), "test/second/m".to_string()]
     );
+}
+
+#[tokio::test]
+async fn rate_limited_candidate_is_skipped_on_the_next_turn_and_winner_stays_sticky() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "best/m" })))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "120")
+                .set_body_string("rate limited"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "second/m" })))
+        .respond_with(completion("from second"))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let provider = provider_at(server.uri(), 2);
+    let first = provider.complete(one_turn()).await.expect("turn 1");
+    let second = provider.complete(one_turn()).await.expect("turn 2");
+    assert_eq!(first.content.as_deref(), Some("from second"));
+    assert_eq!(second.content.as_deref(), Some("from second"));
+}
+
+#[tokio::test]
+async fn payload_400_does_not_cool_down_the_candidate() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "best/m" })))
+        .respond_with(ResponseTemplate::new(400).set_body_string("'messages' must be an array"))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "best/m" })))
+        .respond_with(completion("best still healthy"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let provider = provider_at(server.uri(), 2);
+    let _ = provider
+        .complete(one_turn())
+        .await
+        .expect_err("payload 400 fails");
+    let reply = provider
+        .complete(one_turn())
+        .await
+        .expect("best/m must not be cooled by a payload 400");
+    assert_eq!(reply.content.as_deref(), Some("best still healthy"));
+}
+
+#[tokio::test]
+async fn header_timeout_fails_over_and_cools_down_stalled_candidate() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "best/m" })))
+        .respond_with(completion("too slow").set_delay(Duration::from_secs(2)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "second/m" })))
+        .respond_with(completion("fast second"))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let mut config = ProxyConfig::single(format!("{}/api/v1", server.uri()), "sk-key", 2);
+    config.attempt_timeout = Duration::from_millis(150);
+    let provider =
+        FreeRouterProvider::from_service(ProxyService::new(fixed_resolver(), config), "auto");
+
+    let turn1 = provider.complete(one_turn()).await.expect("turn 1");
+    let turn2 = provider.complete(one_turn()).await.expect("turn 2");
+    assert_eq!(turn1.content.as_deref(), Some("fast second"));
+    assert_eq!(turn2.content.as_deref(), Some("fast second"));
 }
 
 #[allow(dead_code)]
