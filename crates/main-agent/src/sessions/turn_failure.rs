@@ -22,8 +22,8 @@ use super::{ChatSessions, SessionError, SessionResult};
 /// transport errors never confuse later turns. The wire role is overridden to `"error"` by this author.
 pub const TURN_ERROR_AUTHOR: &str = "error";
 
-/// Drop failed turns (`Author::Named("error")` and the unanswered `Author::User` prompt
-/// immediately before it) from the model-visible view.
+/// Drop failed turns (`Author::Named("error")`, any partial tool-call/tool nodes emitted before
+/// the failure, and the originating unanswered `Author::User` prompt) from the model-visible view.
 ///
 /// Persisted nodes stay untouched in the conversation store so human-facing history (`history()`,
 /// `history_nodes()`, WebUI, TUI) still renders the failed turn and its error note.
@@ -31,6 +31,13 @@ pub(super) fn strip_failed_turns(nodes: Vec<MessageNode>) -> Vec<MessageNode> {
     let mut kept: Vec<MessageNode> = Vec::with_capacity(nodes.len());
     for node in nodes {
         if matches!(&node.author, Author::Named(name) if name == TURN_ERROR_AUTHOR) {
+            while let Some(prev) = kept.last() {
+                if is_partial_failed_step(prev) {
+                    kept.pop();
+                } else {
+                    break;
+                }
+            }
             if matches!(kept.last().map(|n| &n.author), Some(Author::User)) {
                 kept.pop();
             }
@@ -39,6 +46,11 @@ pub(super) fn strip_failed_turns(nodes: Vec<MessageNode>) -> Vec<MessageNode> {
         kept.push(node);
     }
     kept
+}
+
+fn is_partial_failed_step(node: &MessageNode) -> bool {
+    matches!(node.author, Author::Tool)
+        || (matches!(node.author, Author::Assistant) && !node.message.tool_calls.is_empty())
 }
 
 /// Sentence used when a rejection has no profile and no model to name.

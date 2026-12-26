@@ -41,6 +41,14 @@ pub(super) fn decide_after_disconnect(turn_running: bool, attempt: u8) -> Discon
     }
 }
 
+/// Whether a failed history fetch during disconnect recovery may clear `sending`.
+///
+/// Only when the conversation that failed to fetch is still the one on screen — clearing `sending`
+/// after the reader switched to another conversation could hide a live turn in that new chat.
+pub(super) fn should_clear_sending_on_fetch_error(still_open: bool) -> bool {
+    still_open
+}
+
 /// Whether a tab-visible or network-online event should reconcile the open conversation from the
 /// daemon. Skips when the tab is hidden, no conversation is open, or a healthy SSE stream is
 /// already open.
@@ -87,6 +95,12 @@ mod tests {
             DisconnectAction::Settle
         );
         assert_eq!(decide_after_disconnect(false, 0), DisconnectAction::Settle);
+    }
+
+    #[test]
+    fn fetch_error_clears_sending_only_for_the_still_open_conversation() {
+        assert!(should_clear_sending_on_fetch_error(true));
+        assert!(!should_clear_sending_on_fetch_error(false));
     }
 
     #[test]

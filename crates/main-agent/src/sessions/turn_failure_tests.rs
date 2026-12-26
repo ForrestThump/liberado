@@ -262,3 +262,67 @@ async fn failed_turns_are_stripped_from_next_model_request_but_kept_in_history()
         "both user attempts remain in durable history"
     );
 }
+
+#[test]
+fn strip_failed_turns_drops_partial_tool_steps_without_touching_completed_turns() {
+    use liberado_conversation_store::MessageNode;
+    use liberado_provider::ToolInvocation;
+    use serde_json::json;
+
+    let conv_id = Ulid::new();
+    let make = |author: Author, message: Message| MessageNode {
+        id: Ulid::new(),
+        conversation_id: conv_id,
+        parent_id: None,
+        author,
+        message,
+        model: None,
+        reasoning: None,
+        created_at: liberado_common::UtcStamp::now(),
+    };
+
+    let mut tool_call_msg = Message::assistant("");
+    tool_call_msg.tool_calls.push(ToolInvocation {
+        id: "call_1".into(),
+        name: "life_list_tasks".into(),
+        arguments: json!({}),
+    });
+
+    let nodes = vec![
+        make(Author::System, Message::system("sys")),
+        make(Author::User, Message::user("first")),
+        make(Author::Assistant, Message::assistant("done")),
+        make(Author::User, Message::user("partial failed")),
+        make(Author::Assistant, tool_call_msg),
+        make(Author::Tool, Message::tool_result("call_1", "[]")),
+        make(
+            Author::Named(TURN_ERROR_AUTHOR.into()),
+            Message::assistant("The model is rate limited."),
+        ),
+        make(Author::User, Message::user("retry")),
+    ];
+
+    let stripped = super::super::turn_failure::strip_failed_turns(nodes);
+    let summary: Vec<(&str, &str)> = stripped
+        .iter()
+        .map(|n| {
+            let tag = match n.author {
+                Author::System => "sys",
+                Author::User => "user",
+                Author::Assistant => "asst",
+                Author::Tool => "tool",
+                Author::Named(_) => "named",
+            };
+            (tag, n.message.content.as_str())
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("sys", "sys"),
+            ("user", "first"),
+            ("asst", "done"),
+            ("user", "retry"),
+        ]
+    );
+}

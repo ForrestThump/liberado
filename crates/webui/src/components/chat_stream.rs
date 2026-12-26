@@ -266,12 +266,14 @@ async fn reconcile_conversation(
     attempt: u8,
 ) {
     let Ok(loaded) = fetch_conversation(api_base, conv_id).await else {
-        let _ = set_if_alive(&mut targets.sending, false);
+        let still_open = current_open_conv_id(targets).as_deref() == Some(conv_id);
+        if chat_recovery::should_clear_sending_on_fetch_error(still_open) {
+            let _ = set_if_alive(&mut targets.sending, false);
+        }
         return;
     };
     let still_open = current_open_conv_id(targets).as_deref() == Some(conv_id);
     if !still_open {
-        let _ = set_if_alive(&mut targets.sending, false);
         return;
     }
     let mut rows = loaded.messages;

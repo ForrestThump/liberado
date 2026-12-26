@@ -73,6 +73,9 @@ the life task tools.
 
 `[main_agent]` defaults to `delegation_mode = false`. Direct chat runs in one loop with
 pre-turn tool and skill surfacing (`[main_agent.tool_surfacing]`) instead of 3-hop delegation.
+Installs upgrading from `delegation_mode = true` should copy specialist MCP grants from
+`dispatcher` to `main-agent` in `policy.toml` (the server logs a startup warning listing any
+`dispatcher`-only MCP grants that are not yet granted to `main-agent`).
 
 ```toml
 [main_agent]
@@ -80,7 +83,7 @@ delegation_mode = false
 
 [main_agent.tool_surfacing]
 enabled = true
-provider = "gemini_decisions"
+provider = "local"             # zero-egress default; set "gemini_decisions" to opt in
 model = "gemini-decision-2"
 api_key_env = "GEMINI_API_KEY"
 threshold = 0.45
@@ -89,11 +92,13 @@ max_skills = 3
 timeout_ms = 2000
 ```
 
-When `provider = "gemini_decisions"` and `api_key_env` is set, Liberado evaluates granted tools
-and local personal skills (`skills/personal/`, `<config_dir>/skills/`, `<vault>/skills/`) with
-one batched `noul` call to `https://generativelanguage.googleapis.com/v1beta/decisions`. If the
-key is absent or the endpoint errors, surfacing falls back to deterministic local keyword matching.
-Surfacing only narrows within the session grant; `tool_search` and `load_skill` remain available
-to activate remaining granted tools on demand.
+By default `provider = "local"` uses deterministic local keyword scoring with zero external
+network egress. Setting `provider = "gemini_decisions"` explicitly opts in to sending the user
+message, recent conversation context, and granted tool/skill descriptions to
+`https://generativelanguage.googleapis.com/v1beta/decisions` using `api_key_env` (falling back
+to local keyword scoring if the key is absent or the endpoint errors). Personal skills are loaded
+from `skills/personal/` (working directory or beside the installed binary), `<config_dir>/skills/`,
+`skills_dirs`, and `<vault>/skills/`. Surfacing only narrows within the session grant;
+`tool_search` and `load_skill` remain available to activate remaining granted tools on demand.
 
 

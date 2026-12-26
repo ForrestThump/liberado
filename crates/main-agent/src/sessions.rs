@@ -1585,7 +1585,7 @@ impl ChatSessions {
         let Some(provider) = self.working_memory.get() else {
             return;
         };
-        if let Some(snapshot) = provider.snapshot().await {
+        if let Some(snapshot) = provider.snapshot(None).await {
             convo.apply_working_memory(Some(&snapshot));
         }
     }

@@ -623,7 +623,7 @@ mod tests {
         struct StaticMemory;
         #[async_trait]
         impl WorkingMemoryProvider for StaticMemory {
-            async fn snapshot(&self) -> Option<String> {
+            async fn snapshot(&self, _person: Option<&str>) -> Option<String> {
                 Some("# Working Memory\n- Top task: Pay rent".into())
             }
         }

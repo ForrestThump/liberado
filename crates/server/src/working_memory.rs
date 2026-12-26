@@ -49,7 +49,7 @@ impl LifeWorkingMemoryProvider {
 
 #[async_trait]
 impl WorkingMemoryProvider for LifeWorkingMemoryProvider {
-    async fn snapshot(&self) -> Option<String> {
+    async fn snapshot(&self, _person: Option<&str>) -> Option<String> {
         let user_md = self.read_user_md();
         let mut sections: Vec<(&str, String)> = Vec::new();
         if let Some(life) = &self.life {
@@ -68,7 +68,7 @@ impl WorkingMemoryProvider for LifeWorkingMemoryProvider {
 }
 
 async fn summarize_top_tasks(life: &LifeService) -> Option<String> {
-    let list = life
+    let list = match life
         .list_tasks(&ListTasksQuery {
             status: Some("open".into()),
             note_path: None,
@@ -76,7 +76,13 @@ async fn summarize_top_tasks(life: &LifeService) -> Option<String> {
             offset: None,
         })
         .await
-        .ok()?;
+    {
+        Ok(list) => list,
+        Err(error) => {
+            tracing::warn!(%error, "working memory: failed to list open tasks");
+            return None;
+        }
+    };
     if list.is_empty() {
         return None;
     }
@@ -95,7 +101,13 @@ async fn summarize_top_tasks(life: &LifeService) -> Option<String> {
 }
 
 async fn summarize_habits(life: &LifeService) -> Option<String> {
-    let list = life.list_habits(None).await.ok()?;
+    let list = match life.list_habits(None).await {
+        Ok(list) => list,
+        Err(error) => {
+            tracing::warn!(%error, "working memory: failed to list habits");
+            return None;
+        }
+    };
     if list.is_empty() {
         return None;
     }
@@ -115,12 +127,16 @@ async fn summarize_habits(life: &LifeService) -> Option<String> {
 }
 
 async fn summarize_reminders(life: &LifeService) -> Option<String> {
-    let list = life
-        .list_reminders(&ListRemindersQuery {
-            status: Some("pending".into()),
-            limit: Some(3),
-        })
-        .ok()?;
+    let list = match life.list_reminders(&ListRemindersQuery {
+        status: Some("pending".into()),
+        limit: Some(3),
+    }) {
+        Ok(list) => list,
+        Err(error) => {
+            tracing::warn!(%error, "working memory: failed to list reminders");
+            return None;
+        }
+    };
     if list.reminders.is_empty() {
         return None;
     }
@@ -156,7 +172,10 @@ mod tests {
         )
         .unwrap();
         let provider = LifeWorkingMemoryProvider::new(dir.path().to_path_buf(), None);
-        let snap = provider.snapshot().await.expect("working memory snapshot");
+        let snap = provider
+            .snapshot(None)
+            .await
+            .expect("working memory snapshot");
         assert!(snap.contains("Name: Forrest"));
         assert!(snap.len() <= DEFAULT_WORKING_MEMORY_MAX_BYTES);
     }

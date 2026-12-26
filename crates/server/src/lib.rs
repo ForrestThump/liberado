@@ -814,6 +814,17 @@ async fn build_chat(
     let main_agent_caps = config.policy.capabilities_for("main-agent");
     let dispatcher_caps = config.policy.capabilities_for("dispatcher");
     let main_agent_cfg = &config.topology.main_agent;
+    let unmigrated = unmigrated_dispatcher_mcps(
+        main_agent_cfg.delegation_mode,
+        &main_agent_caps,
+        &dispatcher_caps,
+    );
+    if !unmigrated.is_empty() {
+        tracing::warn!(
+            mcps = ?unmigrated,
+            "chat: delegation_mode is false, so MCPs granted only to `dispatcher` are not visible to `main-agent`; copy those grants to `main-agent` in policy.toml or set delegation_mode = true"
+        );
+    }
 
     // Consequence catalog + proposals dir: shared with `configure_daemon`'s own Orchestrator wiring.
     // Snapshots seed guards; `with_live_catalog` keeps consequence/zone lookups hot-reload safe.
@@ -979,7 +990,7 @@ fn attach_tool_surfacing(
         enabled = cfg.enabled,
         provider = %cfg.provider,
         model = %cfg.model,
-        skill_dirs = skill_dirs.len(),
+        skill_dirs = ?skill_dirs,
         "chat: pre-turn tool/skill surfacing configured"
     );
     sessions
@@ -987,31 +998,71 @@ fn attach_tool_surfacing(
         .with_skill_dirs(skill_dirs)
 }
 
+pub(crate) fn unmigrated_dispatcher_mcps(
+    delegation_mode: bool,
+    main_caps: &CapabilitySet,
+    dispatcher_caps: &CapabilitySet,
+) -> Vec<String> {
+    if delegation_mode {
+        return Vec::new();
+    }
+    let mut missing: Vec<String> = dispatcher_caps
+        .granted_mcps()
+        .into_iter()
+        .filter(|mcp| !main_caps.grants_mcp(mcp))
+        .collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
 fn resolve_skill_dirs(
     cfg: &liberado_config::ToolSurfacingConfig,
     vault_path: &Path,
 ) -> Vec<std::path::PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    resolve_skill_dirs_with_roots(
+        cfg,
+        vault_path,
+        exe_dir.as_deref(),
+        liberado_config::config_dir().as_deref(),
+    )
+}
+
+pub(crate) fn resolve_skill_dirs_with_roots(
+    cfg: &liberado_config::ToolSurfacingConfig,
+    vault_path: &Path,
+    exe_dir: Option<&Path>,
+    config_dir: Option<&Path>,
+) -> Vec<std::path::PathBuf> {
     let mut dirs = Vec::new();
-    let repo_personal = std::path::PathBuf::from("skills").join("personal");
-    if repo_personal.is_dir() {
-        dirs.push(repo_personal);
-    }
-    if let Some(cfg_dir) = liberado_config::config_dir() {
-        let cfg_skills = cfg_dir.join("skills");
-        if cfg_skills.is_dir() {
-            dirs.push(cfg_skills);
+    let mut push_if_dir = |candidate: std::path::PathBuf| {
+        if candidate.is_dir() && !dirs.contains(&candidate) {
+            dirs.push(candidate);
         }
+    };
+    push_if_dir(std::path::PathBuf::from("skills").join("personal"));
+    if let Some(exe) = exe_dir {
+        push_if_dir(exe.join("skills").join("personal"));
+        if let Some(parent) = exe.parent() {
+            push_if_dir(
+                parent
+                    .join("share")
+                    .join("liberado")
+                    .join("skills")
+                    .join("personal"),
+            );
+        }
+    }
+    if let Some(cfg_dir) = config_dir {
+        push_if_dir(cfg_dir.join("skills"));
     }
     for extra in &cfg.skills_dirs {
-        let p = std::path::PathBuf::from(extra);
-        if p.is_dir() {
-            dirs.push(p);
-        }
+        push_if_dir(std::path::PathBuf::from(extra));
     }
-    let vault_skills = vault_path.join("skills");
-    if vault_skills.is_dir() {
-        dirs.push(vault_skills);
-    }
+    push_if_dir(vault_path.join("skills"));
     dirs
 }
 

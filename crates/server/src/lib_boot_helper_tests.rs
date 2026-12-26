@@ -232,3 +232,50 @@ fn open_live_surfaces_reads_an_empty_ledger_from_a_fresh_data_dir() {
         "a missing plugin ledger disables nothing"
     );
 }
+
+#[test]
+fn unmigrated_dispatcher_mcps_reports_missing_grants_in_direct_mode_only() {
+    use liberado_common::{Capability, CapabilitySet};
+
+    let mut main_caps = CapabilitySet::empty();
+    main_caps.grant(Capability::ExecuteMcp("turbovault".into()));
+    let mut disp_caps = CapabilitySet::empty();
+    disp_caps.grant(Capability::ExecuteMcp("turbovault".into()));
+    disp_caps.grant(Capability::ExecuteMcp("weather".into()));
+    disp_caps.grant(Capability::ExecuteMcp("calendar".into()));
+
+    assert_eq!(
+        unmigrated_dispatcher_mcps(false, &main_caps, &disp_caps),
+        vec!["calendar".to_string(), "weather".to_string()]
+    );
+    assert!(
+        unmigrated_dispatcher_mcps(true, &main_caps, &disp_caps).is_empty(),
+        "delegation mode keeps dispatcher grants active"
+    );
+}
+
+#[test]
+fn resolve_skill_dirs_finds_exe_relative_config_and_vault_skills() {
+    let tmp = tempfile::tempdir().unwrap();
+    let exe_dir = tmp.path().join("bin");
+    let exe_skills = exe_dir.join("skills").join("personal");
+    let share_skills = tmp
+        .path()
+        .join("share")
+        .join("liberado")
+        .join("skills")
+        .join("personal");
+    let cfg_dir = tmp.path().join("cfg");
+    let cfg_skills = cfg_dir.join("skills");
+    let vault_dir = tmp.path().join("vault");
+    let vault_skills = vault_dir.join("skills");
+    for d in [&exe_skills, &share_skills, &cfg_skills, &vault_skills] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let cfg = liberado_config::ToolSurfacingConfig::default();
+    let resolved = resolve_skill_dirs_with_roots(&cfg, &vault_dir, Some(&exe_dir), Some(&cfg_dir));
+    assert!(resolved.contains(&exe_skills));
+    assert!(resolved.contains(&share_skills));
+    assert!(resolved.contains(&cfg_skills));
+    assert!(resolved.contains(&vault_skills));
+}

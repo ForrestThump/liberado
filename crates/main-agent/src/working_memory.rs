@@ -11,9 +11,12 @@ use async_trait::async_trait;
 pub const DEFAULT_WORKING_MEMORY_MAX_BYTES: usize = 2048;
 
 /// Composition-root hook that builds a fresh working-memory snapshot for a chat turn.
+///
+/// `person` reserves a per-person scoping seam (Principle 4 / future multi-user support); today's
+/// single-vault deployment passes `None`.
 #[async_trait]
 pub trait WorkingMemoryProvider: Send + Sync {
-    async fn snapshot(&self) -> Option<String>;
+    async fn snapshot(&self, person: Option<&str>) -> Option<String>;
 }
 
 /// Assemble `USER.md` and live structured sections into one UTF-8 safe, byte-capped block.

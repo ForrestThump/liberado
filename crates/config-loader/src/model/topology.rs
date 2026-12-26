@@ -216,8 +216,10 @@ pub const DEFAULT_GEMINI_DECISION_MODEL: &str = "gemini-decision-2";
 pub struct ToolSurfacingConfig {
     /// Enable pre-turn tool and skill surfacing with `tool_search`. Default `true`.
     pub enabled: bool,
-    /// Surfacer backend: `"gemini_decisions"` (falls back to `"local"` if key is unset or errors)
-    /// or `"local"` (deterministic keyword scorer only).
+    /// Surfacer backend: `"local"` (default — deterministic local keyword scorer with zero external
+    /// network egress) or `"gemini_decisions"` (explicit opt-in: sends the user message, recent
+    /// context, and granted tool/skill descriptions to Google's Decisions API; falls back to
+    /// `"local"` if the key is unset or errors).
     pub provider: String,
     /// Decision model name sent to the Gemini Decisions API (default `"gemini-decision-2"`).
     pub model: String,
@@ -243,7 +245,7 @@ impl Default for ToolSurfacingConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            provider: "gemini_decisions".to_string(),
+            provider: "local".to_string(),
             model: DEFAULT_GEMINI_DECISION_MODEL.to_string(),
             endpoint: DEFAULT_GEMINI_DECISIONS_ENDPOINT.to_string(),
             api_key_env: "GEMINI_API_KEY".to_string(),
