@@ -144,7 +144,7 @@ impl LifeService {
         let filter = parse_status_filter(query.status.as_deref())?;
         let limit = query.limit.unwrap_or(100).clamp(1, 500);
         let offset = u32::try_from(query.offset.unwrap_or(0)).unwrap_or(u32::MAX);
-        let note_path = match query.note_path.as_deref() {
+        let note_path = match normalize_optional_filter(query.note_path.as_deref()) {
             Some(rel) => Some(normalize_rel_path(rel)?),
             None => None,
         };
@@ -364,19 +364,36 @@ impl LifeService {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StatusFilter {
     Open,
     Done,
     All,
 }
 
+/// Normalize optional string query arguments, treating blank strings and LLM-emitted
+/// null-like sentinels (`"None"`, `"null"`) as omitted.
+fn normalize_optional_filter(raw: Option<&str>) -> Option<&str> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("none")
+        || trimmed.eq_ignore_ascii_case("null")
+    {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
 fn parse_status_filter(raw: Option<&str>) -> LifeResult<StatusFilter> {
-    match raw.map(str::trim) {
-        None | Some("") | Some("open") => Ok(StatusFilter::Open),
-        Some("done") => Ok(StatusFilter::Done),
-        Some("all") => Ok(StatusFilter::All),
-        Some(other) => Err(LifeError::BadRequest(format!(
+    let Some(val) = normalize_optional_filter(raw) else {
+        return Ok(StatusFilter::Open);
+    };
+    match val.to_ascii_lowercase().as_str() {
+        "open" => Ok(StatusFilter::Open),
+        "done" => Ok(StatusFilter::Done),
+        "all" => Ok(StatusFilter::All),
+        other => Err(LifeError::BadRequest(format!(
             "invalid task status filter '{other}' (expected open, done, or all)"
         ))),
     }
@@ -739,4 +756,35 @@ fn extract_priority(body: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    #[test]
+    fn optional_filter_treats_blank_and_null_sentinels_as_omitted() {
+        for raw in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("None"),
+            Some("none"),
+            Some("NULL"),
+            Some(" null "),
+        ] {
+            assert_eq!(normalize_optional_filter(raw), None, "raw={raw:?}");
+            assert_eq!(parse_status_filter(raw).unwrap(), StatusFilter::Open);
+        }
+        assert_eq!(
+            normalize_optional_filter(Some(" tasks/inbox.md ")),
+            Some("tasks/inbox.md")
+        );
+        assert_eq!(
+            parse_status_filter(Some("Done")).unwrap(),
+            StatusFilter::Done
+        );
+        assert_eq!(parse_status_filter(Some("ALL")).unwrap(), StatusFilter::All);
+        assert!(parse_status_filter(Some("bogus")).is_err());
+    }
 }

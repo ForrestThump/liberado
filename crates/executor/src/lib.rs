@@ -188,6 +188,20 @@ fn spill_oversized_result(
 /// must not expose a tool with this name (it would be shadowed by the engine's terminator).
 pub const SUBMIT_REPORT_TOOL: &str = "submit_report";
 
+/// Merge newly activated tools from `runtime.catalog()` into `tools` without ever re-adding a
+/// tool that was previously offered and withdrawn by loop guards.
+fn merge_discovered_tools(
+    runtime: &dyn ToolRuntime,
+    seen: &mut std::collections::HashSet<String>,
+    tools: &mut Vec<ToolDef>,
+) {
+    for def in runtime.catalog() {
+        if seen.insert(def.name.clone()) {
+            tools.push(def);
+        }
+    }
+}
+
 /// Default turn budget. Generous enough for a multi-step subagent, bounded enough that a confused
 /// model can't loop forever. `ExecuteDirect` should pass a tighter budget derived from
 /// `small_fanout`.
@@ -1264,6 +1278,8 @@ impl Executor {
         reasoning_log::clear(&self.reasoning);
         tracing::debug!(model = %self.active_model(), "starting conversational stream turn");
         let mut tools = runtime.catalog();
+        let mut seen_tools: std::collections::HashSet<String> =
+            tools.iter().map(|t| t.name.clone()).collect();
         self.mvl_start(None);
         let result = async {
             let final_turn = conversation_reserve::conversation_final_turn(self.budget.max_turns);
@@ -1303,6 +1319,9 @@ impl Executor {
                     .await?
                 {
                     return Ok(());
+                }
+                if turn < self.budget.max_turns {
+                    merge_discovered_tools(runtime, &mut seen_tools, &mut tools);
                 }
             }
 
@@ -1376,6 +1395,8 @@ impl Executor {
         policy: RunPolicy,
     ) -> Result<Terminal, ExecError> {
         let mut state = LoopState::new(self.budget.max_turns, policy);
+        let mut seen_tools: std::collections::HashSet<String> =
+            tools.iter().map(|t| t.name.clone()).collect();
         // The loop yields the name of whatever ran out, so the exhaustion report below can say
         // which bound was hit rather than always blaming turns.
         let exhausted_name: &'static str = 'turn_loop: loop {
@@ -1413,6 +1434,9 @@ impl Executor {
                 ));
             }
 
+            if !state.wrapping_up {
+                merge_discovered_tools(runtime, &mut seen_tools, tools);
+            }
             // Escalations only after every tool_call_id has a result message.
             escalate_hits(turn, &hits, &mut state, tools, messages);
         };

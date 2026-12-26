@@ -341,6 +341,16 @@ pub struct ChatSessions {
     schedule_list: Option<automation_editor::ScheduleList>,
     /// Code-computed timing appended to a schedule-edit tool result.
     schedule_facts: Option<automation_editor::ScheduleFacts>,
+    /// Pre-turn tool & skill relevance surfacer (Gemini Decision 2 + local keyword fallback).
+    tool_surfacer: Option<Arc<dyn crate::surfacing::ToolSurfacer>>,
+    /// Controls pre-turn tool/skill surfacing thresholds and caps.
+    surfacing_policy: crate::surfacing::SurfacingPolicy,
+    /// Directories scanned for personal Markdown skills (`SKILL.md` / `*.md`).
+    skill_dirs: Vec<PathBuf>,
+    /// Optional in-memory skills catalog (tests / explicit wiring).
+    skills_override: Option<Arc<crate::skills::SkillCatalog>>,
+    /// Live ~2 KB working-memory provider (wired once `LifeService` boots).
+    working_memory: std::sync::OnceLock<Arc<dyn crate::working_memory::WorkingMemoryProvider>>,
 }
 
 /// The moving parts of automatic compaction: the tunables, plus the provider used for the one
@@ -410,7 +420,43 @@ impl ChatSessions {
             approval_hooks: approval::ApprovalHooks::new(),
             schedule_list: None,
             schedule_facts: None,
+            tool_surfacer: None,
+            surfacing_policy: crate::surfacing::SurfacingPolicy::default(),
+            skill_dirs: Vec::new(),
+            skills_override: None,
+            working_memory: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Attach a pre-turn tool and skill surfacer (e.g. Gemini Decision 2) and its policy.
+    pub fn with_tool_surfacer(
+        mut self,
+        surfacer: Arc<dyn crate::surfacing::ToolSurfacer>,
+        policy: crate::surfacing::SurfacingPolicy,
+    ) -> Self {
+        self.tool_surfacer = Some(surfacer);
+        self.surfacing_policy = policy;
+        self
+    }
+
+    /// Configure local directories scanned for personal Markdown skills on each surfaced turn.
+    pub fn with_skill_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.skill_dirs = dirs;
+        self
+    }
+
+    /// Supply a fixed in-memory personal skills catalog (useful in tests).
+    pub fn with_skills(mut self, catalog: Arc<crate::skills::SkillCatalog>) -> Self {
+        self.skills_override = Some(catalog);
+        self
+    }
+
+    /// Attach the live working-memory provider (called once after `LifeService` opens).
+    pub fn set_working_memory(
+        &self,
+        provider: Arc<dyn crate::working_memory::WorkingMemoryProvider>,
+    ) {
+        let _ = self.working_memory.set(provider);
     }
 
     /// Enable automatic context compaction (CH3) with `config`; `provider` runs the one
@@ -783,6 +829,7 @@ impl ChatSessions {
             let face_agent = self.face_turn(&settings);
             if !face_agent {
                 convo.apply_direct_agent_prompt();
+                self.inject_working_memory(&mut convo).await;
             }
             convo.apply_prompt_append(settings.prompt_append.as_deref());
 
@@ -815,6 +862,23 @@ impl ChatSessions {
                 // proposal/permission notification already landed on this surface), collapse the face
                 // agent's now-redundant reply to a tiny pointer at that notification.
                 collapse_if_deferred(reply, &turn_deferral)
+            } else if self.surfacing_active() {
+                let base_runtime = self.build_turn_runtime(
+                    user,
+                    session,
+                    &[],
+                    &settings.capabilities,
+                    settings.profile.as_deref(),
+                    settings.workspace,
+                );
+                let (turn_runtime, skills_block) =
+                    self.surface_for_turn(user, &convo, base_runtime).await;
+                convo.apply_skills_context(skills_block.as_deref());
+                self.state_tool_surface(&mut convo, session, &settings, turn_runtime.as_ref());
+                let ran = convo
+                    .turn(&executor, turn_runtime.as_ref(), &framed_user)
+                    .await;
+                turn_failure::keep_or_record(self, session, ran).await?
             } else {
                 match self.dispatch_turn(user, &settings).await {
                     DispatchOutcome::Answered(reply) => {
@@ -908,6 +972,7 @@ impl ChatSessions {
             let face_agent = self.face_turn(&settings);
             if !face_agent {
                 convo.apply_direct_agent_prompt();
+                self.inject_working_memory(&mut convo).await;
             }
             convo.apply_prompt_append(settings.prompt_append.as_deref());
 
@@ -937,6 +1002,23 @@ impl ChatSessions {
                     .turn_stream(&executor, turn_runtime.as_ref(), &framed_user, events)
                     .await;
                 turn_failure::keep_or_record(self, session, ran).await?;
+            } else if self.surfacing_active() {
+                let base_runtime = self.build_turn_runtime(
+                    user,
+                    session,
+                    &[],
+                    &settings.capabilities,
+                    settings.profile.as_deref(),
+                    settings.workspace,
+                );
+                let (turn_runtime, skills_block) =
+                    self.surface_for_turn(user, &convo, base_runtime).await;
+                convo.apply_skills_context(skills_block.as_deref());
+                self.state_tool_surface(&mut convo, session, &settings, turn_runtime.as_ref());
+                let ran = convo
+                    .turn_stream(&executor, turn_runtime.as_ref(), &framed_user, events)
+                    .await;
+                turn_failure::keep_or_record(self, session, ran).await?
             } else {
                 match self.dispatch_turn(user, &settings).await {
                     DispatchOutcome::Answered(reply) => {
@@ -1493,6 +1575,117 @@ impl ChatSessions {
         } else {
             Ok(Some(title))
         }
+    }
+
+    fn surfacing_active(&self) -> bool {
+        self.surfacing_policy.enabled && self.tool_surfacer.is_some()
+    }
+
+    async fn inject_working_memory(&self, convo: &mut Conversation) {
+        let Some(provider) = self.working_memory.get() else {
+            return;
+        };
+        if let Some(snapshot) = provider.snapshot().await {
+            convo.apply_working_memory(Some(&snapshot));
+        }
+    }
+
+    fn load_skills(&self) -> Arc<crate::skills::SkillCatalog> {
+        if let Some(catalog) = &self.skills_override {
+            return Arc::clone(catalog);
+        }
+        if self.skill_dirs.is_empty() {
+            return Arc::new(crate::skills::SkillCatalog::default());
+        }
+        Arc::new(crate::skills::SkillCatalog::load_from_dirs(
+            &self.skill_dirs,
+        ))
+    }
+
+    async fn surface_for_turn(
+        &self,
+        user: &str,
+        convo: &Conversation,
+        base_runtime: Box<dyn ToolRuntime>,
+    ) -> (Box<dyn ToolRuntime>, Option<String>) {
+        let skills = self.load_skills();
+        let granted = base_runtime.catalog();
+        if granted.is_empty() && skills.is_empty() {
+            return (base_runtime, None);
+        }
+        let Some(surfacer) = &self.tool_surfacer else {
+            return (base_runtime, None);
+        };
+        let input = crate::surfacing::SurfacingInput {
+            user_message: user.to_string(),
+            recent_context: Self::recent_dialogue_snippets(convo, 4),
+            tools: granted
+                .iter()
+                .map(|t| crate::surfacing::SurfacingCandidate {
+                    id: t.name.clone(),
+                    description: t.description.clone(),
+                })
+                .collect(),
+            skills: skills
+                .entries()
+                .iter()
+                .map(|s| crate::surfacing::SurfacingCandidate {
+                    id: s.name.clone(),
+                    description: s.description.clone(),
+                })
+                .collect(),
+            threshold: self.surfacing_policy.threshold,
+            max_tools: self.surfacing_policy.max_tools,
+            max_skills: self.surfacing_policy.max_skills,
+        };
+        let selection = surfacer.surface(&input).await;
+        let mut initial_tools = selection.tool_names;
+        for skill_name in &selection.skill_names {
+            if let Some(skill) = skills.find(skill_name) {
+                initial_tools.extend(skill.recommended_tools.iter().cloned());
+            }
+        }
+        for skill in skills.entries().iter().filter(|s| s.always) {
+            initial_tools.extend(skill.recommended_tools.iter().cloned());
+        }
+        tracing::debug!(
+            surfaced_tools = initial_tools.len(),
+            total_granted = granted.len(),
+            surfaced_skills = selection.skill_names.len(),
+            fallback = selection.used_fallback,
+            "chat: pre-turn tool/skill surfacing complete"
+        );
+        let skills_block = skills.render_turn_context(&selection.skill_names);
+        let runtime = crate::surfacing::SurfacedRuntime::new(
+            base_runtime,
+            skills,
+            initial_tools,
+            &self.surfacing_policy.always_surface,
+        );
+        (Box::new(runtime), skills_block)
+    }
+
+    fn recent_dialogue_snippets(convo: &Conversation, limit: usize) -> Vec<String> {
+        convo
+            .messages()
+            .iter()
+            .rev()
+            .filter(|m| matches!(m.role, Role::User | Role::Assistant))
+            .filter(|m| !m.content.trim().is_empty())
+            .take(limit)
+            .map(|m| {
+                let role = if m.role == Role::User {
+                    "user"
+                } else {
+                    "assistant"
+                };
+                let snippet: String = m.content.trim().chars().take(180).collect();
+                format!("{role}: {snippet}")
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
     }
 
     /// Classify `user` via the dispatcher (when attached and this session still delegates).

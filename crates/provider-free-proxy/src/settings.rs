@@ -22,6 +22,11 @@ pub const MIN_TTL_SECS: u64 = 60;
 pub const DEFAULT_SCRAPE_TIMEOUT_SECS: u64 = 90;
 /// Default failover depth. Raised from 3 now that several free providers can share one ranking.
 pub const DEFAULT_MAX_ATTEMPTS: u32 = 6;
+/// Default per-candidate header timeout in seconds. Fast enough to fail over quickly on a stalled
+/// upstream while leaving active streaming bodies uninterrupted.
+pub const DEFAULT_ATTEMPT_TIMEOUT_SECS: u64 = 10;
+/// Minimum per-candidate header timeout in seconds.
+pub const MIN_ATTEMPT_TIMEOUT_SECS: u64 = 1;
 
 /// Everything `main` needs from the environment.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +35,7 @@ pub struct ProxySettings {
     pub upstream_base: String,
     pub ttl_secs: u64,
     pub max_attempts: u32,
+    pub attempt_timeout_secs: u64,
     pub scrape_timeout_secs: u64,
 }
 
@@ -56,6 +62,11 @@ impl ProxySettings {
                 DEFAULT_MAX_ATTEMPTS as u64,
             )
             .min(u32::MAX as u64) as u32,
+            attempt_timeout_secs: parse(
+                "LIBERADO_FREE_PROXY_ATTEMPT_TIMEOUT_SECS",
+                DEFAULT_ATTEMPT_TIMEOUT_SECS,
+            )
+            .max(MIN_ATTEMPT_TIMEOUT_SECS),
             scrape_timeout_secs: parse(
                 "LIBERADO_FREE_PROXY_SCRAPE_TIMEOUT_SECS",
                 DEFAULT_SCRAPE_TIMEOUT_SECS,
@@ -102,6 +113,7 @@ mod tests {
         assert_eq!(s.upstream_base, DEFAULT_UPSTREAM_BASE);
         assert_eq!(s.ttl_secs, DEFAULT_TTL_SECS);
         assert_eq!(s.max_attempts, DEFAULT_MAX_ATTEMPTS);
+        assert_eq!(s.attempt_timeout_secs, DEFAULT_ATTEMPT_TIMEOUT_SECS);
         assert_eq!(s.scrape_timeout_secs, DEFAULT_SCRAPE_TIMEOUT_SECS);
     }
 
@@ -115,12 +127,14 @@ mod tests {
             ),
             ("LIBERADO_FREE_PROXY_TTL_SECS", "60"),
             ("LIBERADO_FREE_PROXY_MAX_ATTEMPTS", "5"),
+            ("LIBERADO_FREE_PROXY_ATTEMPT_TIMEOUT_SECS", "15"),
             ("LIBERADO_FREE_PROXY_SCRAPE_TIMEOUT_SECS", "17"),
         ]));
         assert_eq!(s.bind, "127.0.0.1:9999");
         assert_eq!(s.upstream_base, "https://mirror.example/api/v1");
         assert_eq!(s.ttl_secs, 60);
         assert_eq!(s.max_attempts, 5);
+        assert_eq!(s.attempt_timeout_secs, 15);
         assert_eq!(s.scrape_timeout_secs, 17);
     }
 
@@ -131,11 +145,22 @@ mod tests {
         let s = ProxySettings::from_lookup(lookup_of(&[
             ("LIBERADO_FREE_PROXY_TTL_SECS", "six-hours"),
             ("LIBERADO_FREE_PROXY_MAX_ATTEMPTS", ""),
+            ("LIBERADO_FREE_PROXY_ATTEMPT_TIMEOUT_SECS", "fast"),
             ("LIBERADO_FREE_PROXY_SCRAPE_TIMEOUT_SECS", "-4"),
         ]));
         assert_eq!(s.ttl_secs, DEFAULT_TTL_SECS);
         assert_eq!(s.max_attempts, DEFAULT_MAX_ATTEMPTS);
+        assert_eq!(s.attempt_timeout_secs, DEFAULT_ATTEMPT_TIMEOUT_SECS);
         assert_eq!(s.scrape_timeout_secs, DEFAULT_SCRAPE_TIMEOUT_SECS);
+    }
+
+    #[test]
+    fn zero_attempt_timeout_clamps_to_one_second() {
+        let s = ProxySettings::from_lookup(lookup_of(&[(
+            "LIBERADO_FREE_PROXY_ATTEMPT_TIMEOUT_SECS",
+            "0",
+        )]));
+        assert_eq!(s.attempt_timeout_secs, MIN_ATTEMPT_TIMEOUT_SECS);
     }
 
     /// A parsed TTL of 0 is *not* nonsense — it parses cleanly, which makes it worse: it would

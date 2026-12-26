@@ -262,6 +262,7 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::post(api::goals_rewind),
         )
         // Obsidian-backed life domain REST API + Streamable HTTP MCP endpoint.
+        .route("/api/life/today", axum::routing::get(api::life_today))
         .route(
             "/api/life/tasks",
             axum::routing::get(api::life_list_tasks).post(api::life_create_task),

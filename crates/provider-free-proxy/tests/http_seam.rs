@@ -743,3 +743,36 @@ async fn walking_the_ranking_can_change_provider() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reply["choices"][0]["message"]["content"], json!("ok"));
 }
+
+#[tokio::test]
+async fn http_proxy_remembers_dead_endpoint_cooldown_across_requests() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "best/m" })))
+        .respond_with(ResponseTemplate::new(404).set_body_string("no endpoints found"))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(body_partial_json(json!({ "model": "second/m" })))
+        .respond_with(ok_completion())
+        .expect(2)
+        .mount(&upstream)
+        .await;
+
+    let svc = service_at(format!("{}/api/v1", upstream.uri()));
+    let (s1, _) = post_chat(
+        liberado_provider_free_proxy::http_router(Arc::clone(&svc)),
+        json!({"model": "auto", "messages": []}),
+    )
+    .await;
+    let (s2, _) = post_chat(
+        liberado_provider_free_proxy::http_router(svc),
+        json!({"model": "auto", "messages": []}),
+    )
+    .await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(s2, StatusCode::OK);
+}

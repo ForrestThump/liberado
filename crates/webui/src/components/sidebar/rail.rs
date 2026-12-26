@@ -76,6 +76,25 @@ pub(super) fn nav_row_active(target: Route, current: Route) -> bool {
 // Glyph set — kept inline so the colour swatches and weights match the rest of the rail.
 
 #[component]
+pub(super) fn SunGlyph() -> Element {
+    rsx! {
+        svg {
+            class: "icon sidebar-icon",
+            xmlns: "http://www.w3.org/2000/svg",
+            view_box: "0 0 22 22",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "1.6",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            circle { cx: "11", cy: "11", r: "4" }
+            path { d: "M11 2.5v2M11 17.5v2M2.5 11h2M17.5 11h2M5 5l1.4 1.4M15.6 15.6L17 17M17 5l-1.4 1.4M6.4 15.6L5 17" }
+        }
+    }
+}
+
+#[component]
 pub(super) fn ChatBubble() -> Element {
     rsx! {
         svg {

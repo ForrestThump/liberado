@@ -33,4 +33,5 @@ mod sidebar_shelf;
 pub mod slash_commands;
 pub mod slash_palette;
 pub mod stuck_sessions;
+pub mod today;
 pub mod vault;

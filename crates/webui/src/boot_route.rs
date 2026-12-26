@@ -12,6 +12,13 @@ pub(crate) struct BootRoute {
 }
 
 pub(crate) fn boot_route(path: &str) -> Option<BootRoute> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed == "/today" {
+        return Some(BootRoute {
+            route: Route::Today,
+            project: None,
+        });
+    }
     if let Some(route) = notification_route::route_from_path(path) {
         return Some(BootRoute {
             route,
@@ -64,6 +71,8 @@ mod tests {
         assert_eq!(detail.project.as_deref(), Some("proj-trip"));
         let note = boot_route("/notifications/7").unwrap();
         assert_eq!(note.route, Route::NotificationDetail(7));
+        let today = boot_route("/today").unwrap();
+        assert_eq!(today.route, Route::Today);
         assert!(boot_route("/chat").is_none());
         assert_eq!(
             route_after_back(Route::ProjectDetail),

@@ -4648,3 +4648,190 @@ body {
     margin: 0;
     white-space: pre-wrap;
 }
+
+
+/* ── Today focus view (ADHD-first) ─────────────────────────────────────────── */
+
+.today-page {
+    max-width: 56rem;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 3rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.today-header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.today-title {
+    margin: 0;
+    font-size: 1.6rem;
+    font-weight: 600;
+}
+
+.today-subtitle {
+    margin: 0;
+    font-size: 0.9rem;
+    opacity: 0.72;
+}
+
+.today-capture-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    padding: 0.75rem;
+    border-radius: 12px;
+    border: 1px solid var(--grok-border, rgba(255, 255, 255, 0.12));
+    background: var(--grok-surface, rgba(255, 255, 255, 0.03));
+}
+
+.today-capture-input {
+    flex: 1 1 16rem;
+    min-width: 0;
+    padding: 0.55rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid var(--grok-border, rgba(255, 255, 255, 0.12));
+    background: transparent;
+    color: inherit;
+    font-size: 0.95rem;
+}
+
+.today-capture-actions {
+    display: flex;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.today-btn,
+.today-chip-btn {
+    padding: 0.45rem 0.8rem;
+    border-radius: 8px;
+    border: 1px solid var(--grok-border, rgba(255, 255, 255, 0.16));
+    background: transparent;
+    color: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.today-btn-primary {
+    background: var(--lib-accent, #f5a623);
+    color: #0a0a0a;
+    border-color: transparent;
+    font-weight: 600;
+}
+
+.today-status-banner {
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    background: rgba(245, 166, 35, 0.12);
+}
+
+.today-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    gap: 1rem;
+}
+
+.today-card {
+    padding: 1rem;
+    border-radius: 12px;
+    border: 1px solid var(--grok-border, rgba(255, 255, 255, 0.12));
+    background: var(--grok-surface, rgba(255, 255, 255, 0.03));
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.today-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.today-card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.today-pill {
+    font-size: 0.75rem;
+    opacity: 0.7;
+}
+
+.today-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.today-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.45rem 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.today-row:last-child {
+    border-bottom: none;
+}
+
+.today-row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.today-row-text {
+    font-size: 0.92rem;
+    word-break: break-word;
+}
+
+.today-meta {
+    font-size: 0.76rem;
+    opacity: 0.65;
+}
+
+.today-row-actions {
+    display: flex;
+    gap: 0.35rem;
+    flex-shrink: 0;
+}
+
+.today-done-badge {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--lib-accent, #f5a623);
+}
+
+.today-link-btn,
+.today-chat-link {
+    background: transparent;
+    border: none;
+    color: var(--lib-accent, #f5a623);
+    padding: 0.25rem 0;
+    text-align: left;
+    cursor: pointer;
+    font-size: 0.88rem;
+}
+
+.today-note-excerpt,
+.today-empty {
+    margin: 0;
+    font-size: 0.85rem;
+    opacity: 0.72;
+    line-height: 1.45;
+}

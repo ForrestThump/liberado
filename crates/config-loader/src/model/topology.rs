@@ -199,20 +199,76 @@ pub struct RoleOverride {
     pub reasoning: Option<ReasoningLevel>,
 }
 
-/// Chat main-agent surface: human interface first, optional extra MCP tools via `policy.toml`.
+/// Default Gemini Decisions API endpoint for fast pre-turn tool and skill surfacing.
+pub const DEFAULT_GEMINI_DECISIONS_ENDPOINT: &str =
+    "https://generativelanguage.googleapis.com/v1beta/decisions";
+
+/// Default model name for the Gemini Decisions API tool surfacer.
+pub const DEFAULT_GEMINI_DECISION_MODEL: &str = "gemini-decision-2";
+
+/// Pre-turn tool and skill surfacing settings (`[main_agent.tool_surfacing]`).
+///
+/// The surfacer is an advisor, never a grantor: it only selects from tools the session already
+/// holds under `policy.toml`, and `tool_search` stays available so the agent can discover any
+/// remaining granted tool on demand.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct ToolSurfacingConfig {
+    /// Enable pre-turn tool and skill surfacing with `tool_search`. Default `true`.
+    pub enabled: bool,
+    /// Surfacer backend: `"gemini_decisions"` (falls back to `"local"` if key is unset or errors)
+    /// or `"local"` (deterministic keyword scorer only).
+    pub provider: String,
+    /// Decision model name sent to the Gemini Decisions API (default `"gemini-decision-2"`).
+    pub model: String,
+    /// Full HTTP endpoint for the Decisions API.
+    pub endpoint: String,
+    /// Environment variable holding the Gemini API key (default `"GEMINI_API_KEY"`).
+    pub api_key_env: String,
+    /// Minimum calibrated probability (`0.0..=1.0`) to surface a tool or skill.
+    pub threshold: f64,
+    /// Maximum surfaced tools per turn (excluding always-on tools and `tool_search`).
+    pub max_tools: usize,
+    /// Maximum surfaced skills injected per turn.
+    pub max_skills: usize,
+    /// HTTP timeout in milliseconds before falling back to local keyword surfacing.
+    pub timeout_ms: u64,
+    /// Optional exact tool names or MCP prefixes (`"liberado-life:"`) always surfaced when granted.
+    pub always_surface: Vec<String>,
+    /// Optional extra directories to scan for personal Markdown skills (`SKILL.md` or `*.md`).
+    pub skills_dirs: Vec<String>,
+}
+
+impl Default for ToolSurfacingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            provider: "gemini_decisions".to_string(),
+            model: DEFAULT_GEMINI_DECISION_MODEL.to_string(),
+            endpoint: DEFAULT_GEMINI_DECISIONS_ENDPOINT.to_string(),
+            api_key_env: "GEMINI_API_KEY".to_string(),
+            threshold: 0.45,
+            max_tools: 12,
+            max_skills: 3,
+            timeout_ms: 2000,
+            always_surface: Vec::new(),
+            skills_dirs: Vec::new(),
+        }
+    }
+}
+
+/// Chat main-agent surface: direct personal loop with pre-turn tool surfacing and `tool_search`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct MainAgentConfig {
-    /// When `true` (default), the main agent is a **human interfacer**: it gets the built-in
-    /// `delegate` tool (dispatcher/orchestrator behind the scenes) instead of a pre-turn dispatch
-    /// that injects the full MCP fleet into chat context. Specialist tools should be granted to
-    /// the `"dispatcher"` component in `policy.toml`, not `"main-agent"`.
+    /// When `false` (default), the main agent runs directly in one loop with pre-turn tool/skill
+    /// surfacing (`tool_surfacing`) and on-demand `tool_search`, avoiding the 3-hop delegation tax.
     ///
-    /// When `false`, legacy behavior: pre-turn dispatch + all `"main-agent"` ExecuteMcp tools
-    /// surfaced on the streaming path.
+    /// When `true` (opt-in legacy mode), the main agent acts as a thin face agent calling
+    /// `delegate` into the dispatcher/orchestrator.
     pub delegation_mode: bool,
     /// Optional full override of the main-agent system prompt. When unset, uses the built-in
-    /// human-interfacer prompt (if `delegation_mode`) or the short legacy prompt otherwise.
+    /// direct personal prompt (when `delegation_mode` is false) or the face-agent prompt otherwise.
     pub system_prompt: Option<String>,
     /// Tool-using turns allowed for one conversation response. `None` →
     /// `liberado_executor::DEFAULT_MAX_TURNS`. The executor grants one additional tool-free turn
@@ -222,6 +278,8 @@ pub struct MainAgentConfig {
     /// `docs/spec/reference/tuning.md`. All fields defaulted; an absent table is the shipped
     /// behavior (compaction on).
     pub compaction: CompactionSettings,
+    /// Pre-turn tool and skill surfacing (Gemini Decision 2 + local fallback + `tool_search`).
+    pub tool_surfacing: ToolSurfacingConfig,
 }
 
 /// What the Enter key does in the WebUI chat composer (`[webui] enter_key`).
@@ -418,17 +476,6 @@ fn pct_of_window(context_window: u32, pct: f32) -> u32 {
     // A zero window or zero pct would fire every turn; keep a one-token floor so the math is
     // defined. Operators who want "always compact" can set `trigger_tokens = 1`.
     n.max(1)
-}
-
-impl Default for MainAgentConfig {
-    fn default() -> Self {
-        Self {
-            delegation_mode: true,
-            system_prompt: None,
-            max_turns: None,
-            compaction: CompactionSettings::default(),
-        }
-    }
 }
 
 #[cfg(test)]

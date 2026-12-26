@@ -44,11 +44,12 @@ pub use shepherd::{
 };
 pub use topology::{
     AcpConfig, COMPACTION_TRIGGER_PCT_DEFAULT, COMPACTION_TRIGGER_TOKENS_FALLBACK,
-    CompactionSettings, CompactionTriggerSource, CronSchedule, EnterKey, HookConfig,
-    MainAgentConfig, McpConfig, McpGrant, McpTransport, ModelCompactionSettings, PoolConfig,
-    PreflightProfileConfig, PreflightStepConfig, ProjectConfig, ProjectPreflightConfig,
-    ProviderFallback, ProviderKind, ProviderProfile, ReportSinkConfig, RoleOverride,
-    SessionProfile, ToolImpact, Topology, WebUiConfig, managed_binary_path, resolve_declared_zone,
+    CompactionSettings, CompactionTriggerSource, CronSchedule, DEFAULT_GEMINI_DECISION_MODEL,
+    DEFAULT_GEMINI_DECISIONS_ENDPOINT, EnterKey, HookConfig, MainAgentConfig, McpConfig, McpGrant,
+    McpTransport, ModelCompactionSettings, PoolConfig, PreflightProfileConfig, PreflightStepConfig,
+    ProjectConfig, ProjectPreflightConfig, ProviderFallback, ProviderKind, ProviderProfile,
+    ReportSinkConfig, RoleOverride, SessionProfile, ToolImpact, ToolSurfacingConfig, Topology,
+    WebUiConfig, managed_binary_path, resolve_declared_zone,
 };
 pub use tuning::{
     AgentWorkspaceTuning, CURRENT_SCHEMA_VERSION, CaptureTuning, ChatTuning, ConcurrencyTuning,
