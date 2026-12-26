@@ -809,7 +809,7 @@ fn node_detail_shows_metadata_relationships_and_cycle_warning() {
 
 #[test]
 fn relationship_list_formats_empty_outgoing_and_incoming_edges() {
-    let outgoing_edges = vec![
+    let outgoing_edges = [
         edge("a", "b", EdgeKind::Dependency, ""),
         edge("a", "c", EdgeKind::Control, "request"),
     ];
@@ -822,7 +822,7 @@ fn relationship_list_formats_empty_outgoing_and_incoming_edges() {
         vec!["Outgoing", "dependency -> b", "control -> c: request"]
     );
 
-    let incoming_edges = vec![edge("d", "a", EdgeKind::Data, "")];
+    let incoming_edges = [edge("d", "a", EdgeKind::Data, "")];
     let incoming: Vec<&MapEdge> = incoming_edges.iter().collect();
     let incoming_texts = shape_texts(&render_ui(|ui| {
         relationship_list(ui, "Incoming", &incoming, false);
