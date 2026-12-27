@@ -216,6 +216,9 @@ pub fn Chat(
     list_epoch: Signal<u64>,
     /// Coding project remembered for this window. The chip says it is not sent on a chat message.
     active_project: Signal<Option<String>>,
+    /// One-shot prompt seeded from another view (e.g. Today's "Send to agent") to submit immediately
+    /// into a fresh chat turn.
+    mut pending_chat_prompt: Signal<Option<String>>,
     /// On a phone, the Liberado bar rendered at the top of `#chat-messages`.
     phone_scroll_header: Option<Element>,
 ) -> Element {
@@ -652,6 +655,18 @@ pub fn Chat(
             let _ = &should_set_title;
             let _ = &base_for_title;
             sending.set(false);
+        }
+    });
+
+    // If another view (e.g. Today's "Send to agent") queued a prompt, submit it once immediately.
+    use_effect(move || {
+        if sending() {
+            return;
+        }
+        let queued = pending_chat_prompt.read().clone();
+        if let Some(prompt) = queued {
+            pending_chat_prompt.set(None);
+            submit.call(Some(prompt));
         }
     });
 
