@@ -230,6 +230,52 @@ impl AppState {
 
 #[cfg(test)]
 impl AppState {
+    /// Synchronous inert `AppState` for unit tests that do not need a real on-disk `SessionStore`.
+    /// Callers override only the fields relevant to the route under test (e.g. `state.goals = ...`),
+    /// so adding a field to `AppState` never forces edits across unrelated test files.
+    pub(crate) fn inert_for_test(config: Config) -> Self {
+        let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
+        // Leaked so the receiver never drops: a closed channel would make `hook_tx.send` fail in a
+        // way no test here is about.
+        std::mem::forget(_hook_rx);
+        let config = Arc::new(config);
+        Self {
+            start_time: Instant::now(),
+            reactions: Arc::new(Mutex::new(Vec::new())),
+            dispatcher_attached: false,
+            orchestrator_attached: false,
+            watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            vault_path: "/tmp/vault".to_string(),
+            goals: Arc::new(GoalSessionHub::new(
+                liberado_session::GoalSessionStore::new(),
+            )),
+            chat: None,
+            chat_tools: 0,
+            chat_tool_names: Vec::new(),
+            catalog: Arc::new(CapabilityCatalog::new()),
+            data_dir: PathBuf::from("/tmp/liberado"),
+            sessions_root: PathBuf::from("/tmp/liberado/sessions"),
+            main_agent_capabilities: CapabilitySet::empty(),
+            dispatcher_capabilities: CapabilitySet::empty(),
+            sessions: Arc::new(Default::default()),
+            config: Arc::clone(&config),
+            surfaces: crate::surfaces::LiveSurfaces::memory(config),
+            model_name: None,
+            provider: None,
+            hooks: HashMap::new(),
+            hook_tx,
+            hook_idempotency: IdempotencyCache::default(),
+            live_mcp: LiveMcpController::empty(),
+            drain: DrainGate::default(),
+            approval_hub: None,
+            outbox: None,
+            outbox_delivery: None,
+            spending: None,
+            life: None,
+            spend_guard: None,
+        }
+    }
+
     /// A minimal `AppState` for handler tests: a real store and a real `ChatSessions`, everything
     /// else inert.
     ///
@@ -251,47 +297,18 @@ impl AppState {
         root: PathBuf,
         config: Config,
     ) -> Self {
-        let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-        // Leaked so the receiver never drops: a closed channel would make `hook_tx.send` fail in a
-        // way no test here is about.
-        std::mem::forget(_hook_rx);
-        let config = Arc::new(config);
-        let data_dir = root.clone();
-        Self {
-            start_time: Instant::now(),
-            reactions: Arc::new(Mutex::new(Vec::new())),
-            dispatcher_attached: false,
-            orchestrator_attached: false,
-            watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            vault_path: root.join("vault").to_string_lossy().into_owned(),
-            goals: Arc::new(GoalSessionHub::new(
-                liberado_session_store::SessionStore::clone(&sessions),
-            )),
-            chat,
-            chat_tools: 0,
-            chat_tool_names: Vec::new(),
-            catalog: Arc::new(CapabilityCatalog::new()),
-            data_dir: data_dir.clone(),
-            sessions_root: root,
-            main_agent_capabilities: CapabilitySet::empty(),
-            dispatcher_capabilities: CapabilitySet::empty(),
-            sessions,
-            config: Arc::clone(&config),
-            surfaces: crate::surfaces::LiveSurfaces::open(config, &data_dir),
-            model_name: None,
-            provider: None,
-            hooks: HashMap::new(),
-            hook_tx,
-            hook_idempotency: IdempotencyCache::default(),
-            live_mcp: LiveMcpController::empty(),
-            drain: DrainGate::default(),
-            approval_hub: None,
-            outbox: None,
-            outbox_delivery: None,
-            spending: None,
-            life: None,
-            spend_guard: None,
-        }
+        let mut state = Self::inert_for_test(config);
+        state.vault_path = root.join("vault").to_string_lossy().into_owned();
+        state.goals = Arc::new(GoalSessionHub::new(
+            liberado_session_store::SessionStore::clone(&sessions),
+        ));
+        state.chat = chat;
+        state.data_dir = root.clone();
+        state.sessions_root = root;
+        state.sessions = sessions;
+        state.surfaces =
+            crate::surfaces::LiveSurfaces::open(Arc::clone(&state.config), &state.data_dir);
+        state
     }
 }
 

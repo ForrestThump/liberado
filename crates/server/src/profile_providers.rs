@@ -4,20 +4,16 @@
 //! session's profile name up again, so a process started with an edited profile
 //! sends an already-pinned model to the new provider.
 
-use std::sync::Arc;
-
-use liberado_bootstrap::Config;
+use liberado_bootstrap::{Config, ProviderBuildDeps};
 use liberado_main_agent::ChatSessions;
-use liberado_provider::SpendGuard;
 
 pub(crate) fn attach(
     sessions: ChatSessions,
     config: &Config,
-    spend_guard: Option<&Arc<SpendGuard>>,
+    deps: &ProviderBuildDeps,
 ) -> ChatSessions {
     let sessions = sessions.with_profile_workspaces(workspace_flags(config));
-    let wired =
-        liberado_bootstrap::profile_providers_from_config_with_spend_guard(config, spend_guard);
+    let wired = liberado_bootstrap::profile_providers_from_config_with_deps(config, deps);
     if wired.routes.is_empty() {
         return sessions;
     }

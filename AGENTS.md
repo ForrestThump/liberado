@@ -54,11 +54,11 @@ cargo test --locked --no-fail-fast
 cargo test -p liberado-test-support
 ```
 
-Run `just ci` before you push. A green run is a few lines. The full log is `.liberado/ci.log`.
+Run `just push` (or `just ready`) before you push a feature branch. It runs `fmt`, `cargo metadata --locked`, strict `clippy`, and `cargo test` on the crates you changed plus `liberado-test-support`, and writes a receipt bound to `HEAD` and the tree. GitHub Actions runs full Linux CI + CRAP on PRs to `develop`, and enforces Windows + full workspace checks on `main`. Use `just push-main` (or `just ci` — full log in `.liberado/ci.log`) before pushing to `main`.
 
 `cargo test` stops at the first failing test binary. Use `--no-fail-fast` when you need the full failure set.
 
-A rebase, merge, or amend invalidates earlier checks. Run `just ci` again after the final commit. `just push` runs `just ready` and then pushes. The receipt is bound to `HEAD` and the tree. A stale receipt does not count.
+A rebase, merge, or amend invalidates earlier checks. Run `just ready` again after the final commit. `just push` runs `just ready` and then pushes. The receipt is bound to `HEAD` and the tree. A stale receipt does not count.
 
 Gates compare against the base commit. A failure that already exists on the base is not yours to fix unless that is the task.
 

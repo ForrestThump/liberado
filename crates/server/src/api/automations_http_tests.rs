@@ -1,14 +1,12 @@
 //! HTTP tests for read-only schedule and hook list routes.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use axum::{
     Router,
     body::Body,
     http::{Request, StatusCode},
 };
-use liberado_common::CapabilitySet;
 use liberado_config::{CronSchedule, HookConfig};
 use liberado_session::{GoalSessionHub, GoalSessionStore, LifeOpsDemoRunner};
 use tower::ServiceExt;
@@ -23,41 +21,10 @@ fn app_with_topology(schedules: Vec<CronSchedule>, hooks: Vec<HookConfig>) -> Ro
 
     let mut hub = GoalSessionHub::new(GoalSessionStore::new());
     hub.register_pack(Arc::new(LifeOpsDemoRunner));
-    let goals = Arc::new(hub);
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals,
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: std::path::PathBuf::from("/tmp/liberado"),
-        sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: CapabilitySet::empty(),
-        dispatcher_capabilities: CapabilitySet::empty(),
-        config: Arc::new(config),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-        surfaces: crate::surfaces::LiveSurfaces::inert(),
-    });
+    let mut state = AppState::inert_for_test(config);
+    state.goals = Arc::new(hub);
+    state.surfaces = crate::surfaces::LiveSurfaces::inert();
+    let state = Arc::new(state);
     Router::new()
         .route("/api/schedules", axum::routing::get(list_schedules))
         .route("/api/hooks", axum::routing::get(list_hooks))

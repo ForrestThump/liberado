@@ -56,7 +56,7 @@ use liberado_session::{
     DomainHint, GoalSessionHub, GoalSessionStore, GoalSpec, LifeOpsDemoRunner, SessionSnapshot,
 };
 use liberado_test_support::InvocationRecordingRuntime;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tower::ServiceExt;
 
 /// Build a router exposing just the goal-session routes under test, plus a handle to the hub so
@@ -66,40 +66,9 @@ fn goals_app() -> (Router, Arc<GoalSessionHub>) {
     hub.register_pack(Arc::new(LifeOpsDemoRunner));
     let goals = Arc::new(hub);
 
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals: goals.clone(),
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: std::path::PathBuf::from("/tmp/liberado"),
-        sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-        dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-        config: Arc::new(test_config_with_life_grants()),
-        surfaces: crate::surfaces::LiveSurfaces::memory(Arc::new(test_config_with_life_grants())),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-    });
+    let mut state = AppState::inert_for_test(test_config_with_life_grants());
+    state.goals = goals.clone();
+    let state = Arc::new(state);
 
     let app = Router::new()
         .route(
@@ -143,40 +112,12 @@ async fn goals_app_with_chat() -> (
     ));
     let conv = chat.create(None).await.unwrap().to_string();
 
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals: goals.clone(),
-        chat: Some(chat.clone()),
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: root.clone(),
-        sessions_root: root,
-        main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-        dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-        config: Arc::new(test_config_with_life_grants()),
-        surfaces: crate::surfaces::LiveSurfaces::memory(Arc::new(test_config_with_life_grants())),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-    });
+    let mut state = AppState::inert_for_test(test_config_with_life_grants());
+    state.goals = goals.clone();
+    state.chat = Some(chat.clone());
+    state.data_dir = root.clone();
+    state.sessions_root = root;
+    let state = Arc::new(state);
 
     let app = Router::new()
         .route("/api/goals", axum::routing::post(goals_start))
@@ -627,40 +568,9 @@ async fn fork_app(
         parent = Some(a.id);
     }
 
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals: Arc::new(GoalSessionHub::new(GoalSessionStore::new())),
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: std::path::PathBuf::from("/tmp/liberado"),
-        sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-        dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-        config: Arc::new(test_config_with_life_grants()),
-        surfaces: crate::surfaces::LiveSurfaces::memory(Arc::new(test_config_with_life_grants())),
-        sessions: sessions.clone(),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-    });
+    let mut state = AppState::inert_for_test(test_config_with_life_grants());
+    state.sessions = sessions.clone();
+    let state = Arc::new(state);
 
     let app = Router::new()
         .route(

@@ -105,9 +105,9 @@ dependency-security:
 preflight:
     cargo run --locked --quiet -p liberado-cli -- ci check
 
-# Final pre-push gate. Runs fmt, locked metadata, complexity, docs-audit, and the
-# exact Linux CRAP check (native on Linux, Debian WSL on Windows), and writes one
-# receipt bound to HEAD and the complete tree. Does not require Windows CI on feature branches.
+# Fast local pre-push gate. Runs fmt, locked metadata, strict Clippy, and tests on
+# changed native packages (plus `liberado-test-support`), and writes a receipt bound
+# to HEAD and the tree. Full Linux CI + CRAP runs in GitHub Actions on PRs.
 ready: setup-hooks
     cargo run --locked --quiet -p liberado-cli -- ci ready
 
@@ -115,13 +115,12 @@ ready: setup-hooks
 verify-ready:
     cargo run --locked --quiet -p liberado-cli -- ci verify-ready
 
-# Canonical feature-branch push path: Linux readiness receipt verification, then push.
-# Does not require Windows CI on feature branches.
+# Canonical feature-branch push path: fast changed-package readiness receipt, then push.
 push: ready verify-ready
     git push
 
-# Pre-main push path: full local CI (including Windows on Windows hosts), readiness, then push.
-push-main: ci ready verify-ready
+# Pre-main push path: full local CI, exact Linux CRAP, readiness, then push.
+push-main: ci crap-linux ready verify-ready
     git push
 
 # Install the committed cross-platform pre-push receipt verifier. `just ready`

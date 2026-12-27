@@ -169,11 +169,12 @@ async fn assemble_daemon(
     let latency_recorder: Arc<dyn liberado_provider::LatencyRecorder> =
         crate::latency::JsonlLatencyRecorder::spawn();
     let spend_guard = liberado_bootstrap::build_spend_guard(&config, &liberado_config::data_dir());
-    let providers = liberado_bootstrap::role_providers_from_config_with_spend_guard(
-        &config,
-        Arc::clone(&latency_recorder),
-        Some(&spend_guard),
-    );
+    let provider_deps = liberado_bootstrap::ProviderBuildDeps {
+        latency: Some(Arc::clone(&latency_recorder)),
+        spend_guard: Some(Arc::clone(&spend_guard)),
+    };
+    let providers =
+        liberado_bootstrap::role_providers_from_config_with_deps(&config, &provider_deps);
     let provider = providers.primary.clone();
     let dispatcher_attached = provider.is_some();
     let model_name = provider.as_ref().map(|p| p.model().to_string());
@@ -922,7 +923,11 @@ async fn build_chat(
     );
 
     sessions = sessions.with_agent_workspace(workspace);
-    sessions = crate::profile_providers::attach(sessions, config, Some(&spend_guard));
+    let profile_deps = liberado_bootstrap::ProviderBuildDeps {
+        spend_guard: Some(Arc::clone(&spend_guard)),
+        ..Default::default()
+    };
+    sessions = crate::profile_providers::attach(sessions, config, &profile_deps);
     sessions = crate::profile_budgets::attach(sessions, config, &surfaces.profiles.renamed_pairs());
     sessions = attach_tool_surfacing(sessions, config, vault_path, &spend_guard);
 
