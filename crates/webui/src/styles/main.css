@@ -4784,6 +4784,16 @@ body {
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+.today-row-stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.45rem;
+}
+
+.today-row-stacked .today-row-actions {
+    flex-wrap: wrap;
+}
+
 .today-row:last-child {
     border-bottom: none;
 }
@@ -4826,6 +4836,19 @@ body {
     text-align: left;
     cursor: pointer;
     font-size: 0.88rem;
+}
+
+.today-note-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-bottom: 0.4rem;
+}
+
+.today-note-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
 }
 
 .today-note-excerpt,

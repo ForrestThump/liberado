@@ -301,11 +301,12 @@ fn TodayBody(
     api_base: String,
     snapshot: TodaySnapshot,
     mut show_all_tasks: Signal<bool>,
-    refresh: Signal<u64>,
-    status_msg: Signal<Option<String>>,
+    mut refresh: Signal<u64>,
+    mut status_msg: Signal<Option<String>>,
     route: Signal<Route>,
     active_conv_id: Signal<Option<String>>,
 ) -> Element {
+    let mut extracting_note = use_signal(|| false);
     let (tasks, hidden_count) = visible_tasks(&snapshot.now_tasks, show_all_tasks());
     let tomorrow = tomorrow_ymd(&snapshot.date);
     let habit_summary = habits_progress_label(&snapshot.habits);
@@ -406,7 +407,45 @@ fn TodayBody(
                     span { class: "today-pill", "{snapshot.date}" }
                 }
                 if let Some(excerpt) = &snapshot.daily_note_excerpt {
-                    p { class: "today-note-excerpt", "{excerpt}" }
+                    div { class: "today-note-block",
+                        p { class: "today-note-excerpt", "{excerpt}" }
+                        div { class: "today-note-actions",
+                            button {
+                                class: "today-chip-btn",
+                                r#type: "button",
+                                disabled: extracting_note(),
+                                onclick: {
+                                    let base = api_base.clone();
+                                    let note_text = excerpt.clone();
+                                    move |_| {
+                                        if extracting_note() {
+                                            return;
+                                        }
+                                        let base = base.clone();
+                                        let note_text = note_text.clone();
+                                        #[cfg(target_arch = "wasm32")]
+                                        wasm_bindgen_futures::spawn_local(async move {
+                                            extracting_note.set(true);
+                                            status_msg.set(Some("Extracting tasks from note…".into()));
+                                            match crate::voice::extract_tasks_from_note(&base, &note_text).await {
+                                                Ok(outcome) => {
+                                                    status_msg.set(Some(outcome.summary));
+                                                    refresh += 1;
+                                                }
+                                                Err(e) => status_msg.set(Some(e)),
+                                            }
+                                            extracting_note.set(false);
+                                        });
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        {
+                                            let _ = (base, note_text, &mut extracting_note, &mut status_msg, &mut refresh);
+                                        }
+                                    }
+                                },
+                                if extracting_note() { "Extracting…" } else { "Extract tasks" }
+                            }
+                        }
+                    }
                 }
                 if snapshot.recent_chats.is_empty() {
                     p { class: "today-empty", "No recent chats yet." }
@@ -508,7 +547,7 @@ fn TaskRow(
     };
 
     rsx! {
-        li { class: "today-row",
+        li { class: "today-row today-row-stacked",
             div { class: "today-row-main",
                 span { class: "today-row-text", "{task.text}" }
                 if let Some(due) = &task.due_date {
@@ -675,7 +714,7 @@ fn ReminderRow(
     };
 
     rsx! {
-        li { class: "today-row",
+        li { class: "today-row today-row-stacked",
             div { class: "today-row-main",
                 span { class: "today-row-text", "{reminder.title}" }
                 span { class: "today-meta", "{reminder.state}" }
