@@ -114,6 +114,8 @@ pub enum ModelRole {
     Dispatcher,
     /// Delegated work: floor is tool-calling.
     Subagent,
+    /// Low-cost structured extraction and micro-step helper calls (e.g. brain-dump, shrink).
+    Utility,
 }
 
 impl ModelRole {
@@ -121,7 +123,7 @@ impl ModelRole {
     pub fn required_caps(self) -> RequiredCaps {
         match self {
             // The dispatcher emits a typed DispatchDecision — structured output is mandatory.
-            Self::Dispatcher => RequiredCaps {
+            Self::Dispatcher | Self::Utility => RequiredCaps {
                 tool_calling: false,
                 structured_output: true,
             },
@@ -143,6 +145,7 @@ impl ModelRole {
             Self::MainAgent => "main_agent",
             Self::Dispatcher => "dispatcher",
             Self::Subagent => "subagent",
+            Self::Utility => "utility",
         }
     }
 }
@@ -228,6 +231,9 @@ mod tests {
         let structured = profile(true, true, ModelTier::ControlPlane);
         assert!(!no_structured.meets(ModelRole::Dispatcher));
         assert!(structured.meets(ModelRole::Dispatcher));
+        assert!(!no_structured.meets(ModelRole::Utility));
+        assert!(structured.meets(ModelRole::Utility));
+        assert_eq!(ModelRole::Utility.as_str(), "utility");
     }
 
     #[test]

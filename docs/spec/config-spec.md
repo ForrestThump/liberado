@@ -140,6 +140,23 @@ quiet_end = "07:00"
 Both fields must be set together and differ. Standalone reminders, habit reminders, and vault task
 reminders carry actionable Web Push tray buttons (`done`, `snooze`, `tomorrow`), and the WebUI
 exposes `POST /api/life/shrink`, `POST /api/voice/transcribe` (metered under the `"gemini"` spend
-bucket), and `POST /api/voice/brain-dump`.
+bucket), and `POST /api/voice/brain-dump` (with `from_daily_note` / `extract_only` and deterministic
+idempotency keys).
+
+## Low-cost utility role (`[roles.utility]`)
+
+Brain-dump extraction (`POST /api/voice/brain-dump`) and micro-step breakdown (`POST /api/life/shrink`)
+use `[roles.utility]` when configured and otherwise inherit the global `provider` without rerouting
+text to external APIs. Point `[roles.utility]` at any declared `[[providers]]` profile (such as a
+Gemini 2.5 Flash profile or an OpenRouter flash model under `$0.30/1M` output tokens); all calls go
+through the standard provider spend guard and latency journal:
+
+```toml
+[roles.utility]
+provider = "gemini"
+model = "gemini-2.5-flash"
+reasoning = "off"
+```
+
 
 

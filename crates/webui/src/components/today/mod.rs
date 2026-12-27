@@ -307,7 +307,10 @@ fn TodayBody(
     active_conv_id: Signal<Option<String>>,
 ) -> Element {
     let mut extracting_note = use_signal(|| false);
+    let mut extracted_excerpt = use_signal(|| None::<String>);
     let (tasks, hidden_count) = visible_tasks(&snapshot.now_tasks, show_all_tasks());
+    let already_extracted =
+        snapshot.daily_note_excerpt.is_some() && extracted_excerpt() == snapshot.daily_note_excerpt;
     let tomorrow = tomorrow_ymd(&snapshot.date);
     let habit_summary = habits_progress_label(&snapshot.habits);
 
@@ -413,22 +416,25 @@ fn TodayBody(
                             button {
                                 class: "today-chip-btn",
                                 r#type: "button",
-                                disabled: extracting_note(),
+                                disabled: extracting_note() || already_extracted,
                                 onclick: {
                                     let base = api_base.clone();
-                                    let note_text = excerpt.clone();
+                                    let note_snapshot = excerpt.clone();
                                     move |_| {
-                                        if extracting_note() {
+                                        if extracting_note() || already_extracted {
                                             return;
                                         }
                                         let base = base.clone();
-                                        let note_text = note_text.clone();
+                                        let note_snapshot = note_snapshot.clone();
                                         #[cfg(target_arch = "wasm32")]
                                         wasm_bindgen_futures::spawn_local(async move {
                                             extracting_note.set(true);
                                             status_msg.set(Some("Extracting tasks from note…".into()));
-                                            match crate::voice::extract_tasks_from_note(&base, &note_text).await {
+                                            match crate::voice::extract_tasks_from_daily_note(&base).await {
                                                 Ok(outcome) => {
+                                                    if outcome.source != "fallback" {
+                                                        extracted_excerpt.set(Some(note_snapshot));
+                                                    }
                                                     status_msg.set(Some(outcome.summary));
                                                     refresh += 1;
                                                 }
@@ -438,11 +444,17 @@ fn TodayBody(
                                         });
                                         #[cfg(not(target_arch = "wasm32"))]
                                         {
-                                            let _ = (base, note_text, &mut extracting_note, &mut status_msg, &mut refresh);
+                                            let _ = (base, note_snapshot, &mut extracting_note, &mut extracted_excerpt, &mut status_msg, &mut refresh);
                                         }
                                     }
                                 },
-                                if extracting_note() { "Extracting…" } else { "Extract tasks" }
+                                if extracting_note() {
+                                    "Extracting…"
+                                } else if already_extracted {
+                                    "Extracted"
+                                } else {
+                                    "Extract tasks"
+                                }
                             }
                         }
                     }

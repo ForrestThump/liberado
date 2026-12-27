@@ -34,6 +34,8 @@ pub enum AgentRole {
     /// so delegation vs. doing-it-directly is measurable (see `docs/future-work/archive/
     /// parallel-deliverables-2026-08-round-3.md` §2).
     Subagent,
+    /// Low-cost structured extraction and micro-step helper calls (`[roles.utility]`).
+    Utility,
     Unknown,
 }
 
@@ -44,6 +46,7 @@ impl AgentRole {
             AgentRole::Dispatcher => "dispatcher",
             AgentRole::Orchestrator => "orchestrator",
             AgentRole::Subagent => "subagent",
+            AgentRole::Utility => "utility",
             AgentRole::Unknown => "unknown",
         }
     }

@@ -155,6 +155,9 @@ pub struct RoleProviders {
     pub face: Option<Arc<dyn Provider>>,
     pub dispatcher: Option<Arc<dyn Provider>>,
     pub subagent: Option<SubagentProviders>,
+    /// Low-cost structured extraction and helper provider (`[roles.utility]`); shares `primary`
+    /// when `[roles.utility]` is unset.
+    pub utility: Option<Arc<dyn Provider>>,
 }
 
 impl RoleProviders {
@@ -170,6 +173,7 @@ impl RoleProviders {
             face: None,
             dispatcher: None,
             subagent: None,
+            utility: None,
         }
     }
 }
@@ -244,6 +248,7 @@ pub fn role_providers_from_config_with_deps(
             orchestrator: role_provider(ModelRole::Subagent, AgentRole::Orchestrator),
             worker: role_provider(ModelRole::Subagent, AgentRole::Subagent),
         }),
+        utility: Some(role_provider(ModelRole::Utility, AgentRole::Utility)),
         primary: Some(base),
     }
 }
