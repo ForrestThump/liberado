@@ -121,6 +121,14 @@ fn subscription_id(target: &str) -> Option<i64> {
     rest.parse().ok()
 }
 
+pub fn should_run_delivery_pass(
+    config: &RemindersConfig,
+    now: UtcStamp,
+    display_zone: &str,
+) -> bool {
+    !config.in_quiet_hours(now, display_zone)
+}
+
 pub fn spawn_worker(
     outbox: Arc<Outbox>,
     delivery: Arc<OutboxDelivery>,
@@ -136,7 +144,9 @@ pub fn spawn_worker(
         let sink: &dyn liberado_outbox::DeliverySink = delivery.as_ref();
         loop {
             let now = UtcStamp::now();
-            if let Err(err) = run_pass(&outbox, sink, now, limits).await {
+            if should_run_delivery_pass(&config, now, &display_zone)
+                && let Err(err) = run_pass(&outbox, sink, now, limits).await
+            {
                 tracing::warn!(error = %err, "outbox pass failed");
             }
             tokio::time::sleep(Duration::from_secs(15)).await;
@@ -173,4 +183,22 @@ pub fn ensure_schedule_cursor(
     outbox
         .ensure_cursor(schedule, now)
         .map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_hours_pauses_delivery_pass_only_inside_window() {
+        let cfg = RemindersConfig {
+            quiet_start: Some("22:00".into()),
+            quiet_end: Some("07:00".into()),
+            ..RemindersConfig::default()
+        };
+        let night = UtcStamp::from_civil_utc(2026, 6, 1, 23, 30, 0).expect("valid");
+        let morning = UtcStamp::from_civil_utc(2026, 6, 2, 7, 30, 0).expect("valid");
+        assert!(!should_run_delivery_pass(&cfg, night, "UTC"));
+        assert!(should_run_delivery_pass(&cfg, morning, "UTC"));
+    }
 }

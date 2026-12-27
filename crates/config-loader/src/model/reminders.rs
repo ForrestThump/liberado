@@ -1,5 +1,6 @@
 //! `[reminders]` in `tuning.toml` — durable reminder outbox defaults.
 
+use liberado_common::{UserTimezone, UtcStamp};
 use serde::{Deserialize, Serialize};
 
 /// Catch-up policy for mechanical reminder schedules. Model schedules stay `skip`.
@@ -19,6 +20,14 @@ pub struct RemindersConfig {
     pub once_within: String,
     pub max_catchup_per_boot: u32,
     pub max_attempts: u32,
+    /// Optional start of quiet hours in 24-hour `HH:MM` (evaluated in `topology.timezone`),
+    /// e.g. `"22:00"`. Non-urgent outbox delivery pauses until `quiet_end`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_start: Option<String>,
+    /// Optional end of quiet hours in 24-hour `HH:MM` (evaluated in `topology.timezone`),
+    /// e.g. `"07:00"`. Must be paired with `quiet_start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_end: Option<String>,
     pub channels: ReminderChannelsConfig,
 }
 
@@ -47,6 +56,8 @@ impl Default for RemindersConfig {
             once_within: "6h".into(),
             max_catchup_per_boot: 20,
             max_attempts: 8,
+            quiet_start: None,
+            quiet_end: None,
             channels: ReminderChannelsConfig::default(),
         }
     }
@@ -84,7 +95,55 @@ impl RemindersConfig {
                 self.once_within
             ));
         }
+        self.validate_quiet_hours(&mut out);
         out
+    }
+
+    fn validate_quiet_hours(&self, out: &mut Vec<String>) {
+        match (&self.quiet_start, &self.quiet_end) {
+            (None, None) => {}
+            (Some(_), None) | (None, Some(_)) => {
+                out.push("reminders.quiet_start and reminders.quiet_end must both be set".into());
+            }
+            (Some(start), Some(end)) => {
+                let s = parse_hhmm(start);
+                let e = parse_hhmm(end);
+                if s.is_none() {
+                    out.push(format!(
+                        "reminders.quiet_start must be HH:MM 24h (got '{start}')"
+                    ));
+                }
+                if e.is_none() {
+                    out.push(format!(
+                        "reminders.quiet_end must be HH:MM 24h (got '{end}')"
+                    ));
+                }
+                if let (Some(sv), Some(ev)) = (s, e)
+                    && sv == ev
+                {
+                    out.push("reminders.quiet_start and reminders.quiet_end must differ".into());
+                }
+            }
+        }
+    }
+
+    /// True when `now` falls inside the configured `[quiet_start, quiet_end)` window in `tz_name`.
+    /// Supports both overnight windows (`22:00` → `07:00`) and same-day windows (`13:00` → `14:00`).
+    pub fn in_quiet_hours(&self, now: UtcStamp, tz_name: &str) -> bool {
+        let (Some(start_raw), Some(end_raw)) = (&self.quiet_start, &self.quiet_end) else {
+            return false;
+        };
+        let (Some(start), Some(end)) = (parse_hhmm(start_raw), parse_hhmm(end_raw)) else {
+            return false;
+        };
+        let tz = UserTimezone::parse(tz_name).unwrap_or_else(|_| UserTimezone::default_zone());
+        let local = tz.at(now);
+        let minute_of_day = u16::from(local.hour() as u8) * 60 + u16::from(local.minute() as u8);
+        if start < end {
+            minute_of_day >= start && minute_of_day < end
+        } else {
+            minute_of_day >= start || minute_of_day < end
+        }
     }
 
     pub fn once_within_secs(&self) -> Option<u64> {
@@ -111,6 +170,20 @@ pub fn parse_duration(text: &str) -> Option<u64> {
     None
 }
 
+/// Parse a 24-hour `HH:MM` clock string into minutes since midnight (`0..1440`).
+pub fn parse_hhmm(text: &str) -> Option<u16> {
+    let (h, m) = text.trim().split_once(':')?;
+    if h.len() != 2 || m.len() != 2 {
+        return None;
+    }
+    let hour: u16 = h.parse().ok()?;
+    let minute: u16 = m.parse().ok()?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(hour * 60 + minute)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +208,53 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("telegram.mode"))
         );
+    }
+
+    #[test]
+    fn quiet_hours_handles_overnight_daytime_and_validation() {
+        let mut cfg = RemindersConfig {
+            quiet_start: Some("22:00".into()),
+            ..RemindersConfig::default()
+        };
+        assert!(
+            cfg.problems()
+                .iter()
+                .any(|p| p.contains("must both be set"))
+        );
+
+        cfg.quiet_end = Some("07:00".into());
+        assert!(cfg.problems().is_empty());
+        // 23:30 UTC is inside [22:00, 07:00)
+        assert!(cfg.in_quiet_hours(
+            UtcStamp::from_civil_utc(2026, 12, 26, 23, 30, 0).unwrap(),
+            "UTC"
+        ));
+        // 06:59 UTC is inside [22:00, 07:00)
+        assert!(cfg.in_quiet_hours(
+            UtcStamp::from_civil_utc(2026, 12, 27, 6, 59, 0).unwrap(),
+            "UTC"
+        ));
+        // 07:00 UTC is outside (end exclusive)
+        assert!(!cfg.in_quiet_hours(
+            UtcStamp::from_civil_utc(2026, 12, 27, 7, 0, 0).unwrap(),
+            "UTC"
+        ));
+        // 14:00 UTC is outside
+        assert!(!cfg.in_quiet_hours(
+            UtcStamp::from_civil_utc(2026, 12, 27, 14, 0, 0).unwrap(),
+            "UTC"
+        ));
+
+        // Same-day quiet window
+        cfg.quiet_start = Some("13:00".into());
+        cfg.quiet_end = Some("14:30".into());
+        assert!(cfg.in_quiet_hours(
+            UtcStamp::from_civil_utc(2026, 12, 27, 13, 15, 0).unwrap(),
+            "UTC"
+        ));
+        assert!(!cfg.in_quiet_hours(
+            UtcStamp::from_civil_utc(2026, 12, 27, 15, 0, 0).unwrap(),
+            "UTC"
+        ));
     }
 }

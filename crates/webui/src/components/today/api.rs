@@ -27,7 +27,7 @@ pub async fn capture_task(api_base: &str, text: &str) -> Result<(), String> {
 
 pub async fn capture_daily_note(api_base: &str, text: &str) -> Result<(), String> {
     post_ok(
-        &format!("{api_base}/api/life/daily-note"),
+        &format!("{api_base}/api/life/daily/append"),
         &json!({ "text": format!("- {}", text.trim()) }),
     )
     .await
@@ -63,6 +63,40 @@ pub async fn snooze_reminder(api_base: &str, id: i64, minutes: i64) -> Result<()
         &json!({ "minutes": minutes }),
     )
     .await
+}
+
+pub async fn complete_reminder(api_base: &str, id: i64) -> Result<(), String> {
+    post_ok(
+        &format!("{api_base}/api/life/reminders/{id}/complete"),
+        &json!({}),
+    )
+    .await
+}
+
+pub async fn tomorrow_reminder(api_base: &str, id: i64) -> Result<(), String> {
+    post_ok(
+        &format!("{api_base}/api/life/reminders/{id}/tomorrow"),
+        &json!({}),
+    )
+    .await
+}
+
+pub async fn shrink_item(api_base: &str, text: &str) -> Result<String, String> {
+    let url = format!("{api_base}/api/life/shrink");
+    let resp = crate::http::post_json(&url, &json!({ "text": text.trim() }))
+        .await
+        .map_err(|e| format!("Request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Shrink failed (HTTP {})", resp.status()));
+    }
+    let body = resp
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Invalid shrink payload: {e}"))?;
+    body.get("first_step")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "Missing first_step in response".into())
 }
 
 async fn post_ok(url: &str, body: &serde_json::Value) -> Result<(), String> {

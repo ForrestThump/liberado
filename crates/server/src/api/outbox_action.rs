@@ -5,12 +5,12 @@
 //! It authorizes only that row, and only the complete and snooze transitions
 //! the owner routes already perform for a completable vault task.
 
-use liberado_common::UtcStamp;
+use liberado_common::{UserTimezone, UtcStamp};
 use std::sync::Arc;
 
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use liberado_notify::web_push::DEFAULT_SNOOZE_MINUTES;
-use liberado_outbox::OutboxRecord;
+use liberado_outbox::{HABIT, OutboxRecord, REMINDER};
 use serde::Deserialize;
 
 use crate::state::AppState;
@@ -21,6 +21,7 @@ use super::outbox_log::{self, VIA_TRAY};
 
 const ACTION_DONE: &str = "done";
 const ACTION_SNOOZE: &str = "snooze";
+const ACTION_TOMORROW: &str = "tomorrow";
 
 #[derive(Deserialize)]
 pub struct ActionBody {
@@ -35,6 +36,7 @@ pub struct ActionBody {
 enum TrayAction {
     Done,
     Snooze,
+    Tomorrow,
 }
 
 pub async fn outbox_action_with_state(
@@ -106,7 +108,26 @@ async fn run_tray_action(
             let minutes = body.minutes.unwrap_or(DEFAULT_SNOOZE_MINUTES);
             apply_snooze(state, body.id, minutes, VIA_TRAY).await
         }
+        TrayAction::Tomorrow => {
+            let minutes =
+                minutes_until_tomorrow_morning(UtcStamp::now(), &state.config.topology.timezone);
+            apply_snooze(state, body.id, minutes, VIA_TRAY).await
+        }
     }
+}
+
+/// Minutes from `now` until 09:00 local time tomorrow in `tz_name` (clamped to `[15, 48*60]`).
+pub(crate) fn minutes_until_tomorrow_morning(now: UtcStamp, tz_name: &str) -> i64 {
+    let tz = UserTimezone::parse(tz_name).unwrap_or_else(|_| UserTimezone::default_zone());
+    let local_now = tz.at(now);
+    let tomorrow_date = local_now.date().tomorrow().unwrap_or(local_now.date());
+    let target_secs = tomorrow_date
+        .at(9, 0, 0, 0)
+        .in_tz(tz.iana_name())
+        .map(|z| z.timestamp().as_second())
+        .unwrap_or_else(|_| now.timestamp().as_second() + 24 * 3600);
+    let diff_mins = (target_secs - now.timestamp().as_second() + 59) / 60;
+    diff_mins.clamp(15, 48 * 60)
 }
 
 fn log_tray_stop(
@@ -117,7 +138,7 @@ fn log_tray_stop(
     result: &'static str,
 ) {
     match action {
-        TrayAction::Snooze => {
+        TrayAction::Snooze | TrayAction::Tomorrow => {
             let minutes = minutes.unwrap_or(DEFAULT_SNOOZE_MINUTES);
             outbox_log::log_snooze_stopped(VIA_TRAY, id, minutes, received_at, result);
         }
@@ -141,6 +162,7 @@ fn parse_action(action: &str) -> Result<TrayAction, ActionFail> {
     match action {
         ACTION_DONE => Ok(TrayAction::Done),
         ACTION_SNOOZE => Ok(TrayAction::Snooze),
+        ACTION_TOMORROW => Ok(TrayAction::Tomorrow),
         _ => Err(ActionFail::bad("unsupported action")),
     }
 }
@@ -178,7 +200,7 @@ fn reject_if_resolved(record: &OutboxRecord) -> Result<(), ActionFail> {
 }
 
 fn ensure_tray_task(record: &OutboxRecord) -> Result<(), ActionFail> {
-    if is_vault_task(record) {
+    if is_vault_task(record) || matches!(record.kind.as_str(), REMINDER | HABIT) {
         return Ok(());
     }
     Err(ActionFail::bad(

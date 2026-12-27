@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 sysmap-core = { workspace = true }
-eframe = "0.34"
+eframe = { version = "0.34", default-features = false, features = ["default_fonts", "wayland", "wgpu", "x11"] }
 
 [package.metadata.liberado]
 # Layer role for the layer-rules test + crate-map generator (docs/architecture/contracts.md).

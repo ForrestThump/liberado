@@ -329,14 +329,14 @@ async fn wrong_token_and_unknown_action_do_not_change_the_row() {
 async fn already_resolved_is_409_and_unsupported_kind_is_400() {
     let outbox = open_outbox();
     let delivered = deliver_row(&outbox, vault_task("twice", "Call dentist"));
-    let habit = deliver_row(
+    let event_row = deliver_row(
         &outbox,
         NewReminder {
-            idempotency_key: "habit".into(),
-            title: "Habit".into(),
-            kind: Some("habit".into()),
+            idempotency_key: "event".into(),
+            title: "Event".into(),
+            kind: Some("event_start".into()),
             source: None,
-            ..vault_task("habit-base", "ignored")
+            ..vault_task("event-base", "ignored")
         },
     );
     let vault = tempfile::tempdir().unwrap();
@@ -361,18 +361,18 @@ async fn already_resolved_is_409_and_unsupported_kind_is_400() {
     let note = std::fs::read_to_string(vault.path().join("Tasks/Inbox.md")).unwrap();
     assert_eq!(note.matches("- [x] Call dentist").count(), 1, "{note}");
 
-    let habit_body = format!(
+    let event_body = format!(
         r#"{{"id":{},"token":"{}","action":"snooze","minutes":15}}"#,
-        habit.id, habit.token
+        event_row.id, event_row.token
     );
     let refused = app
-        .oneshot(post_json("/api/outbox/action", &habit_body))
+        .oneshot(post_json("/api/outbox/action", &event_body))
         .await
         .unwrap();
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
     assert!(
         outbox
-            .fetch_record(habit.id)
+            .fetch_record(event_row.id)
             .unwrap()
             .unwrap()
             .resolution
@@ -383,6 +383,76 @@ async fn already_resolved_is_409_and_unsupported_kind_is_400() {
             .due_rows(UtcStamp::now() + SignedDuration::from_hours(1), 10)
             .unwrap()
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn standalone_reminder_supports_done_and_tomorrow_tray_actions() {
+    let outbox = open_outbox();
+    let rem_done = deliver_row(
+        &outbox,
+        NewReminder {
+            idempotency_key: "rem-done".into(),
+            title: "Take meds".into(),
+            kind: Some("reminder".into()),
+            source: None,
+            ..vault_task("rem-done-base", "ignored")
+        },
+    );
+    let rem_tmrw = deliver_row(
+        &outbox,
+        NewReminder {
+            idempotency_key: "rem-tomorrow".into(),
+            title: "Call clinic".into(),
+            kind: Some("reminder".into()),
+            source: None,
+            ..vault_task("rem-tmrw-base", "ignored")
+        },
+    );
+    let vault = tempfile::tempdir().unwrap();
+    let app = action_app(outbox.clone(), vault.path().to_path_buf()).await;
+
+    let done_resp = app
+        .clone()
+        .oneshot(post_json(
+            "/api/outbox/action",
+            &format!(
+                r#"{{"id":{},"token":"{}","action":"done"}}"#,
+                rem_done.id, rem_done.token
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(done_resp.status(), StatusCode::OK);
+    assert_eq!(
+        outbox
+            .fetch_record(rem_done.id)
+            .unwrap()
+            .unwrap()
+            .resolution
+            .as_deref(),
+        Some("dismissed")
+    );
+
+    let tmrw_resp = app
+        .oneshot(post_json(
+            "/api/outbox/action",
+            &format!(
+                r#"{{"id":{},"token":"{}","action":"tomorrow"}}"#,
+                rem_tmrw.id, rem_tmrw.token
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(tmrw_resp.status(), StatusCode::OK);
+    assert_eq!(
+        outbox
+            .fetch_record(rem_tmrw.id)
+            .unwrap()
+            .unwrap()
+            .resolution
+            .as_deref(),
+        Some("snoozed")
     );
 }
 

@@ -16,6 +16,7 @@ mod life;
 #[cfg(test)]
 mod life_http_tests;
 mod life_mcp_http;
+mod life_shrink;
 mod mcp_status;
 mod outbox_action;
 #[cfg(test)]
@@ -41,6 +42,7 @@ mod spend;
 mod status;
 mod today;
 mod vault_task_line;
+mod voice;
 
 pub use approvals::{list_approvals, list_pending_approvals, resolve_approval};
 pub use auth::{
@@ -74,6 +76,7 @@ pub use life::{
     life_snooze_task, life_update_task,
 };
 pub use life_mcp_http::{life_mcp_delete, life_mcp_get, life_mcp_post};
+pub use life_shrink::{life_complete_reminder, life_shrink_task, life_tomorrow_reminder};
 pub use outbox_action::outbox_action_with_state;
 pub use outbox_detail::{complete_outbox, get_outbox_detail, snooze_outbox};
 pub use plugins::set_plugin_enabled;
@@ -89,6 +92,7 @@ pub use sessions::{session_fork, sessions_list};
 pub use spend::spend_status;
 pub use status::{catalog, models, reactions, reload_mcp_peers, select_model, status, vault};
 pub use today::life_today;
+pub use voice::{voice_brain_dump, voice_transcribe};
 
 #[cfg(test)]
 #[path = "auth_router_http_tests.rs"]

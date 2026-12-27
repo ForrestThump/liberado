@@ -151,6 +151,9 @@ function fallbackNotice(action, payload) {
   if (action === "snooze") {
     return "Snoozed";
   }
+  if (action === "tomorrow") {
+    return "Moved to tomorrow";
+  }
   return "Done: " + title;
 }
 
@@ -200,7 +203,7 @@ self.addEventListener("notificationclick", function (event) {
   var action = event.action || "";
   event.waitUntil(
     (async function () {
-      if (action !== "done" && action !== "snooze") {
+      if (action !== "done" && action !== "snooze" && action !== "tomorrow") {
         await openDetail(payload);
         return;
       }
