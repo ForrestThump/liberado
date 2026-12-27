@@ -792,15 +792,7 @@ pub fn Chat(
                             // Held for the next message. Dropping it here is what sent the pick to the
                             // daemon-wide default instead, which retuned every other chat. An existing
                             // chat keeps it too, so the chip matches the pick before the log is stamped.
-                            pending_model.set(Some(model.clone()));
-                            messages.write().push(ChatMsg {
-                                role: "system",
-                                content: format!(
-                                    "Model set to {model} for this conversation, from your next message. Other chats are unaffected."
-                                ),
-                                thinking_steps: Vec::new(),
-                                                    reasoning: None,
-    });
+                            pending_model.set(Some(model));
                         },
                     }
                 }

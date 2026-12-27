@@ -474,17 +474,26 @@ fn attached_stream(
     let caught_up = futures::stream::iter(replay.into_iter().map(|e| Ok(to_sse(e))));
     let body = async_stream::stream! {
         let mut live = live;
+        let mut heartbeat = tokio::time::interval(KEEP_ALIVE_INTERVAL);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Skip the immediate first tick so the first heartbeat fires after KEEP_ALIVE_INTERVAL.
+        heartbeat.tick().await;
         loop {
-            match live.recv().await {
-                Ok(event) => {
-                    let terminal = matches!(event, AgentEvent::Done | AgentEvent::Error(_));
-                    yield Ok(to_sse(event));
-                    if terminal {
-                        break;
+            tokio::select! {
+                recv = live.recv() => match recv {
+                    Ok(event) => {
+                        let terminal = matches!(event, AgentEvent::Done | AgentEvent::Error(_));
+                        yield Ok(to_sse(event));
+                        if terminal {
+                            break;
+                        }
                     }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+                _ = heartbeat.tick() => {
+                    yield Ok(Event::default().event("heartbeat").data(""));
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
             }
         }
     };

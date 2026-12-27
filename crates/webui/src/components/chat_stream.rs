@@ -43,11 +43,66 @@ impl Drop for ResumeHooks {
     }
 }
 
+struct WatchdogHandle {
+    window: web_sys::Window,
+    interval_id: i32,
+    _cb: wasm_bindgen::closure::Closure<dyn FnMut()>,
+}
+
+impl Drop for WatchdogHandle {
+    fn drop(&mut self) {
+        self.window.clear_interval_with_handle(self.interval_id);
+    }
+}
+
 thread_local! {
     static CURRENT_SOURCE: std::cell::RefCell<Option<std::rc::Rc<web_sys::EventSource>>> =
         const { std::cell::RefCell::new(None) };
     static RESUME_HOOKS: std::cell::RefCell<Option<ResumeHooks>> =
         const { std::cell::RefCell::new(None) };
+    static WATCHDOG: std::cell::RefCell<Option<WatchdogHandle>> =
+        const { std::cell::RefCell::new(None) };
+    static STREAM_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static LAST_ACTIVITY_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    static CURRENT_ATTEMPT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+fn next_stream_gen() -> u64 {
+    STREAM_GEN.with(|g| {
+        let next = g.get().wrapping_add(1);
+        g.set(next);
+        next
+    })
+}
+
+fn current_stream_gen() -> u64 {
+    STREAM_GEN.with(std::cell::Cell::get)
+}
+
+fn note_stream_activity(reset_attempt: bool) {
+    LAST_ACTIVITY_MS.with(|ts| ts.set(js_sys::Date::now()));
+    if reset_attempt {
+        CURRENT_ATTEMPT.with(|a| a.set(0));
+    }
+}
+
+fn stop_watchdog() {
+    WATCHDOG.with(|cell| {
+        cell.borrow_mut().take();
+    });
+}
+
+async fn sleep_ms(ms: u32) {
+    if ms == 0 {
+        return;
+    }
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        if let Some(window) = web_sys::window() {
+            let _ =
+                window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms as i32);
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
 pub(super) fn has_live_stream() -> bool {
@@ -59,6 +114,7 @@ pub(super) fn has_live_stream() -> bool {
 }
 
 pub(super) fn stop_resume_hooks() {
+    stop_watchdog();
     RESUME_HOOKS.with(|cell| {
         cell.borrow_mut().take();
     });
@@ -118,23 +174,32 @@ fn current_open_conv_id(targets: StreamTargets) -> Option<String> {
 
 fn maybe_reconcile_on_resume(document: &web_sys::Document, api_base: &str, targets: StreamTargets) {
     let conv_id = current_open_conv_id(targets);
+    let last_activity = LAST_ACTIVITY_MS.with(std::cell::Cell::get);
+    let now_ms = js_sys::Date::now();
     if !chat_recovery::should_refresh_on_resume(
         document.hidden(),
         conv_id.as_deref(),
         has_live_stream(),
+        last_activity,
+        now_ms,
     ) {
         return;
     }
     let Some(conv_id) = conv_id else {
         return;
     };
+    // Close any quiet/half-open EventSource before reconciling so we do not hold duplicate streams.
+    close_current_stream();
+    let stream_gen = current_stream_gen();
     let base = api_base.to_string();
     wasm_bindgen_futures::spawn_local(async move {
-        reconcile_conversation(&base, &conv_id, targets, &base, 0).await;
+        reconcile_conversation(&base, &conv_id, targets, &base, 0, stream_gen).await;
     });
 }
 
 pub(super) fn close_current_stream() {
+    let _ = next_stream_gen();
+    stop_watchdog();
     CURRENT_SOURCE.with(|cell| {
         if let Some(s) = cell.borrow_mut().take() {
             s.close();
@@ -263,32 +328,129 @@ async fn reconcile_conversation(
     conv_id: &str,
     mut targets: StreamTargets,
     api_base_for_title: &str,
-    attempt: u8,
+    initial_attempt: u8,
+    expected_gen: u64,
 ) {
-    let Ok(loaded) = fetch_conversation(api_base, conv_id).await else {
-        let still_open = current_open_conv_id(targets).as_deref() == Some(conv_id);
-        if chat_recovery::should_clear_sending_on_fetch_error(still_open) {
-            let _ = set_if_alive(&mut targets.sending, false);
+    let mut attempt = initial_attempt;
+    loop {
+        if current_stream_gen() != expected_gen {
+            return;
         }
+        let still_open = current_open_conv_id(targets).as_deref() == Some(conv_id);
+        match fetch_conversation(api_base, conv_id).await {
+            Err(_) => match chat_recovery::decide_after_fetch_error(still_open, attempt) {
+                chat_recovery::FetchErrorAction::Retry {
+                    next_attempt,
+                    delay_ms,
+                } => {
+                    attempt = next_attempt;
+                    sleep_ms(delay_ms).await;
+                    continue;
+                }
+                chat_recovery::FetchErrorAction::ClearSending => {
+                    let _ = set_if_alive(&mut targets.sending, false);
+                    return;
+                }
+                chat_recovery::FetchErrorAction::Ignore => return,
+            },
+            Ok(loaded) => {
+                if current_stream_gen() != expected_gen
+                    || current_open_conv_id(targets).as_deref() != Some(conv_id)
+                {
+                    return;
+                }
+                let mut rows = loaded.messages;
+                if !loaded.turn_running && loaded.turn_unanswered {
+                    rows.push(crate::components::chat_submission::unanswered_turn_note());
+                }
+                let _ = set_if_alive(&mut targets.messages, rows);
+                match chat_recovery::decide_after_disconnect(loaded.turn_running, attempt) {
+                    chat_recovery::DisconnectAction::Reattach {
+                        next_attempt,
+                        delay_ms,
+                    } => {
+                        let _ = set_if_alive(&mut targets.sending, true);
+                        sleep_ms(delay_ms).await;
+                        if current_stream_gen() != expected_gen
+                            || current_open_conv_id(targets).as_deref() != Some(conv_id)
+                        {
+                            return;
+                        }
+                        attach_stream_attempt(
+                            api_base,
+                            conv_id,
+                            targets,
+                            api_base_for_title,
+                            next_attempt,
+                        );
+                        return;
+                    }
+                    chat_recovery::DisconnectAction::PollAfter { delay_ms } => {
+                        let _ = set_if_alive(&mut targets.sending, true);
+                        sleep_ms(delay_ms).await;
+                        continue;
+                    }
+                    chat_recovery::DisconnectAction::Settle => {
+                        let _ = set_if_alive(&mut targets.sending, false);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn start_watchdog(
+    stream_gen: u64,
+    api_base: String,
+    api_base_for_title: String,
+    reconcile: Option<String>,
+    targets: StreamTargets,
+) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    stop_watchdog();
+    let Some(window) = web_sys::window() else {
         return;
     };
-    let still_open = current_open_conv_id(targets).as_deref() == Some(conv_id);
-    if !still_open {
-        return;
-    }
-    let mut rows = loaded.messages;
-    if !loaded.turn_running && loaded.turn_unanswered {
-        rows.push(crate::components::chat_submission::unanswered_turn_note());
-    }
-    let _ = set_if_alive(&mut targets.messages, rows);
-    match chat_recovery::decide_after_disconnect(loaded.turn_running, attempt) {
-        chat_recovery::DisconnectAction::Reattach { next_attempt } => {
-            let _ = set_if_alive(&mut targets.sending, true);
-            attach_stream_attempt(api_base, conv_id, targets, api_base_for_title, next_attempt);
+    let cb = Closure::<dyn FnMut()>::new(move || {
+        if current_stream_gen() != stream_gen || !has_live_stream() {
+            stop_watchdog();
+            return;
         }
-        chat_recovery::DisconnectAction::Settle => {
-            let _ = set_if_alive(&mut targets.sending, false);
+        let last_activity = LAST_ACTIVITY_MS.with(std::cell::Cell::get);
+        let now_ms = js_sys::Date::now();
+        if !chat_recovery::is_stream_stalled(last_activity, now_ms, chat_recovery::STALL_TIMEOUT_MS)
+        {
+            return;
         }
+        let live_session = read_optional_id(targets.session);
+        let conv_id =
+            chat_recovery::reconcile_conversation_id(reconcile.as_deref(), live_session.as_deref());
+        let attempt = CURRENT_ATTEMPT.with(std::cell::Cell::get);
+        close_current_stream();
+        let next_gen = current_stream_gen();
+        let Some(conv_id) = conv_id else {
+            return;
+        };
+        let base = api_base.clone();
+        let title_base = api_base_for_title.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            reconcile_conversation(&base, &conv_id, targets, &title_base, attempt, next_gen).await;
+        });
+    });
+    if let Ok(interval_id) = window.set_interval_with_callback_and_timeout_and_arguments_0(
+        cb.as_ref().unchecked_ref(),
+        chat_recovery::WATCHDOG_INTERVAL_MS,
+    ) {
+        WATCHDOG.with(|cell| {
+            *cell.borrow_mut() = Some(WatchdogHandle {
+                window,
+                interval_id,
+                _cb: cb,
+            });
+        });
     }
 }
 
@@ -322,6 +484,12 @@ fn connect_stream(
     use wasm_bindgen::closure::Closure;
     use web_sys::{EventSource, MessageEvent};
 
+    // Tear down any previous stream and watchdog before opening the new EventSource.
+    close_current_stream();
+    let stream_gen = current_stream_gen();
+    CURRENT_ATTEMPT.with(|a| a.set(attempt));
+    note_stream_activity(false);
+
     let ghost_base = api_base.to_string();
     let source = match EventSource::new(url) {
         Ok(s) => Rc::new(s),
@@ -333,10 +501,28 @@ fn connect_stream(
     CURRENT_SOURCE.with(|cell| {
         *cell.borrow_mut() = Some(source.clone());
     });
+    start_watchdog(
+        stream_gen,
+        api_base.to_string(),
+        api_base_for_title.to_string(),
+        reconcile.clone(),
+        targets,
+    );
+
+    // heartbeat -> server-sent liveness pulse while a long tool call or thinking step is quiet.
+    {
+        let on_heartbeat = Closure::<dyn FnMut(MessageEvent)>::new(move |_e: MessageEvent| {
+            note_stream_activity(true);
+        });
+        let _ = source
+            .add_event_listener_with_callback("heartbeat", on_heartbeat.as_ref().unchecked_ref());
+        on_heartbeat.forget();
+    }
 
     // session -> record it, and (for a normal chat) set active_conv_id so the sidebar highlights it.
     {
         let on_session = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+            note_stream_activity(false);
             if let Some(data) = e.data().as_string()
                 && !data.is_empty()
             {
@@ -365,6 +551,7 @@ fn connect_stream(
     // token -> append delta to the last assistant message, creating one on first sight.
     {
         let on_token = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+            note_stream_activity(true);
             if let Some(data) = e.data().as_string() {
                 messages.with_mut(|m| match m.last_mut() {
                     Some(last) if last.role == "assistant" => {
@@ -387,6 +574,7 @@ fn connect_stream(
     // (chat_client_contract::SessionEvent — same decoder as the TUI/CLI).
     {
         let on_tool = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+            note_stream_activity(true);
             if let Some(data) = e.data().as_string()
                 && let Ok(chat_client_contract::SessionEvent {
                     kind: chat_client_contract::SessionEventKind::ToolStarted { name, args_preview },
@@ -424,6 +612,7 @@ fn connect_stream(
     // tool_finished -> close the pending step, and refetch the shelf when an agent was created.
     {
         let on_result = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+            note_stream_activity(true);
             if let Some(data) = e.data().as_string() {
                 chat_tool_events::note_tool_finished(&data, messages, list_epoch);
             }
@@ -438,6 +627,7 @@ fn connect_stream(
         let source_done = source.clone();
         let title_base = api_base_for_title.to_string();
         let on_done = Closure::<dyn FnMut(MessageEvent)>::new(move |_e: MessageEvent| {
+            stop_watchdog();
             chat_reasoning::adopt_when_finished(title_base.clone(), session, messages);
             source_done.close();
             sending.set(false);
@@ -519,6 +709,7 @@ fn connect_stream(
                 _ => raw,
             };
             messages.with_mut(|m| m.push(ChatMsg::new_error(msg)));
+            stop_watchdog();
             source_fail.close();
             sending.set(false);
             CURRENT_SOURCE.with(|cell| *cell.borrow_mut() = None);
@@ -538,6 +729,11 @@ fn connect_stream(
         let reconcile_base = api_base.to_string();
         let reconcile_title_base = api_base_for_title.to_string();
         let on_err = Closure::<dyn FnMut(MessageEvent)>::new(move |_e: MessageEvent| {
+            if current_stream_gen() != stream_gen {
+                return;
+            }
+            let live_attempt = CURRENT_ATTEMPT.with(std::cell::Cell::get);
+            stop_watchdog();
             source_err.close();
             CURRENT_SOURCE.with(|cell| *cell.borrow_mut() = None);
             let live_session = read_optional_id(session);
@@ -549,10 +745,19 @@ fn connect_stream(
                 let _ = set_if_alive(&mut sending, false);
                 return;
             };
+            let next_gen = next_stream_gen();
             let base = reconcile_base.clone();
             let title_base = reconcile_title_base.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                reconcile_conversation(&base, &conv_id, targets, &title_base, attempt).await;
+                reconcile_conversation(
+                    &base,
+                    &conv_id,
+                    targets,
+                    &title_base,
+                    live_attempt,
+                    next_gen,
+                )
+                .await;
             });
         });
         source.set_onerror(Some(on_err.as_ref().unchecked_ref()));

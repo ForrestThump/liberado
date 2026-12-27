@@ -197,6 +197,57 @@ fn the_heartbeat_stays_inside_common_idle_timeouts() {
     );
 }
 
+/// An attached chat stream must emit a named `heartbeat` event while a turn is quiet (for example
+/// during a long tool call) so browser `EventSource` clients can tell an active turn from a dead
+/// socket; SSE comments alone are invisible to JavaScript.
+#[tokio::test(start_paused = true)]
+async fn attached_stream_emits_named_heartbeat_while_quiet() {
+    use http_body_util::BodyExt;
+    use liberado_executor::AgentEvent;
+    use tokio::sync::broadcast;
+
+    let (tx, rx) = broadcast::channel::<AgentEvent>(8);
+    let session = ulid::Ulid::new();
+    let response = Sse::new(super::attached_stream(Some(session), Vec::new(), rx)).into_response();
+    let mut body = response.into_body();
+
+    // First frame is the `session` head event.
+    let head = body
+        .frame()
+        .await
+        .expect("session head frame")
+        .expect("head ok")
+        .into_data()
+        .expect("head bytes");
+    assert!(String::from_utf8_lossy(&head).contains("event: session"));
+
+    // With no agent events published, virtual time advances to KEEP_ALIVE_INTERVAL and yields a
+    // named `heartbeat` event.
+    let beat = tokio::time::timeout(super::KEEP_ALIVE_INTERVAL * 2, body.frame())
+        .await
+        .expect("no named heartbeat arrived before deadline")
+        .expect("heartbeat frame")
+        .expect("heartbeat ok")
+        .into_data()
+        .expect("heartbeat bytes");
+    assert!(
+        String::from_utf8_lossy(&beat).contains("event: heartbeat"),
+        "expected named heartbeat event, got {:?}",
+        String::from_utf8_lossy(&beat)
+    );
+
+    // Sending Done still terminates the stream cleanly.
+    tx.send(AgentEvent::Done).unwrap();
+    let done = body
+        .frame()
+        .await
+        .expect("done frame")
+        .expect("done ok")
+        .into_data()
+        .expect("done bytes");
+    assert!(String::from_utf8_lossy(&done).contains("event: session_finished"));
+}
+
 // ── `model` on the request ───────────────────────────────────────────────────────────────
 
 /// A model asked for on the message must reach the turn — asserted on the **stamp the turn
