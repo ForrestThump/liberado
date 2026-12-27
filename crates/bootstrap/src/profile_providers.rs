@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use liberado_config::Config;
-use liberado_provider::Provider;
+use liberado_provider::{Provider, SpendGuard};
 
 /// Profile name → provider id, plus the backends that could be built.
 #[derive(Default)]
@@ -26,6 +26,14 @@ pub struct ProfileProviderWiring {
 /// One pass over enabled session profiles. Disabled profiles are drafts and are skipped,
 /// matching the grant check in `Config::validate_session_profiles`.
 pub fn profile_providers_from_config(config: &Config) -> ProfileProviderWiring {
+    profile_providers_from_config_with_spend_guard(config, None)
+}
+
+/// Same as [`profile_providers_from_config`], attaching a shared [`SpendGuard`].
+pub fn profile_providers_from_config_with_spend_guard(
+    config: &Config,
+    spend_guard: Option<&Arc<SpendGuard>>,
+) -> ProfileProviderWiring {
     let mut wired = ProfileProviderWiring::default();
     for profile in &config.topology.session_profiles {
         if !profile.enabled {
@@ -38,12 +46,18 @@ pub fn profile_providers_from_config(config: &Config) -> ProfileProviderWiring {
         if id.is_empty() {
             continue;
         }
-        record_route(config, &mut wired, &profile.name, id);
+        record_route(config, &mut wired, &profile.name, id, spend_guard);
     }
     wired
 }
 
-fn record_route(config: &Config, wired: &mut ProfileProviderWiring, profile: &str, id: &str) {
+fn record_route(
+    config: &Config,
+    wired: &mut ProfileProviderWiring,
+    profile: &str,
+    id: &str,
+    spend_guard: Option<&Arc<SpendGuard>>,
+) {
     wired.routes.insert(profile.to_string(), id.to_string());
     if wired.backends.contains_key(id) || wired.unavailable.contains_key(id) {
         return;
@@ -54,7 +68,7 @@ fn record_route(config: &Config, wired: &mut ProfileProviderWiring, profile: &st
         wired.unavailable.insert(id.to_string(), reason);
         return;
     };
-    match super::build_provider(config, declared, None) {
+    match super::build_provider_with_spend_guard(config, declared, None, spend_guard) {
         Ok(provider) => {
             wired.backends.insert(id.to_string(), provider);
         }

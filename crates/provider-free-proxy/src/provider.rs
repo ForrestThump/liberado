@@ -8,13 +8,14 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::StreamExt;
 use liberado_provider::openai_compat::{
     ToolNameMap, build_tool_name_map, from_openai_response, map_status, stream_sse_response,
     to_openai_request,
 };
 use liberado_provider::{
     CompletionRequest, CompletionResponse, CompletionStream, Provider, ProviderError,
-    ProviderResult,
+    ProviderResult, SpendGuard, StreamItem,
 };
 use serde_json::{Value, json};
 
@@ -105,6 +106,14 @@ impl FreeRouterProvider {
         }
     }
 
+    /// Attach a shared [`SpendGuard`] so any candidate whose provider bucket has a monthly cap
+    /// (for example `gemini`) is checked before send and metered on completion.
+    pub fn with_spend_guard(mut self, guard: Arc<SpendGuard>) -> Self {
+        let updated = (*self.service).clone().with_spend_guard(guard);
+        self.service = Arc::new(updated);
+        self
+    }
+
     /// Set a per-role sampling temperature that overrides the request value.
     pub fn with_temperature(mut self, temperature: Option<f32>) -> Self {
         self.temperature = temperature;
@@ -169,7 +178,7 @@ impl FreeRouterProvider {
         &self,
         request: &CompletionRequest,
         stream: bool,
-    ) -> ProviderResult<(reqwest::Response, ToolNameMap, String)> {
+    ) -> ProviderResult<(reqwest::Response, ToolNameMap, RouteCandidate)> {
         let (mut body, name_map) = self.build_body(request, stream);
         let candidates = self
             .service
@@ -187,7 +196,7 @@ impl FreeRouterProvider {
                 .await?
             {
                 CandidateAttempt::Ready(response) => {
-                    return Ok((response, name_map, candidate.public_id));
+                    return Ok((response, name_map, candidate));
                 }
                 CandidateAttempt::Retry(error) => last_error = Some(error),
                 CandidateAttempt::Skip => {}
@@ -220,6 +229,20 @@ impl FreeRouterProvider {
                 "skipping free candidate: remaining quota unknown or insufficient"
             );
             return Ok(CandidateAttempt::Skip);
+        }
+        if let Some(guard) = self.service.spend_guard.as_ref()
+            && guard.has_bucket(&candidate.provider)
+            && let Err(blocked) = guard.check_allowed(&candidate.provider, &candidate.upstream_id)
+        {
+            tracing::warn!(
+                candidate = %candidate.public_id,
+                provider = %candidate.provider,
+                reason = %blocked,
+                "skipping candidate: provider spend limit reached"
+            );
+            return Ok(CandidateAttempt::Retry(ProviderError::SpendLimitExceeded(
+                blocked.to_string(),
+            )));
         }
         let Some(url) = self.service.chat_endpoint_for(&candidate.provider) else {
             return Err(ProviderError::Transport(format!(
@@ -349,12 +372,13 @@ impl Provider for FreeRouterProvider {
     }
 
     async fn complete(&self, request: CompletionRequest) -> ProviderResult<CompletionResponse> {
-        let (response, name_map, candidate_id) = self.send(&request, false).await?;
+        let fallback_in = liberado_provider::spend::estimate_request_tokens(&request);
+        let (response, name_map, candidate) = self.send(&request, false).await?;
         let value: Value = match response.json().await {
             Ok(v) => v,
             Err(error) => {
                 self.service
-                    .record_failure(&candidate_id, FailureKind::Transient);
+                    .record_failure(&candidate.public_id, FailureKind::Transient);
                 return Err(ProviderError::Transport(format!(
                     "malformed response body: {}",
                     crate::redact_http::transport(error)
@@ -363,12 +387,18 @@ impl Provider for FreeRouterProvider {
         };
         match from_openai_response(&value, &name_map) {
             Ok(parsed) => {
-                self.service.record_success(&candidate_id);
+                self.service.record_success(&candidate.public_id);
+                record_free_proxy_spend(
+                    &self.service.spend_guard,
+                    &candidate,
+                    fallback_in,
+                    &parsed,
+                );
                 Ok(parsed)
             }
             Err(error) => {
                 self.service
-                    .record_failure(&candidate_id, FailureKind::Transient);
+                    .record_failure(&candidate.public_id, FailureKind::Transient);
                 Err(error)
             }
         }
@@ -378,12 +408,59 @@ impl Provider for FreeRouterProvider {
         &self,
         request: CompletionRequest,
     ) -> ProviderResult<CompletionStream> {
-        let (response, name_map, candidate_id) = self.send(&request, true).await?;
+        let fallback_in = liberado_provider::spend::estimate_request_tokens(&request);
+        let (response, name_map, candidate) = self.send(&request, true).await?;
         // Streaming hands response ownership to the caller's SSE consumer; promote on accepted
         // stream headers (bounded by the 180s sticky window).
-        self.service.record_success(&candidate_id);
-        Ok(stream_sse_response(response, name_map))
+        self.service.record_success(&candidate.public_id);
+        let stream = stream_sse_response(response, name_map);
+        let Some(guard) = self
+            .service
+            .spend_guard
+            .as_ref()
+            .filter(|g| g.has_bucket(&candidate.provider))
+            .cloned()
+        else {
+            return Ok(stream);
+        };
+        let mut recorded = false;
+        let mapped = stream.map(move |item| {
+            if let Ok(StreamItem::Done(resp)) = &item
+                && !recorded
+            {
+                recorded = true;
+                record_free_proxy_spend(&Some(Arc::clone(&guard)), &candidate, fallback_in, resp);
+            }
+            item
+        });
+        Ok(Box::pin(mapped))
     }
+}
+
+fn record_free_proxy_spend(
+    guard: &Option<Arc<SpendGuard>>,
+    candidate: &RouteCandidate,
+    fallback_in: u32,
+    resp: &CompletionResponse,
+) {
+    let Some(guard) = guard.as_ref().filter(|g| g.has_bucket(&candidate.provider)) else {
+        return;
+    };
+    let (prompt, cached, completion) = match resp.usage {
+        Some(u) => (
+            u.prompt_tokens,
+            u.cached_prompt_tokens.unwrap_or(0),
+            u.completion_tokens,
+        ),
+        None => (fallback_in, 0, 1),
+    };
+    guard.record_usage(
+        &candidate.provider,
+        &candidate.upstream_id,
+        prompt,
+        cached,
+        completion,
+    );
 }
 
 fn map_route_error(error: RouteError) -> ProviderError {

@@ -120,6 +120,7 @@ pub struct ProxyService {
     pub http: reqwest::Client,
     pub config: ProxyConfig,
     pub health: Arc<CandidateHealth>,
+    pub spend_guard: Option<Arc<liberado_provider::SpendGuard>>,
 }
 
 /// Static wiring for the proxy.
@@ -168,7 +169,15 @@ impl ProxyService {
             http,
             config,
             health: Arc::new(CandidateHealth::with_defaults()),
+            spend_guard: None,
         }
+    }
+
+    /// Attach a shared monthly spend guard so capped provider adapters (e.g. `gemini` on a billed
+    /// Google AI Studio key) are gated and metered against the shared bucket.
+    pub fn with_spend_guard(mut self, guard: Arc<liberado_provider::SpendGuard>) -> Self {
+        self.spend_guard = Some(guard);
+        self
     }
 
     /// Resolve the ordered candidate slugs for one incoming request body.

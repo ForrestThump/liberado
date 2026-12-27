@@ -166,6 +166,7 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
     let authenticated = Router::new()
         .merge(work_start_routes)
         .route("/api/status", axum::routing::get(api::status))
+        .route("/api/spend", axum::routing::get(api::spend_status))
         .route("/api/models", axum::routing::get(api::models))
         .route("/api/catalog", axum::routing::get(api::catalog))
         .route("/api/reactions", axum::routing::get(api::reactions))

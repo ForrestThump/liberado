@@ -105,6 +105,8 @@ pub struct AppState {
     pub spending: Option<Arc<dyn liberado_daemon::SpendingSource>>,
     /// Single-writer life domain service (tasks, reminders, habits, events, daily notes).
     pub life: Option<Arc<liberado_life::LifeService>>,
+    /// Shared monthly API spend-limit guard (powers `GET /api/spend` and every Gemini call site).
+    pub spend_guard: Option<Arc<liberado_provider::SpendGuard>>,
 }
 
 /// Build the kernel [`liberado_main_agent::CompactionConfig`] from topology: absolute triggers
@@ -288,6 +290,7 @@ impl AppState {
             outbox_delivery: None,
             spending: None,
             life: None,
+            spend_guard: None,
         }
     }
 }

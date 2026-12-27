@@ -148,6 +148,7 @@ impl T1Harness {
             outbox_delivery: None,
             spending: None,
             life: None,
+            spend_guard: None,
         });
 
         let app = Router::new()

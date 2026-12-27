@@ -30,6 +30,10 @@ pub enum ProviderError {
     #[error("provider rate limited")]
     RateLimited,
 
+    /// Local monthly API spend limit reached (or model unpriced on a capped bucket).
+    #[error("spend limit reached: {0}")]
+    SpendLimitExceeded(String),
+
     /// A [`crate::MockProvider`] ran out of scripted responses (test-only condition).
     #[error("mock provider exhausted: no scripted response remaining")]
     MockExhausted,

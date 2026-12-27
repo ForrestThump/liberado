@@ -39,11 +39,17 @@ mod fallback_builder;
 mod profile_providers;
 mod provider_builder;
 mod reminders_outbox;
+mod spend;
 
-pub use profile_providers::{ProfileProviderWiring, profile_providers_from_config};
-pub use provider_builder::{
-    ProviderBuildError, build_provider, check_profile_available, provider_binds_role_models,
+pub use profile_providers::{
+    ProfileProviderWiring, profile_providers_from_config,
+    profile_providers_from_config_with_spend_guard,
 };
+pub use provider_builder::{
+    ProviderBuildError, build_provider, build_provider_with_spend_guard, check_profile_available,
+    provider_binds_role_models,
+};
+pub use spend::build_spend_guard;
 
 // Re-export the coder-pack's provider factory. Lives in its own module (see
 // `coder_provider_factory.rs`'s doc comment) so this file's cyclomatic complexity stays under
@@ -175,11 +181,26 @@ pub fn role_providers_from_config(
     config: &Config,
     recorder: Arc<dyn LatencyRecorder>,
 ) -> RoleProviders {
+    let guard = if config.topology.spend_limits.is_empty() {
+        None
+    } else {
+        Some(build_spend_guard(config, &data_dir()))
+    };
+    role_providers_from_config_with_spend_guard(config, recorder, guard.as_ref())
+}
+
+/// Same as [`role_providers_from_config`], wiring a caller-owned shared [`liberado_provider::SpendGuard`].
+pub fn role_providers_from_config_with_spend_guard(
+    config: &Config,
+    recorder: Arc<dyn LatencyRecorder>,
+    spend_guard: Option<&Arc<liberado_provider::SpendGuard>>,
+) -> RoleProviders {
     // The global default (base) provider. Absent key → watch-only.
     let Some(base_profile) = resolve_provider_profile(config, &config.topology.provider) else {
         return RoleProviders::none();
     };
-    let Some(base) = build_provider(config, base_profile, None).ok() else {
+    let Some(base) = build_provider_with_spend_guard(config, base_profile, None, spend_guard).ok()
+    else {
         return RoleProviders::none();
     };
     tracing::info!(model = base.model(), provider = %base_profile.name, "provider configured (base)");
@@ -198,8 +219,8 @@ pub fn role_providers_from_config(
                     .as_deref()
                     .and_then(|n| resolve_provider_profile(config, n))
                     .unwrap_or(base_profile);
-                let built =
-                    build_provider(config, profile, Some(ov)).unwrap_or_else(|_| base.clone());
+                let built = build_provider_with_spend_guard(config, profile, Some(ov), spend_guard)
+                    .unwrap_or_else(|_| base.clone());
                 tracing::info!(
                     role = arole.as_str(),
                     model = built.model(),

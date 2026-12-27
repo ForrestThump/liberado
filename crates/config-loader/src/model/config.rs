@@ -345,6 +345,7 @@ impl Config {
         // `liberado_coder_core::CoderTuning::from_value` at composition time (still fail-fast
         // at boot, just in the pack's parser — see the field's doc comment on `Tuning`).
         self.validate_providers()?;
+        super::spend_limits::validate_spend_limits(&self.topology.spend_limits)?;
         self.validate_model_roles()?;
         self.validate_schedules()?;
         self.validate_mcp_images()?;

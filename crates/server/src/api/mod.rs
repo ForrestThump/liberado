@@ -37,6 +37,7 @@ mod reminders_http_tests;
 pub(crate) mod schedule_description;
 mod search;
 mod sessions;
+mod spend;
 mod status;
 mod today;
 mod vault_task_line;
@@ -85,6 +86,7 @@ pub use reminders::{
 };
 pub use search::search_conversations;
 pub use sessions::{session_fork, sessions_list};
+pub use spend::spend_status;
 pub use status::{catalog, models, reactions, reload_mcp_peers, select_model, status, vault};
 pub use today::life_today;
 

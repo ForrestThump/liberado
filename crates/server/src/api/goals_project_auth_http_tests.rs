@@ -129,6 +129,7 @@ fn coding_goals_app_with(
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
     });
     Router::new()
         .route("/api/goals", axum::routing::post(goals_start))

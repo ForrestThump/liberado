@@ -192,6 +192,16 @@ timeout_ms = 2000
 # always_surface = ["liberado-life:"]
 # skills_dirs = []
 
+# Monthly API spend limits (shared per provider bucket across LLM calls, Gemini Decision 2
+# surfacing, and free-router's gemini adapter). Resets at 00:00 local time on `reset_day` (1..=31).
+# Built-in Gemini rates come from https://aistudio.google.com/docs/pricing; any `[[models]]`
+# `prices` override takes precedence. Live cycle status is exposed at `GET /api/spend`.
+# [[spend_limits]]
+# provider = "gemini"
+# monthly_limit_usd = 9.50
+# reset_day = 25
+# safety_multiplier = 1.0
+
 # Declared inference backends. `kind = "openai-compat"` (the default) builds the generic
 # `liberado-provider-openai-compat` client, which speaks any OpenAI-compatible chat-completions API.
 # Adding a backend this system doesn't already ship with (OpenAI direct, Groq, Together, ...) is

@@ -65,6 +65,9 @@ pub fn public_turn_failure(err: &SessionError) -> &'static str {
         SessionError::Exec(ExecError::Provider(ProviderError::RateLimited)) => {
             "The model is rate limited. Wait a moment and send again."
         }
+        SessionError::Exec(ExecError::Provider(ProviderError::SpendLimitExceeded(_))) => {
+            "This provider hit its configured monthly spend limit."
+        }
         SessionError::Exec(ExecError::Provider(ProviderError::InvalidRequest(_))) => MODEL_REJECTED,
         SessionError::Exec(ExecError::Provider(_)) => {
             "The model provider failed before it could reply."
@@ -91,6 +94,10 @@ pub async fn public_failure_text(
     session: Ulid,
     err: &SessionError,
 ) -> String {
+    if let SessionError::Exec(ExecError::Provider(ProviderError::SpendLimitExceeded(detail))) = err
+    {
+        return liberado_common::redact_secrets(detail);
+    }
     if !is_model_rejection(err) {
         return public_turn_failure(err).to_string();
     }

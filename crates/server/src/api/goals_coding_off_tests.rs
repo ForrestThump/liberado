@@ -80,6 +80,7 @@ fn app_with(config: liberado_bootstrap::Config) -> (Router, Arc<GoalSessionHub>)
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
     });
     let app = Router::new()
         .route("/api/goals", axum::routing::post(goals_start))
@@ -193,6 +194,7 @@ async fn domains_list_omits_coding_when_the_pack_is_not_registered() {
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
     });
     let app = Router::new()
         .route("/api/goals/domains", axum::routing::get(goals_domains))
