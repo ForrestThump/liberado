@@ -80,38 +80,51 @@ pub async fn life_tomorrow_reminder(
     }
 }
 
+async fn shrink_with_provider(
+    provider: &dyn liberado_provider::Provider,
+    user_prompt: &str,
+) -> Option<String> {
+    let mut req = CompletionRequest::new(vec![
+        Message::system(SHRINK_SYSTEM_PROMPT),
+        Message::user(user_prompt),
+    ]);
+    req.max_tokens = Some(512);
+    req.temperature = Some(0.2);
+    provider
+        .complete(req)
+        .await
+        .ok()
+        .and_then(|resp| resp.content.as_deref().and_then(clean_single_step))
+}
+
 async fn compute_first_step(state: &AppState, text: &str, context: Option<&str>) -> ShrinkResponse {
     let user_prompt = match context.map(str::trim).filter(|c| !c.is_empty()) {
         Some(ctx) => format!("Item: {text}\nContext: {ctx}"),
         None => format!("Item: {text}"),
     };
-    if let Some(raw) =
-        super::voice::gemini_flash_complete(state, SHRINK_SYSTEM_PROMPT, &user_prompt, false, 160)
-            .await
-        && let Some(step) = clean_single_step(&raw)
+    if let Some(utility) = state.utility_provider.as_ref()
+        && let Some(step) = shrink_with_provider(utility.as_ref(), &user_prompt).await
     {
         return ShrinkResponse {
             first_step: step,
             estimated_minutes: 2,
-            source: "gemini".into(),
+            source: "utility".into(),
         };
     }
-    if let Some(provider) = state.provider.as_ref() {
-        let mut req = CompletionRequest::new(vec![
-            Message::system(SHRINK_SYSTEM_PROMPT),
-            Message::user(user_prompt),
-        ]);
-        req.max_tokens = Some(512);
-        req.temperature = Some(0.2);
-        if let Ok(resp) = provider.complete(req).await
-            && let Some(step) = resp.content.as_deref().and_then(clean_single_step)
-        {
-            return ShrinkResponse {
-                first_step: step,
-                estimated_minutes: 2,
-                source: "llm".into(),
-            };
-        }
+    let primary_is_distinct = match (state.utility_provider.as_ref(), state.provider.as_ref()) {
+        (Some(u), Some(p)) => !Arc::ptr_eq(u, p),
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    if primary_is_distinct
+        && let Some(provider) = state.provider.as_ref()
+        && let Some(step) = shrink_with_provider(provider.as_ref(), &user_prompt).await
+    {
+        return ShrinkResponse {
+            first_step: step,
+            estimated_minutes: 2,
+            source: "llm".into(),
+        };
     }
     ShrinkResponse {
         first_step: local_micro_step(text),
@@ -223,5 +236,32 @@ mod tests {
         let parsed2: ShrinkResponse = serde_json::from_slice(&bytes2).unwrap();
         assert_eq!(parsed2.source, "local");
         assert!(parsed2.first_step.contains("payment site"));
+
+        // When utility_provider is configured, shrink prefers it over primary.
+        let util = Arc::new(MockProvider::new("ultra-cheap-flash"));
+        util.push(CompletionResponse::text("Open the clinic contact card."));
+        let mut util_state = AppState::inert_for_test(Default::default());
+        util_state.utility_provider = Some(util);
+        let util_app = axum::Router::new()
+            .route("/api/life/shrink", axum::routing::post(life_shrink_task))
+            .with_state(Arc::new(util_state));
+        let resp3 = util_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/life/shrink")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"text":"Call dentist"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp3.status(), StatusCode::OK);
+        let bytes3 = axum::body::to_bytes(resp3.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let parsed3: ShrinkResponse = serde_json::from_slice(&bytes3).unwrap();
+        assert_eq!(parsed3.source, "utility");
+        assert_eq!(parsed3.first_step, "Open the clinic contact card.");
     }
 }

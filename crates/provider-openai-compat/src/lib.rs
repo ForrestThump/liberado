@@ -117,12 +117,20 @@ impl OpenAiCompatibleProvider {
             .as_deref()
             .or(self.reasoning_effort.as_deref());
         if let Some(effort) = effort {
-            // OpenAI-compatible reasoning control: `off` disables thinking; otherwise pass the
-            // effort level. OpenRouter and OpenAI both accept the `reasoning` object shape.
-            body["reasoning"] = match effort {
-                "off" | "none" | "disabled" => json!({ "enabled": false }),
-                other => json!({ "effort": other }),
-            };
+            if self.base_url.contains("generativelanguage.googleapis.com") {
+                // Google's OpenAI-compatible endpoint expects top-level `reasoning_effort`.
+                body["reasoning_effort"] = match effort {
+                    "off" | "none" | "disabled" => json!("none"),
+                    other => json!(other),
+                };
+            } else {
+                // OpenAI-compatible reasoning control: `off` disables thinking; otherwise pass the
+                // effort level. OpenRouter and OpenAI accept the `reasoning` object shape.
+                body["reasoning"] = match effort {
+                    "off" | "none" | "disabled" => json!({ "enabled": false }),
+                    other => json!({ "effort": other }),
+                };
+            }
         }
         // MiniMax hides thinking on `reasoning_content` only when asked. Effort is unchanged.
         crate::reasoning_channel::apply_reasoning_channel(body, &self.base_url);

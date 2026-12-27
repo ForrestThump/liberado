@@ -16,9 +16,10 @@ use liberado_common::{UserTimezone, UtcStamp, WriteProvenance};
 use liberado_life::{
     AppendDailyNoteRequest, CreateReminderRequest, CreateTaskRequest, LifeService,
 };
-use liberado_provider::{CompletionRequest, Message, SpendGuard};
+use liberado_provider::{CompletionRequest, Message, Provider, SpendGuard};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::auth::tokens::Principal;
 use crate::state::AppState;
@@ -76,6 +77,10 @@ pub struct BrainDumpRequest {
     /// duplicate note text back into the daily note.
     #[serde(default)]
     pub extract_only: bool,
+    /// When true, read today's full daily note on the server instead of relying on a client
+    /// excerpt. Implies `extract_only = true`.
+    #[serde(default)]
+    pub from_daily_note: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -84,6 +89,8 @@ pub struct BrainDumpResponse {
     pub tasks_created: Vec<String>,
     pub reminders_created: Vec<String>,
     pub notes_appended: Vec<String>,
+    #[serde(default)]
+    pub skipped_duplicates: usize,
     pub summary: String,
     #[serde(default)]
     pub source: String,
@@ -168,21 +175,14 @@ pub async fn voice_brain_dump(
         Ok(l) => l,
         Err(err) => return life_err_response(err),
     };
-    let transcript = match resolve_transcript(&state, &req).await {
+    let extract_only = req.extract_only || req.from_daily_note;
+    let transcript = match resolve_transcript(&state, life, &req).await {
         Ok(text) => text,
         Err(err) => return err.into_response(),
     };
     let prov = provenance_for_principal(principal.as_ref().map(|e| &e.0));
-    let (extracted, source) = extract_dump_items(&state, &transcript, req.extract_only).await;
-    let outcome = persist_dump(
-        life,
-        &extracted,
-        &transcript,
-        req.extract_only,
-        source,
-        &prov,
-    )
-    .await;
+    let (extracted, source) = extract_dump_items(&state, &transcript, extract_only).await;
+    let outcome = persist_dump(life, &extracted, &transcript, extract_only, source, &prov).await;
     (StatusCode::OK, Json(outcome)).into_response()
 }
 
@@ -207,8 +207,20 @@ fn gemini_api_key(state: &AppState) -> Option<String> {
 
 async fn resolve_transcript(
     state: &AppState,
+    life: &LifeService,
     req: &BrainDumpRequest,
 ) -> Result<String, VoiceError> {
+    if req.from_daily_note {
+        let note = life
+            .read_daily_note(None)
+            .await
+            .map_err(|e| VoiceError::Upstream(format!("could not read daily note: {e}")))?;
+        let content = note.content.trim();
+        if !note.exists || content.is_empty() {
+            return Err(VoiceError::BadRequest("today's daily note is empty".into()));
+        }
+        return Ok(content.to_string());
+    }
     if let Some(text) = req.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         return Ok(text.to_string());
     }
@@ -219,7 +231,7 @@ async fn resolve_transcript(
         .filter(|a| !a.is_empty())
     else {
         return Err(VoiceError::BadRequest(
-            "provide either text or audio_base64".into(),
+            "provide text, audio_base64, or from_daily_note".into(),
         ));
     };
     let mime = req.mime_type.as_deref().unwrap_or("audio/webm");
@@ -351,91 +363,11 @@ fn extract_gemini_text(body: &Value) -> Option<String> {
     }
 }
 
-pub(crate) async fn gemini_flash_complete(
-    state: &AppState,
-    system_prompt: &str,
+async fn run_extraction_provider(
+    provider: &dyn Provider,
+    label: &str,
     user_prompt: &str,
-    json_mode: bool,
-    max_output_tokens: u32,
-) -> Option<String> {
-    let api_key = gemini_api_key(state)?;
-    gemini_flash_generate_at(
-        GEMINI_AUDIO_ENDPOINT,
-        &api_key,
-        state.spend_guard.as_deref(),
-        system_prompt,
-        user_prompt,
-        json_mode,
-        max_output_tokens,
-    )
-    .await
-}
-
-fn build_gemini_text_payload(
-    system_prompt: &str,
-    user_prompt: &str,
-    json_mode: bool,
-    max_output_tokens: u32,
-) -> Value {
-    let mut gen_cfg = json!({
-        "temperature": 0.1,
-        "maxOutputTokens": max_output_tokens,
-        "thinkingConfig": { "thinkingBudget": 0 }
-    });
-    if json_mode {
-        gen_cfg["responseMimeType"] = json!("application/json");
-    }
-    json!({
-        "system_instruction": { "parts": [{ "text": system_prompt }] },
-        "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }],
-        "generationConfig": gen_cfg
-    })
-}
-
-async fn gemini_flash_generate_at(
-    endpoint: &str,
-    api_key: &str,
-    spend_guard: Option<&SpendGuard>,
-    system_prompt: &str,
-    user_prompt: &str,
-    json_mode: bool,
-    max_output_tokens: u32,
-) -> Option<String> {
-    if let Some(guard) = spend_guard
-        && let Err(blocked) = guard.check_allowed("gemini", GEMINI_AUDIO_MODEL)
-    {
-        tracing::warn!(reason = %blocked, "gemini fast helper blocked by spend cap");
-        return None;
-    }
-    let payload =
-        build_gemini_text_payload(system_prompt, user_prompt, json_mode, max_output_tokens);
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(TRANSCRIBE_TIMEOUT_SECS))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
-    let resp = client
-        .post(endpoint)
-        .header("x-goog-api-key", api_key)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| tracing::warn!(error = %e, "gemini fast helper request failed"))
-        .ok()?;
-    if !resp.status().is_success() {
-        tracing::warn!(status = %resp.status(), "gemini fast helper returned non-2xx");
-        return None;
-    }
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| tracing::warn!(error = %e, "gemini fast helper invalid JSON"))
-        .ok()?;
-    record_gemini_audio_spend(spend_guard, user_prompt.len(), &body);
-    extract_gemini_text(&body)
-}
-
-async fn extract_via_provider(state: &AppState, user_prompt: String) -> Option<ExtractedDump> {
-    let provider = state.provider.as_ref()?;
+) -> Option<ExtractedDump> {
     let mut req = CompletionRequest::new(vec![
         Message::system(BRAIN_DUMP_SYSTEM_PROMPT),
         Message::user(user_prompt),
@@ -445,13 +377,16 @@ async fn extract_via_provider(state: &AppState, user_prompt: String) -> Option<E
     let resp = match provider.complete(req).await {
         Ok(resp) => resp,
         Err(err) => {
-            tracing::warn!(error = %err, "provider brain-dump extraction failed");
+            tracing::warn!(role = label, error = %err, "brain-dump extraction failed");
             return None;
         }
     };
     let parsed = resp.content.as_deref().and_then(parse_extracted_dump);
     if parsed.is_none() {
-        tracing::warn!("provider brain-dump response did not parse into structured items");
+        tracing::warn!(
+            role = label,
+            "brain-dump response did not parse into structured items"
+        );
     }
     parsed
 }
@@ -471,16 +406,23 @@ async fn extract_dump_items(
     };
     let user_prompt = format!("{local_ctx}{mode_hint}\n\nBrain dump:\n{transcript}");
 
-    if let Some(raw) =
-        gemini_flash_complete(state, BRAIN_DUMP_SYSTEM_PROMPT, &user_prompt, true, 1024).await
+    if let Some(utility) = state.utility_provider.as_ref()
+        && let Some(parsed) =
+            run_extraction_provider(utility.as_ref(), "utility", &user_prompt).await
     {
-        if let Some(parsed) = parse_extracted_dump(&raw) {
-            return (parsed, "gemini");
-        }
-        tracing::warn!("gemini brain-dump response did not parse into structured items");
+        return (parsed, "utility");
     }
 
-    if let Some(parsed) = extract_via_provider(state, user_prompt).await {
+    let primary_is_distinct = match (state.utility_provider.as_ref(), state.provider.as_ref()) {
+        (Some(u), Some(p)) => !Arc::ptr_eq(u, p),
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    if primary_is_distinct
+        && let Some(primary) = state.provider.as_ref()
+        && let Some(parsed) =
+            run_extraction_provider(primary.as_ref(), "primary", &user_prompt).await
+    {
         return (parsed, "provider");
     }
 
@@ -536,8 +478,12 @@ fn looks_actionable(text: &str) -> bool {
 }
 
 fn fallback_dump(transcript: &str, extract_only: bool) -> ExtractedDump {
+    if extract_only {
+        // Never invent one giant task from an entire existing note when the model is offline.
+        return ExtractedDump::default();
+    }
     let clean = transcript.trim().to_string();
-    if extract_only || looks_actionable(&clean) || (clean.len() <= 160 && !clean.contains('\n')) {
+    if looks_actionable(&clean) || (clean.len() <= 160 && !clean.contains('\n')) {
         ExtractedDump {
             tasks: vec![ExtractedTask {
                 text: clean,
@@ -553,52 +499,90 @@ fn fallback_dump(transcript: &str, extract_only: bool) -> ExtractedDump {
     }
 }
 
+fn brain_dump_idempotency_key(kind: &str, text: &str, extra: Option<&str>) -> String {
+    let normalized: String = text
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut hasher = Sha256::new();
+    hasher.update(kind.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(normalized.as_bytes());
+    hasher.update(b"\0");
+    if let Some(e) = extra.map(str::trim).filter(|s| !s.is_empty()) {
+        hasher.update(e.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(19);
+    hex.push_str("bd-");
+    for byte in &digest[..8] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
 async fn persist_tasks(
     life: &LifeService,
     tasks: &[ExtractedTask],
     prov: &WriteProvenance,
-) -> Vec<String> {
+) -> (Vec<String>, usize) {
     let mut created = Vec::new();
+    let mut duplicates = 0usize;
     for task in tasks {
         let text = task.text.trim();
         if text.is_empty() {
             continue;
         }
+        let due_date = task.due_date.clone().filter(|d| !d.trim().is_empty());
+        let key = brain_dump_idempotency_key("task", text, due_date.as_deref());
         let req = CreateTaskRequest {
             text: text.to_string(),
-            due_date: task.due_date.clone().filter(|d| !d.trim().is_empty()),
+            due_date,
             scheduled_date: None,
             priority: None,
             note_path: None,
-            idempotency_key: None,
+            idempotency_key: Some(key),
         };
-        if life.create_task(&req, prov).await.is_ok() {
-            created.push(text.to_string());
+        if let Ok(resp) = life.create_task(&req, prov).await {
+            if resp.created {
+                created.push(text.to_string());
+            } else {
+                duplicates += 1;
+            }
         }
     }
-    created
+    (created, duplicates)
 }
 
-fn persist_reminders(life: &LifeService, reminders: &[ExtractedReminder]) -> Vec<String> {
+fn persist_reminders(life: &LifeService, reminders: &[ExtractedReminder]) -> (Vec<String>, usize) {
     let mut created = Vec::new();
+    let mut duplicates = 0usize;
     for rem in reminders {
         let title = rem.title.trim();
         if title.is_empty() {
             continue;
         }
+        let due_at = rem.due_at.trim();
+        let key = brain_dump_idempotency_key("reminder", title, Some(due_at));
         let req = CreateReminderRequest {
             title: title.to_string(),
             body: String::new(),
-            due_at: rem.due_at.trim().to_string(),
+            due_at: due_at.to_string(),
             channel: None,
             target: None,
-            idempotency_key: None,
+            idempotency_key: Some(key),
         };
-        if life.create_reminder(&req).is_ok() {
-            created.push(title.to_string());
+        if let Ok(resp) = life.create_reminder(&req) {
+            if resp.created {
+                created.push(title.to_string());
+            } else {
+                duplicates += 1;
+            }
         }
     }
-    created
+    (created, duplicates)
 }
 
 async fn persist_notes(
@@ -633,8 +617,9 @@ async fn persist_dump(
     source: &str,
     prov: &WriteProvenance,
 ) -> BrainDumpResponse {
-    let tasks_created = persist_tasks(life, &extracted.tasks, prov).await;
-    let reminders_created = persist_reminders(life, &extracted.reminders);
+    let (tasks_created, task_dups) = persist_tasks(life, &extracted.tasks, prov).await;
+    let (reminders_created, rem_dups) = persist_reminders(life, &extracted.reminders);
+    let skipped_duplicates = task_dups + rem_dups;
     let mut notes_appended = if extract_only {
         Vec::new()
     } else {
@@ -646,6 +631,7 @@ async fn persist_dump(
         && tasks_created.is_empty()
         && reminders_created.is_empty()
         && notes_appended.is_empty()
+        && skipped_duplicates == 0
     {
         notes_appended = persist_notes(life, &[transcript.to_string()], prov).await;
     }
@@ -654,6 +640,7 @@ async fn persist_dump(
         tasks_created.len(),
         reminders_created.len(),
         notes_appended.len(),
+        skipped_duplicates,
         extract_only,
         source,
     );
@@ -662,6 +649,7 @@ async fn persist_dump(
         tasks_created,
         reminders_created,
         notes_appended,
+        skipped_duplicates,
         summary,
         source: source.to_string(),
     }
@@ -671,6 +659,7 @@ fn format_dump_summary(
     tasks: usize,
     reminders: usize,
     notes: usize,
+    skipped_duplicates: usize,
     extract_only: bool,
     source: &str,
 ) -> String {
@@ -698,16 +687,26 @@ fn format_dump_summary(
         ));
     }
     if parts.is_empty() {
-        return if extract_only {
-            "No actionable tasks found in note.".into()
-        } else {
-            "Nothing saved.".into()
-        };
+        return empty_dump_summary(skipped_duplicates, extract_only, source);
     }
     if source == "fallback" {
         format!("Saved {} (offline fallback).", parts.join(", "))
     } else {
         format!("Saved {}.", parts.join(", "))
+    }
+}
+
+fn empty_dump_summary(skipped_duplicates: usize, extract_only: bool, source: &str) -> String {
+    if skipped_duplicates > 0 {
+        return "All extracted items already exist.".into();
+    }
+    if extract_only && source == "fallback" {
+        return "Could not extract tasks right now (model unavailable).".into();
+    }
+    if extract_only {
+        "No actionable tasks found in note.".into()
+    } else {
+        "Nothing saved.".into()
     }
 }
 
@@ -888,61 +887,57 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gemini_flash_helper_uses_json_mode_meters_spend_and_respects_cap() {
-        let payload = build_gemini_text_payload("sys", "user", true, 512);
-        assert_eq!(
-            payload["generationConfig"]["responseMimeType"],
-            "application/json"
-        );
-        assert_eq!(
-            payload["generationConfig"]["thinkingConfig"]["thinkingBudget"],
-            0
-        );
+    async fn utility_provider_is_preferred_over_primary_for_brain_dump() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let outbox = Arc::new(Outbox::open(&dir.path().join("liberado.db")).unwrap());
+        let vault = Vault::open("test", &vault_dir).await.unwrap();
+        let life = Arc::new(LifeService::new(
+            vault,
+            Some(outbox),
+            LifeConfig::default(),
+            "UTC",
+        ));
 
-        let guard = SpendGuard::new_utc(
-            vec![SpendBucketRule {
-                bucket: "gemini".into(),
-                monthly_limit_usd: 0.01,
-                reset_day: 25,
-                safety_multiplier: 1.0,
-            }],
-            PricingCatalog::default(),
-            None,
-        );
-        let endpoint = spawn_mock_gemini_audio(json!({
-            "candidates": [{ "content": { "parts": [{ "text": "{\"tasks\":[{\"text\":\"Buy oil filter\",\"due_date\":null}],\"reminders\":[],\"notes\":[]}" }] } }],
-            "usageMetadata": { "promptTokenCount": 40_000, "candidatesTokenCount": 100 }
-        }))
-        .await;
+        let utility = Arc::new(MockProvider::new("ultra-cheap-flash"));
+        utility.push(CompletionResponse::text(
+            r#"{"tasks":[{"text":"Buy oil filter","due_date":null}],"reminders":[],"notes":[]}"#,
+        ));
+        let primary = Arc::new(MockProvider::new("expensive-primary"));
+        primary.push(CompletionResponse::text(
+            r#"{"tasks":[{"text":"Should not be used","due_date":null}],"reminders":[],"notes":[]}"#,
+        ));
 
-        let raw = gemini_flash_generate_at(
-            &endpoint,
-            "test-key",
-            Some(&guard),
-            BRAIN_DUMP_SYSTEM_PROMPT,
-            "I need to buy oil filter",
-            true,
-            1024,
-        )
-        .await
-        .expect("first gemini extraction succeeds");
-        let parsed = parse_extracted_dump(&raw).expect("valid JSON");
-        assert_eq!(parsed.tasks.len(), 1);
-        assert_eq!(parsed.tasks[0].text, "Buy oil filter");
-        assert!(guard.statuses()[0].blocked);
+        let mut state = AppState::inert_for_test(Default::default());
+        state.life = Some(Arc::clone(&life));
+        state.utility_provider = Some(utility);
+        state.provider = Some(primary);
+        let app = axum::Router::new()
+            .route(
+                "/api/voice/brain-dump",
+                axum::routing::post(voice_brain_dump),
+            )
+            .with_state(Arc::new(state));
 
-        // Once cap is reached, fast helper returns None without hitting upstream.
-        let blocked = gemini_flash_generate_at(
-            &endpoint,
-            "test-key",
-            Some(&guard),
-            BRAIN_DUMP_SYSTEM_PROMPT,
-            "another dump",
-            true,
-            1024,
-        )
-        .await;
-        assert!(blocked.is_none());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/voice/brain-dump")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"text":"I need to buy oil filter"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let parsed: BrainDumpResponse = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed.source, "utility");
+        assert_eq!(parsed.tasks_created, vec!["Buy oil filter"]);
     }
 
     #[test]
@@ -964,14 +959,33 @@ mod tests {
         let note_dump = fallback_dump(long_reflection, false);
         assert!(note_dump.tasks.is_empty());
         assert_eq!(note_dump.notes.len(), 1);
+
+        // Under extract_only, offline fallback never invents a mega-task from an existing note.
+        let offline_extract = fallback_dump(long_actionable, true);
+        assert!(offline_extract.tasks.is_empty());
+        assert!(offline_extract.notes.is_empty());
     }
 
     #[tokio::test]
-    async fn brain_dump_extract_only_creates_tasks_without_duplicating_note() {
+    async fn brain_dump_from_daily_note_is_idempotent_and_reads_full_note() {
+        use base64::Engine as _;
+        use liberado_outbox::NewSubscription;
+
         let dir = tempfile::tempdir().unwrap();
         let vault_dir = dir.path().join("vault");
         std::fs::create_dir_all(&vault_dir).unwrap();
         let outbox = Arc::new(Outbox::open(&dir.path().join("liberado.db")).unwrap());
+        outbox
+            .upsert_subscription(
+                &NewSubscription {
+                    endpoint: "https://push.example.test/sub/1".into(),
+                    p256dh: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([4u8; 65]),
+                    auth: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 16]),
+                    label: "test-phone".into(),
+                },
+                UtcStamp::now(),
+            )
+            .unwrap();
         let vault = Vault::open("test", &vault_dir).await.unwrap();
         let life = Arc::new(LifeService::new(
             vault,
@@ -979,11 +993,23 @@ mod tests {
             LifeConfig::default(),
             "UTC",
         ));
+        let prov = provenance_for_principal(None);
+        life.append_daily_note(
+            &AppendDailyNoteRequest {
+                text: "- I need to buy oil and filter for my 2009 Camry, remind me at 3pm".into(),
+                date: None,
+                heading: None,
+                idempotency_key: None,
+            },
+            &prov,
+        )
+        .await
+        .unwrap();
 
         let mock = Arc::new(MockProvider::new("mock-fast"));
-        mock.push(CompletionResponse::text(
-            r#"{"tasks":[{"text":"Verify 2009 Camry oil & filter spec","due_date":null},{"text":"Buy motor oil and filter","due_date":null}],"reminders":[],"notes":["Prefers Walmart if cheapest"]}"#,
-        ));
+        let model_reply = r#"{"tasks":[{"text":"Verify 2009 Camry oil & filter spec","due_date":null},{"text":"Buy motor oil and filter","due_date":null}],"reminders":[{"title":"Check Camry oil filter at store","due_at":"2026-12-28T15:00:00Z"}],"notes":["Prefers Walmart if cheapest"]}"#;
+        mock.push(CompletionResponse::text(model_reply));
+        mock.push(CompletionResponse::text(model_reply));
 
         let mut state = AppState::inert_for_test(Default::default());
         state.life = Some(Arc::clone(&life));
@@ -995,38 +1021,67 @@ mod tests {
             )
             .with_state(Arc::new(state));
 
-        let resp = app
+        // First extraction reads full daily note and creates 2 tasks + 1 reminder without duplicating note.
+        let resp1 = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/api/voice/brain-dump")
                     .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"text":"I need to buy oil and filter for my 2009 Camry","extract_only":true}"#,
-                    ))
+                    .body(Body::from(r#"{"from_daily_note":true}"#))
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+        assert_eq!(resp1.status(), StatusCode::OK);
+        let bytes1 = axum::body::to_bytes(resp1.into_body(), 1024 * 64)
             .await
             .unwrap();
-        let parsed: BrainDumpResponse = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(parsed.tasks_created.len(), 2);
-        assert!(parsed.notes_appended.is_empty());
-        assert_eq!(parsed.summary, "Saved 2 tasks.");
+        let parsed1: BrainDumpResponse = serde_json::from_slice(&bytes1).unwrap();
+        assert!(parsed1.transcript.contains("2009 Camry"));
+        assert_eq!(parsed1.tasks_created.len(), 2);
+        assert_eq!(parsed1.reminders_created.len(), 1);
+        assert_eq!(parsed1.skipped_duplicates, 0);
+        assert!(parsed1.notes_appended.is_empty());
+        assert_eq!(parsed1.summary, "Saved 2 tasks, 1 reminder.");
+
+        // Second extraction on the same note creates zero duplicates.
+        let resp2 = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/voice/brain-dump")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"from_daily_note":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp2.status(), StatusCode::OK);
+        let bytes2 = axum::body::to_bytes(resp2.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let parsed2: BrainDumpResponse = serde_json::from_slice(&bytes2).unwrap();
+        assert!(parsed2.tasks_created.is_empty());
+        assert!(parsed2.reminders_created.is_empty());
+        assert_eq!(parsed2.skipped_duplicates, 3);
+        assert_eq!(parsed2.summary, "All extracted items already exist.");
 
         assert_eq!(
-            format_dump_summary(0, 0, 0, true, "provider"),
+            format_dump_summary(0, 0, 0, 0, true, "fallback"),
+            "Could not extract tasks right now (model unavailable)."
+        );
+        assert_eq!(
+            format_dump_summary(0, 0, 0, 0, true, "provider"),
             "No actionable tasks found in note."
         );
         assert_eq!(
-            format_dump_summary(0, 0, 0, false, "provider"),
+            format_dump_summary(0, 0, 0, 0, false, "provider"),
             "Nothing saved."
         );
         assert_eq!(
-            format_dump_summary(1, 2, 1, false, "fallback"),
+            format_dump_summary(1, 2, 1, 0, false, "fallback"),
             "Saved 1 task, 2 reminders, 1 note (offline fallback)."
         );
     }

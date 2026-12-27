@@ -78,6 +78,9 @@ pub struct AppState {
     /// Shared inference backend — used by `GET /api/models` to call `Provider::list_models`.
     /// `None` when no provider is configured.
     pub provider: Option<Arc<dyn Provider>>,
+    /// Dedicated low-cost structured helper provider (`[roles.utility]`) for brain-dump extraction
+    /// and micro-step breakdown. Shares `provider` when `[roles.utility]` is unset.
+    pub utility_provider: Option<Arc<dyn Provider>>,
     /// Resolved external webhook hooks (`crates/server/src/hooks.rs`), keyed by name — only
     /// enabled hooks whose secret was actually resolvable from the environment. Empty when
     /// `topology.hooks` is empty (the endpoint 404s every request in that case, same as today
@@ -262,6 +265,7 @@ impl AppState {
             surfaces: crate::surfaces::LiveSurfaces::memory(config),
             model_name: None,
             provider: None,
+            utility_provider: None,
             hooks: HashMap::new(),
             hook_tx,
             hook_idempotency: IdempotencyCache::default(),

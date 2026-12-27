@@ -63,6 +63,31 @@ fn with_overrides_reasoning_only_clears_a_prior_reasoning_field() {
 }
 
 #[test]
+fn gemini_openai_compat_maps_reasoning_to_top_level_reasoning_effort() {
+    let req = liberado_provider::CompletionRequest::new(vec![]);
+    let gemini_off = OpenAiCompatibleProvider::new(
+        "k",
+        "gemini-2.5-flash",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    )
+    .with_reasoning_effort(Some("off".into()));
+    let mut body_off = serde_json::json!({});
+    gemini_off.apply_role_tuning(&mut body_off, &req);
+    assert_eq!(body_off["reasoning_effort"], serde_json::json!("none"));
+    assert!(body_off.get("reasoning").is_none());
+
+    let gemini_low = OpenAiCompatibleProvider::new(
+        "k",
+        "gemini-2.5-flash",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    )
+    .with_reasoning_effort(Some("low".into()));
+    let mut body_low = serde_json::json!({});
+    gemini_low.apply_role_tuning(&mut body_low, &req);
+    assert_eq!(body_low["reasoning_effort"], serde_json::json!("low"));
+}
+
+#[test]
 fn with_overrides_ignores_a_whitespace_model() {
     // `Provider::set_model` already trims and refuses empty/whitespace — assert the helper
     // inherits that behaviour rather than bypassing it with a direct field write.

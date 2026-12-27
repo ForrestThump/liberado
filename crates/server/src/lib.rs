@@ -321,6 +321,7 @@ async fn assemble_daemon(
         surfaces,
         model_name,
         provider: provider.clone(),
+        utility_provider: providers.utility.clone(),
         hooks: resolved_hooks,
         hook_tx,
         hook_idempotency: Default::default(),

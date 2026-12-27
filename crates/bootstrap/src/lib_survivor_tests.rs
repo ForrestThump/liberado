@@ -211,6 +211,23 @@ fn a_model_only_override_reaches_that_roles_provider() {
         "face-x",
         "a single-field override must still route the role off the shared base provider"
     );
+    let utility = providers.utility.expect("utility shares base when unset");
+    assert_eq!(utility.model(), "model-alpha");
+
+    config.topology.roles.insert(
+        ModelRole::Utility,
+        RoleOverride {
+            provider: None,
+            model: Some("ultra-cheap-flash".to_string()),
+            temperature: None,
+            reasoning: None,
+        },
+    );
+    let with_utility = role_providers(&config);
+    assert_eq!(
+        with_utility.utility.expect("utility override").model(),
+        "ultra-cheap-flash"
+    );
 }
 
 #[test]
