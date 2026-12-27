@@ -26,9 +26,9 @@ use crate::state::AppState;
 
 use super::life::{life_err_response, provenance_for_principal, require_life};
 
-const GEMINI_AUDIO_MODEL: &str = "gemini-2.5-flash";
+const GEMINI_AUDIO_MODEL: &str = "gemini-3.5-flash-lite";
 const GEMINI_AUDIO_ENDPOINT: &str =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
 const MAX_AUDIO_BASE64_BYTES: usize = 12 * 1024 * 1024;
 const TRANSCRIBE_TIMEOUT_SECS: u64 = 30;
 
@@ -103,7 +103,22 @@ struct ExtractedDump {
     #[serde(default)]
     reminders: Vec<ExtractedReminder>,
     #[serde(default)]
-    notes: Vec<String>,
+    notes: Vec<ExtractedNote>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ExtractedNote {
+    Plain(String),
+    Object { text: String },
+}
+
+impl ExtractedNote {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Plain(s) | Self::Object { text: s } => s.as_str(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -493,7 +508,7 @@ fn fallback_dump(transcript: &str, extract_only: bool) -> ExtractedDump {
         }
     } else {
         ExtractedDump {
-            notes: vec![clean],
+            notes: vec![ExtractedNote::Plain(clean)],
             ..Default::default()
         }
     }
@@ -587,12 +602,12 @@ fn persist_reminders(life: &LifeService, reminders: &[ExtractedReminder]) -> (Ve
 
 async fn persist_notes(
     life: &LifeService,
-    notes: &[String],
+    notes: &[ExtractedNote],
     prov: &WriteProvenance,
 ) -> Vec<String> {
     let mut appended = Vec::new();
     for note in notes {
-        let line = note.trim();
+        let line = note.as_str().trim();
         if line.is_empty() {
             continue;
         }
@@ -633,7 +648,8 @@ async fn persist_dump(
         && notes_appended.is_empty()
         && skipped_duplicates == 0
     {
-        notes_appended = persist_notes(life, &[transcript.to_string()], prov).await;
+        notes_appended =
+            persist_notes(life, &[ExtractedNote::Plain(transcript.to_string())], prov).await;
     }
 
     let summary = format_dump_summary(
@@ -942,10 +958,13 @@ mod tests {
 
     #[test]
     fn parse_and_fallback_handle_prose_wrapped_json_and_actionable_dumps() {
-        let wrapped = "Sure! Here are your items:\n{\"tasks\":[{\"text\":\"Verify 2009 Camry oil weight\",\"due_date\":null}],\"reminders\":[],\"notes\":[]}\nDone.";
+        let wrapped = "Sure! Here are your items:\n{\"tasks\":[{\"text\":\"Verify 2009 Camry oil weight\",\"due_date\":null}],\"reminders\":[],\"notes\":[{\"text\":\"Prefers Walmart\"},\"Plain note\"]}\nDone.";
         let parsed = parse_extracted_dump(wrapped).expect("extracts JSON from prose");
         assert_eq!(parsed.tasks.len(), 1);
         assert_eq!(parsed.tasks[0].text, "Verify 2009 Camry oil weight");
+        assert_eq!(parsed.notes.len(), 2);
+        assert_eq!(parsed.notes[0].as_str(), "Prefers Walmart");
+        assert_eq!(parsed.notes[1].as_str(), "Plain note");
         assert!(parse_extracted_dump("{\"tasks\":[],\"reminders\":[],\"notes\":[]}").is_none());
 
         let long_actionable = "I need to buy a filter and motor oil for my 2009 Toyota Camry 4 cylinder. I think I need 0W-20, but not sure. And not sure on the filter model. I want to buy them from Walmart though, unless somewhere else has it cheaper.";
