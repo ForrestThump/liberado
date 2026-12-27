@@ -297,6 +297,28 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::post(api::life_snooze_reminder),
         )
         .route(
+            "/api/life/reminders/{id}/complete",
+            axum::routing::post(api::life_complete_reminder),
+        )
+        .route(
+            "/api/life/reminders/{id}/tomorrow",
+            axum::routing::post(api::life_tomorrow_reminder),
+        )
+        .route(
+            "/api/life/shrink",
+            axum::routing::post(api::life_shrink_task),
+        )
+        .route(
+            "/api/voice/transcribe",
+            axum::routing::post(api::voice_transcribe)
+                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+        )
+        .route(
+            "/api/voice/brain-dump",
+            axum::routing::post(api::voice_brain_dump)
+                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+        )
+        .route(
             "/api/life/habits",
             axum::routing::get(api::life_list_habits),
         )

@@ -203,6 +203,16 @@ await (async function doneAndSnoozeSucceedWithoutOpeningAWindow() {
   assert.deepEqual(snooze.opened, []);
   assert.equal(snooze.shown[0].title, "Snoozed until 3:15 PM");
   assert.equal(snooze.shown[0].options.actions, undefined);
+
+  const tomorrow = harness(okJson("Snoozed until tomorrow 9:00 AM"));
+  await runEvent(tomorrow.listeners.notificationclick, clickEvent(taskPayload(), "tomorrow"));
+  assert.deepEqual(tomorrow.calls[0].body, {
+    id: 7,
+    token: "tok-7",
+    action: "tomorrow",
+  });
+  assert.deepEqual(tomorrow.opened, []);
+  assert.equal(tomorrow.shown[0].title, "Snoozed until tomorrow 9:00 AM");
 })();
 
 await (async function actionFailureOpensTheDetailUrl() {

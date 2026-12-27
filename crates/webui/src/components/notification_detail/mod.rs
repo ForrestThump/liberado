@@ -16,6 +16,7 @@ use self::model::OutboxDetail;
 pub fn NotificationDetailPage(api_base: String, outbox_id: i64, route: Signal<Route>) -> Element {
     let mut detail = use_signal(|| None::<OutboxDetail>);
     let mut error = use_signal(|| None::<String>);
+    let mut micro_step = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
     let base = api_base.clone();
 
@@ -73,6 +74,8 @@ pub fn NotificationDetailPage(api_base: String, outbox_id: i64, route: Signal<Ro
     let api_for_complete = api_base.clone();
     let api_for_snooze_15 = api_base.clone();
     let api_for_snooze_60 = api_base.clone();
+    let api_for_tomorrow = api_base.clone();
+    let api_for_shrink = api_base.clone();
 
     rsx! {
         div { class: "grok-page notification-detail",
@@ -102,6 +105,9 @@ pub fn NotificationDetailPage(api_base: String, outbox_id: i64, route: Signal<Ro
                         }
                         if let Some(path) = source_path {
                             p { class: "notification-detail-source", "Source: {path}" }
+                        }
+                        if let Some(step) = micro_step() {
+                            p { class: "notification-detail-micro-step", "First 2-min step: {step}" }
                         }
                         if let Some(actions) = actions {
                             div { class: "notification-detail-actions",
@@ -170,6 +176,52 @@ pub fn NotificationDetailPage(api_base: String, outbox_id: i64, route: Signal<Ro
                                                 });
                                             },
                                             "Snooze 1h"
+                                        }
+                                        button {
+                                            class: "lib-btn",
+                                            r#type: "button",
+                                            disabled: busy(),
+                                            onclick: move |_| {
+                                                let base = api_for_tomorrow.clone();
+                                                spawn(async move {
+                                                    busy.set(true);
+                                                    if let Err(err) = snooze_tomorrow(&base, outbox_id).await {
+                                                        error.set(Some(err));
+                                                    } else if let Ok(row) = fetch_detail(&base, outbox_id).await {
+                                                        detail.set(Some(row));
+                                                        error.set(None);
+                                                    }
+                                                    busy.set(false);
+                                                });
+                                            },
+                                            "Tomorrow"
+                                        }
+                                        button {
+                                            class: "lib-btn",
+                                            r#type: "button",
+                                            disabled: busy(),
+                                            onclick: {
+                                                let base = api_for_shrink.clone();
+                                                let title = row.title.clone();
+                                                let body = row.body.clone();
+                                                move |_| {
+                                                    let base = base.clone();
+                                                    let title = title.clone();
+                                                    let body = body.clone();
+                                                    spawn(async move {
+                                                        busy.set(true);
+                                                        match shrink_step(&base, &title, &body).await {
+                                                            Ok(step) => {
+                                                                micro_step.set(Some(step));
+                                                                error.set(None);
+                                                            }
+                                                            Err(err) => error.set(Some(err)),
+                                                        }
+                                                        busy.set(false);
+                                                    });
+                                                }
+                                            },
+                                            "Shrink it"
                                         }
                                     }
                                 }
@@ -279,6 +331,53 @@ async fn snooze(base: &str, id: i64, minutes: i64) -> Result<(), String> {
             .unwrap_or_else(|| format!("HTTP {status}"));
         Err(message)
     }
+}
+
+async fn snooze_tomorrow(base: &str, id: i64) -> Result<(), String> {
+    let url = format!("{base}/api/life/reminders/{id}/tomorrow");
+    let response = http::post_empty(&url)
+        .await
+        .map_err(|e| format!("Failed to reach daemon: {e}"))?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        let status = response.status();
+        let message = response
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("error")
+                    .and_then(|err| err.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        Err(message)
+    }
+}
+
+async fn shrink_step(base: &str, text: &str, context: &str) -> Result<String, String> {
+    let url = format!("{base}/api/life/shrink");
+    let body = serde_json::json!({ "text": text, "context": context });
+    let response = http::post_json(&url, &body)
+        .await
+        .map_err(|e| format!("Failed to reach daemon: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Could not shrink step (HTTP {})",
+            response.status()
+        ));
+    }
+    let parsed = response
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Bad shrink response: {e}"))?;
+    parsed
+        .get("first_step")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "Missing first_step in response".to_string())
 }
 
 #[cfg(target_arch = "wasm32")]

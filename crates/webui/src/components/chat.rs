@@ -251,6 +251,9 @@ pub fn Chat(
     let mut approvals = use_signal(Vec::<chat_client_contract::ApprovalCard>::new);
     let mut input = use_signal(String::new);
     let mut sending = use_signal(|| false);
+    let mut voice_recording = use_signal(|| false);
+    let mut voice_busy = use_signal(|| false);
+    let mut voice_status = use_signal(|| None::<String>);
     // `mut` is required by the wasm-only slash-command block below, which reassigns this. On a
     // native build those call sites are cfg'd out and the binding only looks immutable.
     #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
@@ -266,6 +269,7 @@ pub fn Chat(
     let base_for_slash = api_base.clone();
     let base_for_models = api_base.clone();
     let base_for_profiles = api_base.clone();
+    let base_for_voice = api_base.clone();
     // Cloned before `stop_stream`. That closure is `move` and, on wasm, takes `api_base`.
     let base_for_cards = api_base.clone();
 
@@ -910,6 +914,9 @@ pub fn Chat(
                             },
                         }
                     }
+                    if let Some(note) = voice_status() {
+                        div { class: "chat-voice-status", "{note}" }
+                    }
                     // Action row under the text box. Attach, model, mic, voice, and send
                     // share this row so the textarea spans the pill.
                     div {
@@ -931,17 +938,85 @@ pub fn Chat(
                         }
                         div { class: "toolbar-spacer" }
                         button {
-                            class: "toolbar-icon-btn",
+                            class: if voice_recording() { "toolbar-icon-btn recording" } else { "toolbar-icon-btn" },
                             r#type: "button",
-                            title: "Voice mode",
-                            "aria-label": "Voice mode",
+                            disabled: voice_busy(),
+                            title: if voice_recording() { "Stop recording" } else { "Voice mode" },
+                            "aria-label": if voice_recording() { "Stop recording" } else { "Voice mode" },
+                            onclick: move |_| {
+                                if voice_busy() {
+                                    return;
+                                }
+                                let base = base_for_voice.clone();
+                                #[cfg(target_arch = "wasm32")]
+                                wasm_bindgen_futures::spawn_local(async move {
+                                    if voice_recording() {
+                                        voice_recording.set(false);
+                                        voice_busy.set(true);
+                                        voice_status.set(Some("Transcribing…".into()));
+                                        match crate::voice::stop_recording().await {
+                                            Ok(audio) => match crate::voice::transcribe_audio(&base, &audio).await {
+                                                Ok(spoken) => {
+                                                    let merged = crate::voice::append_spoken_text(&input(), &spoken);
+                                                    input.set(merged);
+                                                    chat_input::resize_input_to_content();
+                                                    chat_input::focus_chat_input();
+                                                    voice_status.set(None);
+                                                }
+                                                Err(e) => voice_status.set(Some(e)),
+                                            },
+                                            Err(e) => voice_status.set(Some(e)),
+                                        }
+                                        voice_busy.set(false);
+                                        return;
+                                    }
+                                    match crate::voice::start_recording().await {
+                                        Ok(()) => {
+                                            voice_recording.set(true);
+                                            voice_status.set(Some("Recording… tap mic again to transcribe.".into()));
+                                        }
+                                        Err(e) => voice_status.set(Some(e)),
+                                    }
+                                });
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    let _ = (base, &mut voice_recording, &mut voice_busy, &mut voice_status);
+                                }
+                            },
                             crate::icons::IconMic {}
                         }
                         button {
                             class: "toolbar-icon-btn",
                             r#type: "button",
+                            disabled: voice_busy() || voice_recording(),
                             title: "Dictation",
                             "aria-label": "Dictation",
+                            onclick: move |_| {
+                                if voice_busy() || voice_recording() {
+                                    return;
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                wasm_bindgen_futures::spawn_local(async move {
+                                    voice_busy.set(true);
+                                    voice_status.set(Some("Listening…".into()));
+                                    match crate::voice::dictate_once().await {
+                                        Ok(spoken) if !spoken.trim().is_empty() => {
+                                            let merged = crate::voice::append_spoken_text(&input(), &spoken);
+                                            input.set(merged);
+                                            chat_input::resize_input_to_content();
+                                            chat_input::focus_chat_input();
+                                            voice_status.set(None);
+                                        }
+                                        Ok(_) => voice_status.set(Some("No speech captured.".into())),
+                                        Err(e) => voice_status.set(Some(e)),
+                                    }
+                                    voice_busy.set(false);
+                                });
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    let _ = (&mut voice_busy, &mut voice_status);
+                                }
+                            },
                             crate::icons::IconVoice {}
                         }
                         if sending() {

@@ -18,6 +18,7 @@ mod pwa;
 mod shell;
 mod signal_alive;
 mod theme;
+mod voice;
 mod webauthn;
 
 use components::chat::Chat;

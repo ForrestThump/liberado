@@ -126,4 +126,20 @@ them. Once spend reaches `monthly_limit_usd`, outbound LLM calls fail fast befor
 endpoint, `gemini_decisions` falls back cleanly to local keyword surfacing, and `free-router` skips
 `gemini/*` candidates. Live cycle status is exposed at `GET /api/spend`.
 
+## Reminder quiet hours (`[reminders]`)
+
+Optional `quiet_start` and `quiet_end` fields (`HH:MM` 24-hour clock in `[topology].timezone`)
+in `tuning.toml` pause outbox reminder delivery during quiet hours without dropping queued rows:
+
+```toml
+[reminders]
+quiet_start = "22:00"
+quiet_end = "07:00"
+```
+
+Both fields must be set together and differ. Standalone reminders, habit reminders, and vault task
+reminders carry actionable Web Push tray buttons (`done`, `snooze`, `tomorrow`), and the WebUI
+exposes `POST /api/life/shrink`, `POST /api/voice/transcribe` (metered under the `"gemini"` spend
+bucket), and `POST /api/voice/brain-dump`.
+
 

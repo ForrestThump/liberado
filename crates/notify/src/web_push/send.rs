@@ -22,6 +22,10 @@ pub const DEFAULT_SNOOZE_MINUTES: i64 = 15;
 /// `kind` value for a vault task. Matches `liberado_outbox::TASK_DUE`.
 /// This crate does not depend on the outbox crate in production.
 const TASK_DUE_KIND: &str = "task_due";
+/// `kind` value for a standalone reminder. Matches `liberado_outbox::REMINDER`.
+const REMINDER_KIND: &str = "reminder";
+/// `kind` value for a habit reminder. Matches `liberado_outbox::HABIT`.
+const HABIT_KIND: &str = "habit";
 
 /// `source.type` for a note task. Matches `OutboxSource::VaultNote`.
 const VAULT_NOTE_SOURCE: &str = "vault_note";
@@ -145,10 +149,10 @@ fn attach_tray_actions(value: &mut serde_json::Value, input: &ReminderPushInput)
     value["snooze_minutes"] = serde_json::json!(DEFAULT_SNOOZE_MINUTES);
 }
 
-/// Done and Snooze belong on a single vault task. Digests, tests, events, and
-/// approvals omit the field so older workers and non-task pushes stay unchanged.
+/// Done and Snooze belong on a single actionable reminder (vault task, standalone reminder,
+/// or habit reminder). Digests, tests, events, and errors omit the field.
 fn tray_actions(input: &ReminderPushInput) -> Option<Vec<PayloadAction>> {
-    if !completable_vault_task(input) {
+    if !supports_tray_actions(input) {
         return None;
     }
     Some(vec![
@@ -163,10 +167,14 @@ fn tray_actions(input: &ReminderPushInput) -> Option<Vec<PayloadAction>> {
     ])
 }
 
-fn completable_vault_task(input: &ReminderPushInput) -> bool {
-    input.kind == TASK_DUE_KIND
-        && input.rows.len() == 1
-        && source_type(input) == Some(VAULT_NOTE_SOURCE)
+fn supports_tray_actions(input: &ReminderPushInput) -> bool {
+    if input.rows.len() != 1 {
+        return false;
+    }
+    if input.kind == TASK_DUE_KIND {
+        return source_type(input) == Some(VAULT_NOTE_SOURCE);
+    }
+    matches!(input.kind.as_str(), REMINDER_KIND | HABIT_KIND)
 }
 
 fn source_type(input: &ReminderPushInput) -> Option<&str> {
@@ -556,11 +564,16 @@ mod tests {
             format!("Snooze {DEFAULT_SNOOZE_MINUTES}m")
         );
 
+        // Standalone reminders and habit reminders also carry Done / Snooze tray actions.
+        for actionable_kind in [REMINDER, HABIT] {
+            let payload = parse_payload(&reminder_payload(&sample_input(actionable_kind)));
+            assert_eq!(payload["actions"][0]["action"], "done");
+            assert_eq!(payload["actions"][1]["action"], "snooze");
+        }
+
         let without_actions = [
             sample_input(EVENT_START),
-            sample_input(HABIT),
             sample_input(TEST),
-            sample_input(REMINDER),
             sample_input(TASK_DUE),
             ReminderPushInput {
                 rows: vec![(1, "a".into()), (2, "b".into())],

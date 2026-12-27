@@ -1,4 +1,4 @@
-//! ADHD-first "Today" focus view: quick capture, Now & Next 3 tasks, one-tap habits,
+//! Daily "Today" focus view: quick capture, Now & Next 3 tasks, one-tap habits,
 //! reminders snooze, and "Where was I?" context recovery.
 
 use dioxus::prelude::*;
@@ -22,6 +22,8 @@ pub fn Today(
     let mut refresh = use_signal(|| 0u64);
     let mut capture_text = use_signal(String::new);
     let mut status_msg = use_signal(|| None::<String>);
+    let mut voice_recording = use_signal(|| false);
+    let mut voice_busy = use_signal(|| false);
     let show_all_tasks = use_signal(|| false);
 
     let data = use_resource({
@@ -85,6 +87,130 @@ pub fn Today(
         }
     };
 
+    let brain_dump = {
+        let base = api_base.clone();
+        move |_| {
+            let text = capture_text().trim().to_string();
+            if text.is_empty() || voice_busy() {
+                return;
+            }
+            let base = base.clone();
+            #[cfg(target_arch = "wasm32")]
+            wasm_bindgen_futures::spawn_local(async move {
+                voice_busy.set(true);
+                status_msg.set(Some("Sorting brain dump…".into()));
+                match crate::voice::brain_dump_text(&base, &text).await {
+                    Ok(res) => {
+                        capture_text.set(String::new());
+                        status_msg.set(Some(res.summary));
+                        refresh += 1;
+                    }
+                    Err(e) => status_msg.set(Some(e)),
+                }
+                voice_busy.set(false);
+            });
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (
+                    base,
+                    text,
+                    &mut capture_text,
+                    &mut status_msg,
+                    &mut refresh,
+                    &mut voice_busy,
+                );
+            }
+        }
+    };
+
+    let toggle_voice_dump = {
+        let base = api_base.clone();
+        move |_| {
+            if voice_busy() {
+                return;
+            }
+            let base = base.clone();
+            #[cfg(target_arch = "wasm32")]
+            wasm_bindgen_futures::spawn_local(async move {
+                if voice_recording() {
+                    voice_recording.set(false);
+                    voice_busy.set(true);
+                    status_msg.set(Some("Transcribing and filing…".into()));
+                    match crate::voice::stop_recording().await {
+                        Ok(audio) => match crate::voice::brain_dump_audio(&base, &audio).await {
+                            Ok(res) => {
+                                status_msg
+                                    .set(Some(format!("{} (\"{}\")", res.summary, res.transcript)));
+                                refresh += 1;
+                            }
+                            Err(e) => status_msg.set(Some(e)),
+                        },
+                        Err(e) => status_msg.set(Some(e)),
+                    }
+                    voice_busy.set(false);
+                    return;
+                }
+                let caps = crate::voice::capabilities();
+                if caps.has_media_recorder {
+                    match crate::voice::start_recording().await {
+                        Ok(()) => {
+                            voice_recording.set(true);
+                            status_msg.set(Some("Recording… tap again to stop and file.".into()));
+                        }
+                        Err(e) => status_msg.set(Some(e)),
+                    }
+                } else if caps.has_speech_recognition {
+                    voice_busy.set(true);
+                    status_msg.set(Some("Listening…".into()));
+                    match crate::voice::dictate_once().await {
+                        Ok(spoken) if !spoken.trim().is_empty() => {
+                            match crate::voice::brain_dump_text(&base, &spoken).await {
+                                Ok(res) => {
+                                    status_msg.set(Some(format!(
+                                        "{} (\"{}\")",
+                                        res.summary, res.transcript
+                                    )));
+                                    refresh += 1;
+                                }
+                                Err(e) => status_msg.set(Some(e)),
+                            }
+                        }
+                        Ok(_) => status_msg.set(Some("No speech captured.".into())),
+                        Err(e) => status_msg.set(Some(e)),
+                    }
+                    voice_busy.set(false);
+                } else {
+                    status_msg.set(Some(
+                        "Microphone capture is not supported in this browser.".into(),
+                    ));
+                }
+            });
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (
+                    base,
+                    &mut voice_recording,
+                    &mut voice_busy,
+                    &mut status_msg,
+                    &mut refresh,
+                );
+            }
+        }
+    };
+
+    let voice_btn_class = if voice_recording() {
+        "today-btn today-btn-recording"
+    } else {
+        "today-btn"
+    };
+    let voice_btn_label = if voice_recording() {
+        "Stop & file"
+    } else if voice_busy() {
+        "Filing…"
+    } else {
+        "Voice dump"
+    };
+
     rsx! {
         div {
             class: "grok-page today-page",
@@ -116,6 +242,20 @@ pub fn Today(
                         r#type: "button",
                         onclick: add_note,
                         "+ Note"
+                    }
+                    button {
+                        class: "today-btn",
+                        r#type: "button",
+                        disabled: voice_busy(),
+                        onclick: brain_dump,
+                        "Brain dump"
+                    }
+                    button {
+                        class: "{voice_btn_class}",
+                        r#type: "button",
+                        disabled: voice_busy(),
+                        onclick: toggle_voice_dump,
+                        "{voice_btn_label}"
                     }
                     button {
                         class: "today-btn",
@@ -295,6 +435,9 @@ fn TaskRow(
     mut refresh: Signal<u64>,
     mut status_msg: Signal<Option<String>>,
 ) -> Element {
+    let mut micro_step = use_signal(|| None::<String>);
+    let mut shrinking = use_signal(|| false);
+
     let task_id = task.id.clone();
     let complete_base = api_base.clone();
     let on_complete = move |_| {
@@ -341,6 +484,29 @@ fn TaskRow(
         }
     };
 
+    let shrink_base = api_base.clone();
+    let shrink_text = task.text.clone();
+    let on_shrink = move |_| {
+        if shrinking() {
+            return;
+        }
+        let base = shrink_base.clone();
+        let text = shrink_text.clone();
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            shrinking.set(true);
+            match api::shrink_item(&base, &text).await {
+                Ok(step) => micro_step.set(Some(step)),
+                Err(e) => status_msg.set(Some(e)),
+            }
+            shrinking.set(false);
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (base, text, &mut micro_step, &mut shrinking, &mut status_msg);
+        }
+    };
+
     rsx! {
         li { class: "today-row",
             div { class: "today-row-main",
@@ -348,11 +514,21 @@ fn TaskRow(
                 if let Some(due) = &task.due_date {
                     span { class: "today-meta", "due {due}" }
                 }
+                if let Some(step) = micro_step() {
+                    span { class: "today-micro-step", "First 2-min step: {step}" }
+                }
             }
             div { class: "today-row-actions",
                 button { class: "today-chip-btn", r#type: "button", onclick: on_complete, "Done" }
                 if tomorrow.is_some() {
                     button { class: "today-chip-btn", r#type: "button", onclick: on_snooze, "Tomorrow" }
+                }
+                button {
+                    class: "today-chip-btn",
+                    r#type: "button",
+                    disabled: shrinking(),
+                    onclick: on_shrink,
+                    if shrinking() { "…" } else { "Shrink it" }
                 }
             }
         }
@@ -408,14 +584,18 @@ fn ReminderRow(
     mut refresh: Signal<u64>,
     mut status_msg: Signal<Option<String>>,
 ) -> Element {
+    let mut micro_step = use_signal(|| None::<String>);
+    let mut shrinking = use_signal(|| false);
+
     let id = reminder.id;
-    let on_snooze = move |_| {
-        let base = api_base.clone();
+    let done_base = api_base.clone();
+    let on_done = move |_| {
+        let base = done_base.clone();
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
-            match api::snooze_reminder(&base, id, 60).await {
+            match api::complete_reminder(&base, id).await {
                 Ok(()) => {
-                    status_msg.set(Some("Snoozed 1 hour.".into()));
+                    status_msg.set(Some("Reminder completed.".into()));
                     refresh += 1;
                 }
                 Err(e) => status_msg.set(Some(e)),
@@ -427,13 +607,94 @@ fn ReminderRow(
         }
     };
 
+    let snooze15_base = api_base.clone();
+    let on_snooze_15 = move |_| {
+        let base = snooze15_base.clone();
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            match api::snooze_reminder(&base, id, 15).await {
+                Ok(()) => {
+                    status_msg.set(Some("Snoozed 15 minutes.".into()));
+                    refresh += 1;
+                }
+                Err(e) => status_msg.set(Some(e)),
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (base, id, &mut refresh, &mut status_msg);
+        }
+    };
+
+    let tomorrow_base = api_base.clone();
+    let on_tomorrow = move |_| {
+        let base = tomorrow_base.clone();
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            match api::tomorrow_reminder(&base, id).await {
+                Ok(()) => {
+                    status_msg.set(Some("Moved reminder to tomorrow morning.".into()));
+                    refresh += 1;
+                }
+                Err(e) => status_msg.set(Some(e)),
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (base, id, &mut refresh, &mut status_msg);
+        }
+    };
+
+    let shrink_base = api_base.clone();
+    let shrink_title = reminder.title.clone();
+    let on_shrink = move |_| {
+        if shrinking() {
+            return;
+        }
+        let base = shrink_base.clone();
+        let title = shrink_title.clone();
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            shrinking.set(true);
+            match api::shrink_item(&base, &title).await {
+                Ok(step) => micro_step.set(Some(step)),
+                Err(e) => status_msg.set(Some(e)),
+            }
+            shrinking.set(false);
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (
+                base,
+                title,
+                &mut micro_step,
+                &mut shrinking,
+                &mut status_msg,
+            );
+        }
+    };
+
     rsx! {
         li { class: "today-row",
             div { class: "today-row-main",
                 span { class: "today-row-text", "{reminder.title}" }
                 span { class: "today-meta", "{reminder.state}" }
+                if let Some(step) = micro_step() {
+                    span { class: "today-micro-step", "First 2-min step: {step}" }
+                }
             }
-            button { class: "today-chip-btn", r#type: "button", onclick: on_snooze, "+1h" }
+            div { class: "today-row-actions",
+                button { class: "today-chip-btn", r#type: "button", onclick: on_done, "Done" }
+                button { class: "today-chip-btn", r#type: "button", onclick: on_snooze_15, "+15m" }
+                button { class: "today-chip-btn", r#type: "button", onclick: on_tomorrow, "Tomorrow" }
+                button {
+                    class: "today-chip-btn",
+                    r#type: "button",
+                    disabled: shrinking(),
+                    onclick: on_shrink,
+                    if shrinking() { "…" } else { "Shrink it" }
+                }
+            }
         }
     }
 }

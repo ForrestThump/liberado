@@ -4835,3 +4835,28 @@ body {
     opacity: 0.72;
     line-height: 1.45;
 }
+
+.today-micro-step,
+.notification-detail-micro-step {
+    display: block;
+    margin-top: 0.3rem;
+    padding: 0.35rem 0.6rem;
+    border-left: 2px solid var(--lib-accent, #f5a623);
+    background: rgba(245, 166, 35, 0.08);
+    border-radius: 0.3rem;
+    font-size: 0.82rem;
+    line-height: 1.4;
+}
+
+.today-btn-recording,
+.toolbar-icon-btn.recording {
+    border-color: #ef4444;
+    color: #ef4444;
+    background: rgba(239, 68, 68, 0.12);
+}
+
+.chat-voice-status {
+    padding: 0.25rem 0.75rem 0.1rem;
+    font-size: 0.78rem;
+    opacity: 0.85;
+}

@@ -62,6 +62,12 @@ purpose = "Static Web Push subscribe and device-state helpers imported by the WA
 justification = "Push subscription requires browser APIs and async service-worker timing that must stay in JavaScript; wasm-bindgen catch bindings surface errors without aborting the Dioxus app."
 
 [[tool]]
+path = "crates/webui/js/voice.js"
+owner = "web UI"
+purpose = "Static browser voice recording (MediaRecorder) and Web Speech API dictation helpers imported by the WASM build through wasm-bindgen."
+justification = "Browser microphone capture, MIME codec selection, and SpeechRecognition APIs live at the JavaScript platform boundary; wasm-bindgen catch bindings surface errors cleanly without panicking the Dioxus app."
+
+[[tool]]
 path = "crates/webui/js/webauthn.js"
 owner = "web UI"
 purpose = "WebAuthn create/get helpers for passkey sign-in and registration (wasm-bindgen)."
