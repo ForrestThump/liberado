@@ -146,7 +146,8 @@ fn deploy_image_job_publishes_to_ghcr_with_least_privilege() {
         "deploy-image must wait for all validation jobs including test-windows and coding-pack"
     );
     assert!(
-        body.contains("needs.test-windows.result == 'success'")
+        body.contains("github.ref == 'refs/heads/main'")
+            && body.contains("needs.test-windows.result == 'success'")
             && body.contains("needs.coding-pack.result == 'success'"),
         "deploy-image on main must require test-windows and coding-pack to succeed"
     );
@@ -211,13 +212,13 @@ fn pre_push_hook_requires_a_current_readiness_receipt() {
         "the feature-branch push path must verify final readiness"
     );
     assert!(
-        justfile.contains("push-main: ci ready verify-ready"),
-        "the pre-main push path must run full local CI and final readiness"
+        justfile.contains("push-main: ci crap-linux ready verify-ready"),
+        "the pre-main push path must run full local CI, exact Linux CRAP, and final readiness"
     );
     let readiness = std::fs::read_to_string(root.join("crates/cli/src/readiness_cmd.rs"))
         .expect("read readiness contract");
-    assert!(readiness.contains("crap_linux(root)?"));
-    assert!(readiness.contains("exact-linux-crap"));
+    assert!(readiness.contains("\"changed-clippy\""));
+    assert!(readiness.contains("\"changed-tests\""));
 }
 
 #[test]

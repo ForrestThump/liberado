@@ -330,9 +330,19 @@ mod tests {
     use axum::Router;
     use axum::body::Body;
     use axum::http::Request;
-    use liberado_common::CapabilityCatalog;
     use tokio::sync::mpsc::unbounded_channel;
     use tower::ServiceExt;
+
+    fn hook_test_state(
+        hooks: HashMap<String, ResolvedHook>,
+        hook_tx: tokio::sync::mpsc::UnboundedSender<Event>,
+    ) -> Arc<AppState> {
+        let mut state = AppState::inert_for_test(Default::default());
+        state.surfaces = crate::surfaces::LiveSurfaces::inert();
+        state.hooks = hooks;
+        state.hook_tx = hook_tx;
+        Arc::new(state)
+    }
 
     fn test_app(hook_secret: &str) -> (Router, tokio::sync::mpsc::UnboundedReceiver<Event>) {
         let (hook_tx, hook_rx) = unbounded_channel::<Event>();
@@ -347,41 +357,7 @@ mod tests {
             },
         );
 
-        let state = Arc::new(AppState {
-            start_time: Instant::now(),
-            reactions: Arc::new(Mutex::new(Vec::new())),
-            dispatcher_attached: false,
-            orchestrator_attached: false,
-            watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            vault_path: "/tmp/vault".to_string(),
-            goals: Arc::new(liberado_session::GoalSessionHub::new(
-                liberado_session::GoalSessionStore::new(),
-            )),
-            chat: None,
-            chat_tools: 0,
-            chat_tool_names: Vec::new(),
-            catalog: Arc::new(CapabilityCatalog::new()),
-            data_dir: std::path::PathBuf::from("/tmp/liberado"),
-            sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-            main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-            dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-            config: Arc::new(Default::default()),
-            surfaces: crate::surfaces::LiveSurfaces::inert(),
-            sessions: Arc::new(Default::default()),
-            model_name: None,
-            provider: None,
-            hooks,
-            hook_tx,
-            hook_idempotency: IdempotencyCache::default(),
-            live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-            drain: crate::shutdown::DrainGate::default(),
-            approval_hub: None,
-            outbox: None,
-            outbox_delivery: None,
-            spending: None,
-            life: None,
-            spend_guard: None,
-        });
+        let state = hook_test_state(hooks, hook_tx);
 
         let app = Router::new()
             .route("/api/hooks/{name}", axum::routing::post(trigger_hook))
@@ -427,41 +403,7 @@ mod tests {
                 profile: None,
             },
         );
-        let state = Arc::new(AppState {
-            start_time: Instant::now(),
-            reactions: Arc::new(Mutex::new(Vec::new())),
-            dispatcher_attached: false,
-            orchestrator_attached: false,
-            watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            vault_path: "/tmp/vault".to_string(),
-            goals: Arc::new(liberado_session::GoalSessionHub::new(
-                liberado_session::GoalSessionStore::new(),
-            )),
-            chat: None,
-            chat_tools: 0,
-            chat_tool_names: Vec::new(),
-            catalog: Arc::new(CapabilityCatalog::new()),
-            data_dir: std::path::PathBuf::from("/tmp/liberado"),
-            sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-            main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-            dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-            config: Arc::new(Default::default()),
-            surfaces: crate::surfaces::LiveSurfaces::inert(),
-            sessions: Arc::new(Default::default()),
-            model_name: None,
-            provider: None,
-            hooks,
-            hook_tx,
-            hook_idempotency: IdempotencyCache::default(),
-            live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-            drain: crate::shutdown::DrainGate::default(),
-            approval_hub: None,
-            outbox: None,
-            outbox_delivery: None,
-            spending: None,
-            life: None,
-            spend_guard: None,
-        });
+        let state = hook_test_state(hooks, hook_tx);
         let app = Router::new()
             .route("/api/hooks/{name}", axum::routing::post(trigger_hook))
             .with_state(state);
@@ -491,41 +433,7 @@ mod tests {
                 profile: Some("conformance".to_string()),
             },
         );
-        let state = Arc::new(AppState {
-            start_time: Instant::now(),
-            reactions: Arc::new(Mutex::new(Vec::new())),
-            dispatcher_attached: false,
-            orchestrator_attached: false,
-            watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            vault_path: "/tmp/vault".to_string(),
-            goals: Arc::new(liberado_session::GoalSessionHub::new(
-                liberado_session::GoalSessionStore::new(),
-            )),
-            chat: None,
-            chat_tools: 0,
-            chat_tool_names: Vec::new(),
-            catalog: Arc::new(CapabilityCatalog::new()),
-            data_dir: std::path::PathBuf::from("/tmp/liberado"),
-            sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-            main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-            dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-            config: Arc::new(Default::default()),
-            surfaces: crate::surfaces::LiveSurfaces::inert(),
-            sessions: Arc::new(Default::default()),
-            model_name: None,
-            provider: None,
-            hooks,
-            hook_tx,
-            hook_idempotency: IdempotencyCache::default(),
-            live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-            drain: crate::shutdown::DrainGate::default(),
-            approval_hub: None,
-            outbox: None,
-            outbox_delivery: None,
-            spending: None,
-            life: None,
-            spend_guard: None,
-        });
+        let state = hook_test_state(hooks, hook_tx);
         let app = Router::new()
             .route("/api/hooks/{name}", axum::routing::post(trigger_hook))
             .with_state(state);
@@ -649,41 +557,7 @@ mod tests {
                 profile: None,
             },
         );
-        let state = Arc::new(AppState {
-            start_time: Instant::now(),
-            reactions: Arc::new(Mutex::new(Vec::new())),
-            dispatcher_attached: false,
-            orchestrator_attached: false,
-            watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            vault_path: "/tmp/vault".to_string(),
-            goals: Arc::new(liberado_session::GoalSessionHub::new(
-                liberado_session::GoalSessionStore::new(),
-            )),
-            chat: None,
-            chat_tools: 0,
-            chat_tool_names: Vec::new(),
-            catalog: Arc::new(CapabilityCatalog::new()),
-            data_dir: std::path::PathBuf::from("/tmp/liberado"),
-            sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-            main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-            dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-            config: Arc::new(Default::default()),
-            surfaces: crate::surfaces::LiveSurfaces::inert(),
-            sessions: Arc::new(Default::default()),
-            model_name: None,
-            provider: None,
-            hooks,
-            hook_tx,
-            hook_idempotency: IdempotencyCache::default(),
-            live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-            drain: crate::shutdown::DrainGate::default(),
-            approval_hub: None,
-            outbox: None,
-            outbox_delivery: None,
-            spending: None,
-            life: None,
-            spend_guard: None,
-        });
+        let state = hook_test_state(hooks, hook_tx);
         state.drain.begin_drain();
         assert!(!state.drain.is_accepting());
         let app = Router::new()

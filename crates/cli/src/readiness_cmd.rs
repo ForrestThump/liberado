@@ -18,7 +18,8 @@ const RECEIPT_VERSION: u32 = 2;
 const CI_RECEIPT_KIND: &str = "full-ci";
 const CRAP_RECEIPT_KIND: &str = "linux-crap";
 const READY_RECEIPT_KIND: &str = "ready";
-const REQUIRED_READY_CHECKS: &[&str] = &["exact-linux-crap"];
+const REQUIRED_READY_CHECKS: &[&str] =
+    &["fmt", "locked-metadata", "changed-clippy", "changed-tests"];
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Receipt {
@@ -32,12 +33,17 @@ struct Receipt {
     checks: Vec<String>,
 }
 
-/// Fast pre-push checks in dependency order. On Windows, native Clippy and tests stay on
-/// `just ci` / `just push-main` so feature-branch pushes do not pay Windows compile time;
-/// exact Linux verification still runs through `crap_linux`.
+/// Fast cross-platform pre-push checks on changed packages.
+///
+/// Runs formatting, locked metadata, strict Clippy on changed native packages (plus
+/// `liberado-test-support`), and unit/guardrail tests on those same packages. Full Linux CI +
+/// CRAP regression runs automatically in GitHub Actions on every PR; `just push-main` still runs
+/// full local `ci` + `crap-linux` before pushing to `main`.
 fn compile_gate(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     run_common_compile_checks(root)?;
-    run_linux_compile_checks(root)
+    let packages = native_packages_to_verify(changed_packages(root)?);
+    clippy_packages(root, &packages)?;
+    test_packages(root, &packages)
 }
 
 fn run_common_compile_checks(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -50,36 +56,60 @@ fn run_common_compile_checks(root: &Path) -> Result<(), Box<dyn std::error::Erro
     )
 }
 
-fn run_linux_compile_checks(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    if !cfg!(target_os = "linux") {
-        return Ok(());
-    }
-    run_default_clippy(root)?;
-    test_changed_packages(root)
+fn native_packages_to_verify(mut packages: BTreeSet<String>) -> BTreeSet<String> {
+    // `liberado-webui` targets wasm32 and is verified by the dedicated WebUI job.
+    packages.remove("liberado-webui");
+    packages.insert("liberado-test-support".to_string());
+    packages
 }
 
-fn run_default_clippy(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    run(
-        root,
-        "cargo",
-        &[
-            "clippy",
-            "--locked",
+fn clippy_args_for_packages(packages: &BTreeSet<String>) -> Vec<String> {
+    let mut args = vec!["clippy".to_string(), "--locked".to_string()];
+    for package in packages {
+        args.push("-p".to_string());
+        args.push(package.clone());
+    }
+    args.extend(
+        [
             "--all-targets",
             "--",
             "-D",
             "warnings",
             "-D",
             "clippy::cognitive_complexity",
-        ],
-    )
+        ]
+        .into_iter()
+        .map(str::to_string),
+    );
+    args
 }
 
-/// Source-level audits after fast checks pass. `module-health` is manual-only and no longer
-/// gates local readiness.
-fn audits(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    crate::function_complexity_cmd::check(root)?;
-    audit_docs(root)
+fn test_args_for_packages(packages: &BTreeSet<String>) -> Vec<String> {
+    let mut args = vec!["test".to_string(), "--locked".to_string()];
+    for package in packages {
+        args.push("-p".to_string());
+        args.push(package.clone());
+    }
+    args.push("--no-fail-fast".to_string());
+    args
+}
+
+fn clippy_packages(
+    root: &Path,
+    packages: &BTreeSet<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let arguments = clippy_args_for_packages(packages);
+    let borrowed: Vec<_> = arguments.iter().map(String::as_str).collect();
+    run(root, "cargo", &borrowed)
+}
+
+fn test_packages(
+    root: &Path,
+    packages: &BTreeSet<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let arguments = test_args_for_packages(packages);
+    let borrowed: Vec<_> = arguments.iter().map(String::as_str).collect();
+    run(root, "cargo", &borrowed)
 }
 
 pub(crate) fn audit_docs(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -87,23 +117,7 @@ pub(crate) fn audit_docs(root: &Path) -> Result<(), Box<dyn std::error::Error>> 
 }
 
 pub fn ready(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    prepare_ready(root)?;
-    finish_ready(root)
-}
-
-fn prepare_ready(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     compile_gate(root)?;
-    audits(root)
-}
-
-fn finish_ready(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    crap_linux(root)?;
-    verify_evidence(
-        root,
-        CRAP_RECEIPT_FILE,
-        CRAP_RECEIPT_KIND,
-        "run `just crap-linux` after the final commit",
-    )?;
     write_receipt(root, RECEIPT_FILE, READY_RECEIPT_KIND, ready_checks())?;
     eprintln!("[ready] OK; receipt: {RECEIPT_FILE}");
     Ok(())
@@ -120,7 +134,10 @@ pub fn verify(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .all(|required| receipt.checks.iter().any(|check| check == required))
     {
-        return Err("readiness receipt predates the full-CI and exact-Linux-CRAP contract; run `just ready` again".into());
+        return Err(
+            "readiness receipt is missing required fast local checks; run `just ready` again"
+                .into(),
+        );
     }
     eprintln!("[ready] receipt matches HEAD {}", receipt.head);
     Ok(())
@@ -175,16 +192,10 @@ pub(crate) fn record_full_ci(root: &Path) -> Result<(), Box<dyn std::error::Erro
 }
 
 fn ready_checks() -> Vec<String> {
-    [
-        "fmt",
-        "locked-metadata",
-        "function-complexity",
-        "docs-audit",
-        "exact-linux-crap",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
+    REQUIRED_READY_CHECKS
+        .iter()
+        .map(|check| (*check).to_string())
+        .collect()
 }
 
 fn write_receipt(
@@ -250,19 +261,6 @@ fn run_quiet(root: &Path, program: &str, args: &[&str]) -> Result<(), Box<dyn st
     } else {
         Err(format!("readiness gate failed: {program} {}", args.join(" ")).into())
     }
-}
-
-fn test_changed_packages(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let mut packages = changed_packages(root)?;
-    packages.insert("liberado-test-support".to_string());
-    let mut arguments = vec!["test".to_string(), "--locked".to_string()];
-    for package in packages {
-        arguments.push("-p".to_string());
-        arguments.push(package);
-    }
-    arguments.push("--no-fail-fast".to_string());
-    let borrowed: Vec<_> = arguments.iter().map(String::as_str).collect();
-    run(root, "cargo", &borrowed)
 }
 
 fn changed_packages(root: &Path) -> Result<BTreeSet<String>, Box<dyn std::error::Error>> {
@@ -391,13 +389,31 @@ mod tests {
     }
 
     #[test]
-    fn final_receipt_contract_names_full_ci_and_exact_linux_crap() {
+    fn final_receipt_contract_names_fast_local_checks() {
         let checks = ready_checks();
         assert!(
             REQUIRED_READY_CHECKS
                 .iter()
                 .all(|required| checks.iter().any(|check| check == required))
         );
+        let pkgs = super::native_packages_to_verify(
+            [
+                "liberado-webui".to_string(),
+                "liberado-provider".to_string(),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        assert!(!pkgs.contains("liberado-webui"));
+        assert!(pkgs.contains("liberado-provider"));
+        assert!(pkgs.contains("liberado-test-support"));
+
+        let clippy = super::clippy_args_for_packages(&pkgs);
+        assert!(clippy.contains(&"liberado-provider".to_string()));
+        assert!(clippy.contains(&"clippy::cognitive_complexity".to_string()));
+        let tests = super::test_args_for_packages(&pkgs);
+        assert!(tests.contains(&"--no-fail-fast".to_string()));
+        assert!(tests.contains(&"liberado-test-support".to_string()));
     }
 
     #[test]

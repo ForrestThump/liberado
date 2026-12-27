@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
@@ -111,45 +111,20 @@ impl T1Harness {
         hub.register_pack(pack);
         let goals = Arc::new(hub);
 
-        let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
         // MockProvider is present so the surface matches production chat-capable boots when needed;
         // L5/L8/L10 do not require completions.
         let _provider: Arc<dyn liberado_provider::Provider> =
             Arc::new(MockProvider::with_script("t1-mock", vec![]));
 
-        let state = Arc::new(AppState {
-            start_time: Instant::now(),
-            reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-            dispatcher_attached: false,
-            orchestrator_attached: false,
-            watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            vault_path: root.join("vault").to_string_lossy().into_owned(),
-            goals: goals.clone(),
-            chat: None,
-            chat_tools: 0,
-            chat_tool_names: Vec::new(),
-            catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-            data_dir: root.clone(),
-            sessions_root: root.clone(),
-            main_agent_capabilities: CapabilitySet::empty(),
-            dispatcher_capabilities: CapabilitySet::empty(),
-            config: Arc::new(config.clone()),
-            surfaces: crate::surfaces::LiveSurfaces::memory(Arc::new(config)),
-            sessions: sessions.clone(),
-            model_name: Some("t1-mock".into()),
-            provider: Some(_provider),
-            hooks: std::collections::HashMap::new(),
-            hook_tx,
-            hook_idempotency: crate::hooks::IdempotencyCache::default(),
-            live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-            drain: crate::shutdown::DrainGate::default(),
-            approval_hub: None,
-            outbox: None,
-            outbox_delivery: None,
-            spending: None,
-            life: None,
-            spend_guard: None,
-        });
+        let mut state = AppState::inert_for_test(config);
+        state.vault_path = root.join("vault").to_string_lossy().into_owned();
+        state.goals = goals.clone();
+        state.data_dir = root.clone();
+        state.sessions_root = root.clone();
+        state.sessions = sessions.clone();
+        state.model_name = Some("t1-mock".into());
+        state.provider = Some(_provider);
+        let state = Arc::new(state);
 
         let app = Router::new()
             .route(

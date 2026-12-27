@@ -6,10 +6,6 @@
 
 use std::path::Path;
 
-pub fn check(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    check_against(root, None)
-}
-
 pub fn check_against(root: &Path, base: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     crate::ci_cmd::diff_gate::check_complexity(root, base)
 }

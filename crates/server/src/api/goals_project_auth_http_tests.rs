@@ -96,41 +96,9 @@ fn coding_goals_app_with(
     if let Some(pack) = coding_pack {
         hub.register_pack(pack);
     }
-    let goals = Arc::new(hub);
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals,
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: std::path::PathBuf::from("/tmp/liberado"),
-        sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: CapabilitySet::empty(),
-        dispatcher_capabilities: CapabilitySet::empty(),
-        config: Arc::new(config.clone()),
-        surfaces: crate::surfaces::LiveSurfaces::memory(Arc::new(config)),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-    });
+    let mut state = AppState::inert_for_test(config);
+    state.goals = Arc::new(hub);
+    let state = Arc::new(state);
     Router::new()
         .route("/api/goals", axum::routing::post(goals_start))
         .route("/api/projects", axum::routing::get(list_projects))

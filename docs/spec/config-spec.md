@@ -2,6 +2,9 @@
 
 This path remains because `docs-audit.toml` names it in the configuration-contract impact rule.
 
+Topology definitions live under `crates/config-loader/src/model/topology.rs` and its sibling modules
+(`topology_providers.rs`, `topology_compaction.rs`, `topology_profiles.rs`, `topology_mcps.rs`).
+
 Reminder delivery settings live under `[reminders]` in `tuning.toml`. The only configurable
 channel block is `[reminders.channels.telegram]`; Web Push uses the VAPID environment variables.
 

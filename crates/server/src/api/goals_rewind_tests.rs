@@ -160,41 +160,10 @@ fn rewind_app() -> (Router, Arc<GoalSessionHub>, Arc<GoalSessionStore>) {
     hub.register_pack(Arc::new(InstantCodingPack));
     hub.register_pack(Arc::new(liberado_session::LifeOpsDemoRunner));
     let goals = Arc::new(hub);
-
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals: goals.clone(),
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(CapabilityCatalog::new()),
-        data_dir: std::path::PathBuf::from("/tmp/liberado"),
-        sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: CapabilitySet::empty(),
-        dispatcher_capabilities: CapabilitySet::empty(),
-        config: Arc::new(liberado_bootstrap::Config::default()),
-        surfaces: crate::surfaces::LiveSurfaces::inert(),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-    });
+    let mut state = AppState::inert_for_test(liberado_bootstrap::Config::default());
+    state.goals = goals.clone();
+    state.surfaces = crate::surfaces::LiveSurfaces::inert();
+    let state = Arc::new(state);
 
     let app = Router::new()
         .route("/api/goals/{id}/rewind", axum::routing::post(goals_rewind))

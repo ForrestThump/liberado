@@ -1,6 +1,6 @@
 //! HTTP and scan tests for `GET /api/library`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -10,7 +10,6 @@ use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use liberado_common::{Capability, CapabilitySet, Zone};
 use liberado_config::{Grant, SessionProfile};
-use liberado_session::{GoalSessionHub, GoalSessionStore};
 use tower::ServiceExt;
 
 use super::{LibraryItem, artifact_zone, clamped_limit, library_zones, list_bounded, list_library};
@@ -47,41 +46,10 @@ fn reading(zones: &[&str]) -> SessionProfile {
 }
 
 fn app(vault: &Path, config: liberado_bootstrap::Config) -> Router {
-    let goals = Arc::new(GoalSessionHub::new(GoalSessionStore::new()));
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: std::time::Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: vault.to_string_lossy().into_owned(),
-        goals,
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: PathBuf::from("/tmp/liberado"),
-        sessions_root: PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: CapabilitySet::empty(),
-        dispatcher_capabilities: CapabilitySet::empty(),
-        config: Arc::new(config),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-        surfaces: crate::surfaces::LiveSurfaces::inert(),
-    });
+    let mut state = AppState::inert_for_test(config);
+    state.vault_path = vault.to_string_lossy().into_owned();
+    state.surfaces = crate::surfaces::LiveSurfaces::inert();
+    let state = Arc::new(state);
     Router::new()
         .route("/api/library", get(list_library))
         .with_state(state)

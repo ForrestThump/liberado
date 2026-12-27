@@ -52,6 +52,8 @@ jobs:
     name: early readiness lint (ubuntu-latest)
     needs: dependency-security
     runs-on: ubuntu-latest
+    outputs:
+      excluded_touched: ${{ steps.excluded_paths.outputs.touched }}
     steps:
       - name: Checkout liberado without credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,6 +91,17 @@ jobs:
           mb="$(git merge-base HEAD "$rev")"
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
           echo "merge_base=$mb" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether excluded crates changed
+        id: excluded_paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(git diff --name-only "${{ steps.gate_base.outputs.merge_base }}..HEAD" -- 'crates/coder-*' 'crates/acp-bridge' 'crates/harness-eval' 'crates/heuristics-tuner' 'crates/sysmap*')" ]; then
+            echo "touched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "touched=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Cyclomatic diff gate
         # Use the same policy implementation as `just ready`. The raw cargo-crap
@@ -135,11 +148,15 @@ jobs:
       - name: Standalone branch cleaner tests
         run: python -m unittest scripts/test_cleanup_merged_branches.py
 
-  # Windows verification runs on main, develop, and manual dispatch, not on every PR.
-  # Automated nightly Windows CI is documented as a follow-up in docs/roadmap.md.
+  # Windows verification is enforced on `main` (PRs into `main`, pushes to `main`, and
+  # manual dispatch on `main`). Feature PRs into `develop` and `develop` homelab deploys run
+  # the fast Linux pipeline so iteration stays quick.
   test-windows:
     name: test (windows-latest, main)
-    if: github.event_name != 'pull_request'
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'pull_request' && github.base_ref == 'main')
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: [dependency-security, early-lint]
     runs-on: windows-latest
     steps:
@@ -167,11 +184,15 @@ jobs:
       - name: Standalone branch cleaner tests
         run: python -m unittest scripts/test_cleanup_merged_branches.py
 
-  # Coding pack and excluded sidecars: verified on main, develop, and manual dispatch,
-  # off the per-PR critical path.
+  # Coding pack and excluded sidecars: enforced on `main` and automatically triggered on any
+  # PR that touches excluded crates (`coder-*`, `acp-bridge`, `harness-eval`,
+  # `heuristics-tuner`, `sysmap*`), keeping unrelated `develop` PRs and deploys fast.
   coding-pack:
     name: coding pack and full workspace (ubuntu-latest, main)
-    if: github.event_name != 'pull_request'
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'pull_request' && (github.base_ref == 'main' || needs.early-lint.outputs.excluded_touched == 'true'))
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: [dependency-security, early-lint]
     runs-on: ubuntu-latest
     steps:
@@ -324,6 +345,17 @@ jobs:
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
           echo "merge_base=$mb" >> "$GITHUB_OUTPUT"
 
+      - name: Check whether excluded crates changed
+        id: excluded_paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(git diff --name-only "${{ steps.gate_base.outputs.merge_base }}..HEAD" -- 'crates/coder-*' 'crates/acp-bridge' 'crates/harness-eval' 'crates/heuristics-tuner' 'crates/sysmap*')" ]; then
+            echo "touched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "touched=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore the merge-base CRAP report
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -443,8 +475,9 @@ jobs:
   # because the Dockerfile compiles the workspace (including build scripts).
   deploy-image:
     name: deploy image (GHCR)
-    # Automatic on main and develop (including Windows and coding-pack verification); PR images
-    # need an explicit maintainer label and still wait on all PR validation jobs.
+    # On `main`, requires the full matrix including Windows and coding-pack verification.
+    # On `develop` and labeled PRs, publishes after all Linux checks pass (and coding-pack if
+    # triggered) so homelab deploys do not wait on Windows runners.
     if: >-
       always()
       && needs.dependency-security.result == 'success'
@@ -456,10 +489,15 @@ jobs:
       && needs.rustdoc.result == 'success'
       && (
         (github.event_name != 'pull_request'
+          && github.ref == 'refs/heads/main'
           && needs.test-windows.result == 'success'
           && needs.coding-pack.result == 'success')
+        || (github.event_name != 'pull_request'
+          && github.ref != 'refs/heads/main'
+          && (needs.coding-pack.result == 'success' || needs.coding-pack.result == 'skipped'))
         || (github.event_name == 'pull_request'
-          && contains(github.event.pull_request.labels.*.name, 'deploy-image'))
+          && contains(github.event.pull_request.labels.*.name, 'deploy-image')
+          && (needs.coding-pack.result == 'success' || needs.coding-pack.result == 'skipped'))
       )
     needs: [dependency-security, early-lint, test, test-windows, coding-pack, webui, crap, doc-links, rustdoc]
     runs-on: ubuntu-latest

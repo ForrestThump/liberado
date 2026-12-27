@@ -69,6 +69,15 @@ pub fn check_profile_available(profile: &ProviderProfile) -> Result<(), Provider
     }
 }
 
+/// Shared runtime dependencies passed into provider builders so new cross-cutting services
+/// (latency recorders, spend guards, future telemetry) add one field here instead of multiplying
+/// `_with_X` wrapper functions across `bootstrap` and `server`.
+#[derive(Clone, Default)]
+pub struct ProviderBuildDeps {
+    pub latency: Option<Arc<dyn liberado_provider::LatencyRecorder>>,
+    pub spend_guard: Option<Arc<SpendGuard>>,
+}
+
 /// Build the provider declared by `profile`, applying a per-role override when supplied.
 ///
 /// For `OpenAiCompat`, the role's model/temperature/reasoning override is applied and the
@@ -80,21 +89,21 @@ pub fn build_provider(
     profile: &ProviderProfile,
     role_override: Option<&RoleOverride>,
 ) -> Result<Arc<dyn Provider>, ProviderBuildError> {
-    let guard = if config.topology.spend_limits.is_empty() {
-        None
-    } else {
-        Some(super::spend::build_spend_guard(config, &super::data_dir()))
+    let deps = ProviderBuildDeps {
+        spend_guard: (!config.topology.spend_limits.is_empty())
+            .then(|| super::spend::build_spend_guard(config, &super::data_dir())),
+        ..ProviderBuildDeps::default()
     };
-    build_provider_with_spend_guard(config, profile, role_override, guard.as_ref())
+    build_provider_with_deps(config, profile, role_override, &deps)
 }
 
-/// Same as [`build_provider`], attaching a caller-owned shared [`SpendGuard`] so every role,
-/// profile, and tool surfacer counts toward the same monthly bucket.
-pub fn build_provider_with_spend_guard(
+/// Same as [`build_provider`], attaching caller-owned [`ProviderBuildDeps`] so every role,
+/// profile, and tool surfacer shares the same spend guard and telemetry sinks.
+pub fn build_provider_with_deps(
     config: &Config,
     profile: &ProviderProfile,
     role_override: Option<&RoleOverride>,
-    spend_guard: Option<&Arc<SpendGuard>>,
+    deps: &ProviderBuildDeps,
 ) -> Result<Arc<dyn Provider>, ProviderBuildError> {
     match profile.kind {
         ProviderKind::OpenAiCompat => {
@@ -122,7 +131,7 @@ pub fn build_provider_with_spend_guard(
             Ok(super::spend::wrap_openai_provider(
                 Arc::new(provider),
                 profile,
-                spend_guard,
+                deps.spend_guard.as_ref(),
             ))
         }
         ProviderKind::FreeRouter => {
@@ -143,7 +152,7 @@ pub fn build_provider_with_spend_guard(
             } else {
                 provider
             };
-            let provider = match spend_guard {
+            let provider = match deps.spend_guard.as_ref() {
                 Some(guard) => provider.with_spend_guard(Arc::clone(guard)),
                 None => provider,
             };

@@ -42,12 +42,11 @@ mod reminders_outbox;
 mod spend;
 
 pub use profile_providers::{
-    ProfileProviderWiring, profile_providers_from_config,
-    profile_providers_from_config_with_spend_guard,
+    ProfileProviderWiring, profile_providers_from_config, profile_providers_from_config_with_deps,
 };
 pub use provider_builder::{
-    ProviderBuildError, build_provider, build_provider_with_spend_guard, check_profile_available,
-    provider_binds_role_models,
+    ProviderBuildDeps, ProviderBuildError, build_provider, build_provider_with_deps,
+    check_profile_available, provider_binds_role_models,
 };
 pub use spend::build_spend_guard;
 
@@ -181,26 +180,24 @@ pub fn role_providers_from_config(
     config: &Config,
     recorder: Arc<dyn LatencyRecorder>,
 ) -> RoleProviders {
-    let guard = if config.topology.spend_limits.is_empty() {
-        None
-    } else {
-        Some(build_spend_guard(config, &data_dir()))
+    let deps = ProviderBuildDeps {
+        latency: Some(recorder),
+        spend_guard: (!config.topology.spend_limits.is_empty())
+            .then(|| build_spend_guard(config, &data_dir())),
     };
-    role_providers_from_config_with_spend_guard(config, recorder, guard.as_ref())
+    role_providers_from_config_with_deps(config, &deps)
 }
 
-/// Same as [`role_providers_from_config`], wiring a caller-owned shared [`liberado_provider::SpendGuard`].
-pub fn role_providers_from_config_with_spend_guard(
+/// Same as [`role_providers_from_config`], wiring caller-owned [`ProviderBuildDeps`].
+pub fn role_providers_from_config_with_deps(
     config: &Config,
-    recorder: Arc<dyn LatencyRecorder>,
-    spend_guard: Option<&Arc<liberado_provider::SpendGuard>>,
+    deps: &ProviderBuildDeps,
 ) -> RoleProviders {
     // The global default (base) provider. Absent key → watch-only.
     let Some(base_profile) = resolve_provider_profile(config, &config.topology.provider) else {
         return RoleProviders::none();
     };
-    let Some(base) = build_provider_with_spend_guard(config, base_profile, None, spend_guard).ok()
-    else {
+    let Some(base) = build_provider_with_deps(config, base_profile, None, deps).ok() else {
         return RoleProviders::none();
     };
     tracing::info!(model = base.model(), provider = %base_profile.name, "provider configured (base)");
@@ -219,7 +216,7 @@ pub fn role_providers_from_config_with_spend_guard(
                     .as_deref()
                     .and_then(|n| resolve_provider_profile(config, n))
                     .unwrap_or(base_profile);
-                let built = build_provider_with_spend_guard(config, profile, Some(ov), spend_guard)
+                let built = build_provider_with_deps(config, profile, Some(ov), deps)
                     .unwrap_or_else(|_| base.clone());
                 tracing::info!(
                     role = arole.as_str(),
@@ -234,7 +231,10 @@ pub fn role_providers_from_config_with_spend_guard(
             // Otherwise share the base provider (only the role tag differs).
             _ => base.clone(),
         };
-        MeteredProvider::wrap(inner, arole, recorder.clone())
+        match deps.latency.as_ref() {
+            Some(recorder) => MeteredProvider::wrap(inner, arole, Arc::clone(recorder)),
+            None => inner,
+        }
     };
 
     RoleProviders {

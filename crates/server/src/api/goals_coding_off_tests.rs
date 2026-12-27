@@ -9,7 +9,6 @@ use liberado_session::{
     DomainHint, DomainPackRunner, GoalResult, GoalSessionHub, GoalSessionStore, GoalSpec,
     InputChannel, LifeOpsDemoRunner, PackContext, PackError, SessionEvent, TerminalKind,
 };
-use std::time::Instant;
 use tower::ServiceExt;
 
 struct FinishImmediately;
@@ -47,41 +46,9 @@ fn app_with(config: liberado_bootstrap::Config) -> (Router, Arc<GoalSessionHub>)
     hub.register_pack(Arc::new(LifeOpsDemoRunner));
     hub.register_pack(Arc::new(FinishImmediately));
     let goals = Arc::new(hub);
-    let config = Arc::new(config);
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals: goals.clone(),
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: std::path::PathBuf::from("/tmp/liberado"),
-        sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-        dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-        config: config.clone(),
-        surfaces: crate::surfaces::LiveSurfaces::memory(config),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-    });
+    let mut state = AppState::inert_for_test(config);
+    state.goals = goals.clone();
+    let state = Arc::new(state);
     let app = Router::new()
         .route("/api/goals", axum::routing::post(goals_start))
         .route("/api/goals/domains", axum::routing::get(goals_domains))
@@ -160,42 +127,9 @@ async fn rewind_of_a_coding_session_names_the_missing_feature() {
 async fn domains_list_omits_coding_when_the_pack_is_not_registered() {
     let mut hub = GoalSessionHub::new(GoalSessionStore::new());
     hub.register_pack(Arc::new(LifeOpsDemoRunner));
-    let goals = Arc::new(hub);
-    let config = Arc::new(liberado_bootstrap::Config::default());
-    let (hook_tx, _hook_rx) = tokio::sync::mpsc::unbounded_channel();
-    let state = Arc::new(AppState {
-        start_time: Instant::now(),
-        reactions: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-        dispatcher_attached: false,
-        orchestrator_attached: false,
-        watcher_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        vault_path: "/tmp/vault".to_string(),
-        goals,
-        chat: None,
-        chat_tools: 0,
-        chat_tool_names: Vec::new(),
-        catalog: Arc::new(liberado_common::CapabilityCatalog::new()),
-        data_dir: std::path::PathBuf::from("/tmp/liberado"),
-        sessions_root: std::path::PathBuf::from("/tmp/liberado/sessions"),
-        main_agent_capabilities: liberado_common::CapabilitySet::empty(),
-        dispatcher_capabilities: liberado_common::CapabilitySet::empty(),
-        config: config.clone(),
-        surfaces: crate::surfaces::LiveSurfaces::memory(config),
-        sessions: Arc::new(Default::default()),
-        model_name: None,
-        provider: None,
-        hooks: std::collections::HashMap::new(),
-        hook_tx,
-        hook_idempotency: crate::hooks::IdempotencyCache::default(),
-        live_mcp: liberado_bootstrap::LiveMcpController::empty(),
-        drain: crate::shutdown::DrainGate::default(),
-        approval_hub: None,
-        outbox: None,
-        outbox_delivery: None,
-        spending: None,
-        life: None,
-        spend_guard: None,
-    });
+    let mut state = AppState::inert_for_test(liberado_bootstrap::Config::default());
+    state.goals = Arc::new(hub);
+    let state = Arc::new(state);
     let app = Router::new()
         .route("/api/goals/domains", axum::routing::get(goals_domains))
         .with_state(state);
