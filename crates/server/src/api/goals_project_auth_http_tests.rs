@@ -3,7 +3,6 @@
 //! S3/G4: coding goals refuse undeclared projects/paths at `POST /api/goals` (403).
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use axum::{
     Router,

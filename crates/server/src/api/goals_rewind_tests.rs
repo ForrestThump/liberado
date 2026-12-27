@@ -90,9 +90,8 @@ fn rewind_checkpoint_no_checkpoints_errors() {
 // ── the HTTP handler itself ─────────────────────────────────────────────────────────
 
 use axum::{Router, body::Body, http::Request};
-use liberado_common::{CapabilityCatalog, CapabilitySet, UtcStamp};
+use liberado_common::UtcStamp;
 use liberado_session::{GoalSessionHub, GoalSessionStore, SessionRecordStore};
-use std::time::Instant;
 use tower::ServiceExt;
 
 /// A coding-domain pack that finishes instantly: rewind only needs the session to exist with
