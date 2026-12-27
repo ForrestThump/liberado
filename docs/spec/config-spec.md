@@ -154,7 +154,7 @@ through the standard provider spend guard and latency journal:
 ```toml
 [roles.utility]
 provider = "gemini"
-model = "gemini-2.5-flash"
+model = "gemini-3.5-flash-lite"
 reasoning = "off"
 ```
 
