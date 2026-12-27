@@ -1,27 +1,47 @@
 //! Daily "Today" focus view: quick capture, Now & Next 3 tasks, one-tap habits,
 //! reminders snooze, and "Where was I?" context recovery.
 
+use std::collections::HashMap;
+
 use dioxus::prelude::*;
 
 use crate::components::sidebar::Route;
 
 pub mod api;
+pub mod gestures;
 pub mod model;
+mod sheet;
 
+use gestures::{
+    SwipeOutcome, TouchDragState, begin_touch, browser_now_ms, finish_touch, swipe_bg_class,
+    swipe_fg_class, update_touch,
+};
 use model::{
     RecentChatSummary, TodayHabit, TodayReminder, TodaySnapshot, TodayTask, habits_progress_label,
     tomorrow_ymd, visible_tasks,
 };
+use sheet::{TodayActionSheet, TodaySheetTarget};
+
+fn first_touch_xy(e: &Event<TouchData>) -> Option<(f64, f64)> {
+    let touches = e.data().touches();
+    let changed = e.data().touches_changed();
+    let pt = touches.first().or_else(|| changed.first())?;
+    let coords = pt.client_coordinates();
+    Some((coords.x, coords.y))
+}
 
 #[component]
 pub fn Today(
     api_base: String,
     mut route: Signal<Route>,
     mut active_conv_id: Signal<Option<String>>,
+    mut new_chat_nonce: Signal<u64>,
+    mut pending_chat_prompt: Signal<Option<String>>,
 ) -> Element {
     let mut refresh = use_signal(|| 0u64);
     let mut capture_text = use_signal(String::new);
     let mut status_msg = use_signal(|| None::<String>);
+    let mut undo_task = use_signal(|| None::<(String, String)>);
     let mut voice_recording = use_signal(|| false);
     let mut voice_busy = use_signal(|| false);
     let show_all_tasks = use_signal(|| false);
@@ -267,7 +287,38 @@ pub fn Today(
             }
 
             if let Some(msg) = status_msg() {
-                p { class: "today-status-banner", "{msg}" }
+                div { class: "today-status-banner",
+                    span { "{msg}" }
+                    if let Some((undo_id, _)) = undo_task() {
+                        button {
+                            class: "today-undo-btn",
+                            r#type: "button",
+                            onclick: {
+                                let base = api_base.clone();
+                                move |_| {
+                                    let base = base.clone();
+                                    let id = undo_id.clone();
+                                    #[cfg(target_arch = "wasm32")]
+                                    wasm_bindgen_futures::spawn_local(async move {
+                                        match api::reopen_task(&base, &id).await {
+                                            Ok(()) => {
+                                                undo_task.set(None);
+                                                status_msg.set(Some("Task restored.".into()));
+                                                refresh += 1;
+                                            }
+                                            Err(e) => status_msg.set(Some(e)),
+                                        }
+                                    });
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    {
+                                        let _ = (base, id, &mut undo_task, &mut status_msg, &mut refresh);
+                                    }
+                                }
+                            },
+                            "Undo"
+                        }
+                    }
+                }
             }
 
             match &*data.read() {
@@ -278,8 +329,11 @@ pub fn Today(
                         show_all_tasks,
                         refresh,
                         status_msg,
+                        undo_task,
                         route,
                         active_conv_id,
+                        new_chat_nonce,
+                        pending_chat_prompt,
                     }
                 },
                 Some(Err(err)) => rsx! {
@@ -303,11 +357,16 @@ fn TodayBody(
     mut show_all_tasks: Signal<bool>,
     mut refresh: Signal<u64>,
     mut status_msg: Signal<Option<String>>,
+    mut undo_task: Signal<Option<(String, String)>>,
     route: Signal<Route>,
     active_conv_id: Signal<Option<String>>,
+    new_chat_nonce: Signal<u64>,
+    pending_chat_prompt: Signal<Option<String>>,
 ) -> Element {
     let mut extracting_note = use_signal(|| false);
     let mut extracted_excerpt = use_signal(|| None::<String>);
+    let open_sheet = use_signal(|| None::<TodaySheetTarget>);
+    let micro_steps = use_signal(HashMap::<String, String>::new);
     let (tasks, hidden_count) = visible_tasks(&snapshot.now_tasks, show_all_tasks());
     let already_extracted =
         snapshot.daily_note_excerpt.is_some() && extracted_excerpt() == snapshot.daily_note_excerpt;
@@ -327,13 +386,16 @@ fn TodayBody(
                 if tasks.is_empty() {
                     p { class: "today-empty", "Clear slate. Add one small thing above or take a breath." }
                 } else {
+                    p { class: "today-gesture-hint", "Swipe right: done · Swipe left: archive · Hold or ⋯ for more" }
                     ul { class: "today-list",
                         for task in tasks.iter().cloned() {
                             TaskRow {
                                 key: "{task.id}",
                                 api_base: api_base.clone(),
                                 task,
-                                tomorrow: tomorrow.clone(),
+                                micro_steps,
+                                open_sheet,
+                                undo_task,
                                 refresh,
                                 status_msg,
                             }
@@ -389,12 +451,15 @@ fn TodayBody(
                 if snapshot.reminders.is_empty() {
                     p { class: "today-empty", "No pending reminders." }
                 } else {
+                    p { class: "today-gesture-hint", "Swipe right: done · Swipe left: tomorrow · Hold or ⋯ for more" }
                     ul { class: "today-list",
                         for rem in snapshot.reminders.iter().cloned() {
                             ReminderRow {
                                 key: "{rem.id}",
                                 api_base: api_base.clone(),
                                 reminder: rem,
+                                micro_steps,
+                                open_sheet,
                                 refresh,
                                 status_msg,
                             }
@@ -475,6 +540,23 @@ fn TodayBody(
                 }
             }
         }
+
+        if let Some(target) = open_sheet() {
+            TodayActionSheet {
+                api_base: api_base.clone(),
+                target,
+                tomorrow,
+                open_sheet,
+                micro_steps,
+                undo_task,
+                refresh,
+                status_msg,
+                route,
+                active_conv_id,
+                new_chat_nonce,
+                pending_chat_prompt,
+            }
+        }
     }
 }
 
@@ -482,104 +564,118 @@ fn TodayBody(
 fn TaskRow(
     api_base: String,
     task: TodayTask,
-    tomorrow: Option<String>,
+    micro_steps: Signal<HashMap<String, String>>,
+    mut open_sheet: Signal<Option<TodaySheetTarget>>,
+    mut undo_task: Signal<Option<(String, String)>>,
     mut refresh: Signal<u64>,
     mut status_msg: Signal<Option<String>>,
 ) -> Element {
-    let mut micro_step = use_signal(|| None::<String>);
-    let mut shrinking = use_signal(|| false);
+    let mut drag = use_signal(|| None::<TouchDragState>);
+    let offset_x = drag().map(|d| d.offset_x).unwrap_or(0.0);
+    let dragging = drag().map(|d| d.locked_horizontal).unwrap_or(false);
+    let step = micro_steps().get(&format!("task:{}", task.id)).cloned();
 
-    let task_id = task.id.clone();
-    let complete_base = api_base.clone();
-    let on_complete = move |_| {
-        let base = complete_base.clone();
-        let id = task_id.clone();
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move {
-            match api::complete_task(&base, &id).await {
-                Ok(()) => {
-                    status_msg.set(Some("Task completed.".into()));
-                    refresh += 1;
-                }
-                Err(e) => status_msg.set(Some(e)),
-            }
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (base, id, &mut refresh, &mut status_msg);
-        }
-    };
+    let task_for_menu = task.clone();
+    let task_for_ctx = task.clone();
+    let task_for_end = task.clone();
+    let base_for_end = api_base.clone();
 
-    let snooze_id = task.id.clone();
-    let snooze_base = api_base.clone();
-    let snooze_date = tomorrow.clone();
-    let on_snooze = move |_| {
-        let Some(date) = snooze_date.clone() else {
-            return;
-        };
-        let base = snooze_base.clone();
-        let id = snooze_id.clone();
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move {
-            match api::snooze_task(&base, &id, &date).await {
-                Ok(()) => {
-                    status_msg.set(Some("Moved to tomorrow.".into()));
-                    refresh += 1;
-                }
-                Err(e) => status_msg.set(Some(e)),
-            }
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (base, id, date, &mut refresh, &mut status_msg);
-        }
-    };
-
-    let shrink_base = api_base.clone();
-    let shrink_text = task.text.clone();
-    let on_shrink = move |_| {
-        if shrinking() {
-            return;
-        }
-        let base = shrink_base.clone();
-        let text = shrink_text.clone();
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move {
-            shrinking.set(true);
-            match api::shrink_item(&base, &text).await {
-                Ok(step) => micro_step.set(Some(step)),
-                Err(e) => status_msg.set(Some(e)),
-            }
-            shrinking.set(false);
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (base, text, &mut micro_step, &mut shrinking, &mut status_msg);
-        }
-    };
+    let fg_cls = swipe_fg_class(dragging);
+    let bg_cls = swipe_bg_class(offset_x);
 
     rsx! {
-        li { class: "today-row today-row-stacked",
-            div { class: "today-row-main",
-                span { class: "today-row-text", "{task.text}" }
-                if let Some(due) = &task.due_date {
-                    span { class: "today-meta", "due {due}" }
-                }
-                if let Some(step) = micro_step() {
-                    span { class: "today-micro-step", "First 2-min step: {step}" }
-                }
+        li { class: "today-swipe-wrap",
+            div { class: "{bg_cls}",
+                span { class: "today-swipe-label left", "✓ Done" }
+                span { class: "today-swipe-label right", "Archive" }
             }
-            div { class: "today-row-actions",
-                button { class: "today-chip-btn", r#type: "button", onclick: on_complete, "Done" }
-                if tomorrow.is_some() {
-                    button { class: "today-chip-btn", r#type: "button", onclick: on_snooze, "Tomorrow" }
+            div {
+                class: "{fg_cls}",
+                style: "transform: translateX({offset_x}px);",
+                ontouchstart: move |e| {
+                    if let Some((x, y)) = first_touch_xy(&e) {
+                        drag.set(Some(begin_touch(x, y, browser_now_ms())));
+                    }
+                },
+                ontouchmove: move |e| {
+                    if let Some((x, y)) = first_touch_xy(&e)
+                        && let Some(mut state) = drag()
+                    {
+                        update_touch(&mut state, x, y);
+                        drag.set(Some(state));
+                    }
+                },
+                ontouchend: move |_| {
+                    let Some(state) = drag.take() else {
+                        return;
+                    };
+                    match finish_touch(state, browser_now_ms()) {
+                        SwipeOutcome::Right => {
+                            let base = base_for_end.clone();
+                            let id = task_for_end.id.clone();
+                            let label = task_for_end.text.clone();
+                            #[cfg(target_arch = "wasm32")]
+                            wasm_bindgen_futures::spawn_local(async move {
+                                match api::complete_task(&base, &id).await {
+                                    Ok(()) => {
+                                        undo_task.set(Some((id, label)));
+                                        status_msg.set(Some("Task completed.".into()));
+                                        refresh += 1;
+                                    }
+                                    Err(e) => status_msg.set(Some(e)),
+                                }
+                            });
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                let _ = (base, id, label, &mut undo_task, &mut status_msg, &mut refresh);
+                            }
+                        }
+                        SwipeOutcome::Left => {
+                            let base = base_for_end.clone();
+                            let id = task_for_end.id.clone();
+                            #[cfg(target_arch = "wasm32")]
+                            wasm_bindgen_futures::spawn_local(async move {
+                                match api::archive_task(&base, &id).await {
+                                    Ok(()) => {
+                                        undo_task.set(None);
+                                        status_msg.set(Some("Task archived.".into()));
+                                        refresh += 1;
+                                    }
+                                    Err(e) => status_msg.set(Some(e)),
+                                }
+                            });
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                let _ = (base, id, &mut undo_task, &mut status_msg, &mut refresh);
+                            }
+                        }
+                        SwipeOutcome::LongPress => {
+                            open_sheet.set(Some(TodaySheetTarget::Task(task_for_end.clone())));
+                        }
+                        SwipeOutcome::None => {}
+                    }
+                },
+                ontouchcancel: move |_| drag.set(None),
+                oncontextmenu: move |e| {
+                    e.prevent_default();
+                    open_sheet.set(Some(TodaySheetTarget::Task(task_for_ctx.clone())));
+                },
+                div { class: "today-row-main",
+                    span { class: "today-row-text", "{task.text}" }
+                    if let Some(due) = &task.due_date {
+                        span { class: "today-meta", "due {due}" }
+                    }
+                    if let Some(s) = step {
+                        span { class: "today-micro-step", "First 2-min step: {s}" }
+                    }
                 }
                 button {
-                    class: "today-chip-btn",
+                    class: "today-more-btn",
                     r#type: "button",
-                    disabled: shrinking(),
-                    onclick: on_shrink,
-                    if shrinking() { "…" } else { "Shrink it" }
+                    title: "Task actions",
+                    "aria-label": "Task actions",
+                    onclick: move |_| open_sheet.set(Some(TodaySheetTarget::Task(task_for_menu.clone()))),
+                    "⋯"
                 }
             }
         }
@@ -632,118 +728,112 @@ fn HabitRow(
 fn ReminderRow(
     api_base: String,
     reminder: TodayReminder,
+    micro_steps: Signal<HashMap<String, String>>,
+    mut open_sheet: Signal<Option<TodaySheetTarget>>,
     mut refresh: Signal<u64>,
     mut status_msg: Signal<Option<String>>,
 ) -> Element {
-    let mut micro_step = use_signal(|| None::<String>);
-    let mut shrinking = use_signal(|| false);
+    let mut drag = use_signal(|| None::<TouchDragState>);
+    let offset_x = drag().map(|d| d.offset_x).unwrap_or(0.0);
+    let dragging = drag().map(|d| d.locked_horizontal).unwrap_or(false);
+    let step = micro_steps().get(&format!("rem:{}", reminder.id)).cloned();
 
-    let id = reminder.id;
-    let done_base = api_base.clone();
-    let on_done = move |_| {
-        let base = done_base.clone();
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move {
-            match api::complete_reminder(&base, id).await {
-                Ok(()) => {
-                    status_msg.set(Some("Reminder completed.".into()));
-                    refresh += 1;
-                }
-                Err(e) => status_msg.set(Some(e)),
-            }
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (base, id, &mut refresh, &mut status_msg);
-        }
-    };
+    let rem_for_menu = reminder.clone();
+    let rem_for_ctx = reminder.clone();
+    let rem_for_end = reminder.clone();
+    let base_for_end = api_base.clone();
 
-    let snooze15_base = api_base.clone();
-    let on_snooze_15 = move |_| {
-        let base = snooze15_base.clone();
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move {
-            match api::snooze_reminder(&base, id, 15).await {
-                Ok(()) => {
-                    status_msg.set(Some("Snoozed 15 minutes.".into()));
-                    refresh += 1;
-                }
-                Err(e) => status_msg.set(Some(e)),
-            }
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (base, id, &mut refresh, &mut status_msg);
-        }
-    };
-
-    let tomorrow_base = api_base.clone();
-    let on_tomorrow = move |_| {
-        let base = tomorrow_base.clone();
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move {
-            match api::tomorrow_reminder(&base, id).await {
-                Ok(()) => {
-                    status_msg.set(Some("Moved reminder to tomorrow morning.".into()));
-                    refresh += 1;
-                }
-                Err(e) => status_msg.set(Some(e)),
-            }
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (base, id, &mut refresh, &mut status_msg);
-        }
-    };
-
-    let shrink_base = api_base.clone();
-    let shrink_title = reminder.title.clone();
-    let on_shrink = move |_| {
-        if shrinking() {
-            return;
-        }
-        let base = shrink_base.clone();
-        let title = shrink_title.clone();
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move {
-            shrinking.set(true);
-            match api::shrink_item(&base, &title).await {
-                Ok(step) => micro_step.set(Some(step)),
-                Err(e) => status_msg.set(Some(e)),
-            }
-            shrinking.set(false);
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (
-                base,
-                title,
-                &mut micro_step,
-                &mut shrinking,
-                &mut status_msg,
-            );
-        }
-    };
+    let fg_cls = swipe_fg_class(dragging);
+    let bg_cls = swipe_bg_class(offset_x);
 
     rsx! {
-        li { class: "today-row today-row-stacked",
-            div { class: "today-row-main",
-                span { class: "today-row-text", "{reminder.title}" }
-                span { class: "today-meta", "{reminder.state}" }
-                if let Some(step) = micro_step() {
-                    span { class: "today-micro-step", "First 2-min step: {step}" }
-                }
+        li { class: "today-swipe-wrap",
+            div { class: "{bg_cls}",
+                span { class: "today-swipe-label left", "✓ Done" }
+                span { class: "today-swipe-label right", "Tomorrow" }
             }
-            div { class: "today-row-actions",
-                button { class: "today-chip-btn", r#type: "button", onclick: on_done, "Done" }
-                button { class: "today-chip-btn", r#type: "button", onclick: on_snooze_15, "+15m" }
-                button { class: "today-chip-btn", r#type: "button", onclick: on_tomorrow, "Tomorrow" }
+            div {
+                class: "{fg_cls}",
+                style: "transform: translateX({offset_x}px);",
+                ontouchstart: move |e| {
+                    if let Some((x, y)) = first_touch_xy(&e) {
+                        drag.set(Some(begin_touch(x, y, browser_now_ms())));
+                    }
+                },
+                ontouchmove: move |e| {
+                    if let Some((x, y)) = first_touch_xy(&e)
+                        && let Some(mut state) = drag()
+                    {
+                        update_touch(&mut state, x, y);
+                        drag.set(Some(state));
+                    }
+                },
+                ontouchend: move |_| {
+                    let Some(state) = drag.take() else {
+                        return;
+                    };
+                    match finish_touch(state, browser_now_ms()) {
+                        SwipeOutcome::Right => {
+                            let base = base_for_end.clone();
+                            let id = rem_for_end.id;
+                            #[cfg(target_arch = "wasm32")]
+                            wasm_bindgen_futures::spawn_local(async move {
+                                match api::complete_reminder(&base, id).await {
+                                    Ok(()) => {
+                                        status_msg.set(Some("Reminder completed.".into()));
+                                        refresh += 1;
+                                    }
+                                    Err(e) => status_msg.set(Some(e)),
+                                }
+                            });
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                let _ = (base, id, &mut status_msg, &mut refresh);
+                            }
+                        }
+                        SwipeOutcome::Left => {
+                            let base = base_for_end.clone();
+                            let id = rem_for_end.id;
+                            #[cfg(target_arch = "wasm32")]
+                            wasm_bindgen_futures::spawn_local(async move {
+                                match api::tomorrow_reminder(&base, id).await {
+                                    Ok(()) => {
+                                        status_msg.set(Some("Moved reminder to tomorrow morning.".into()));
+                                        refresh += 1;
+                                    }
+                                    Err(e) => status_msg.set(Some(e)),
+                                }
+                            });
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                let _ = (base, id, &mut status_msg, &mut refresh);
+                            }
+                        }
+                        SwipeOutcome::LongPress => {
+                            open_sheet.set(Some(TodaySheetTarget::Reminder(rem_for_end.clone())));
+                        }
+                        SwipeOutcome::None => {}
+                    }
+                },
+                ontouchcancel: move |_| drag.set(None),
+                oncontextmenu: move |e| {
+                    e.prevent_default();
+                    open_sheet.set(Some(TodaySheetTarget::Reminder(rem_for_ctx.clone())));
+                },
+                div { class: "today-row-main",
+                    span { class: "today-row-text", "{reminder.title}" }
+                    span { class: "today-meta", "{reminder.state}" }
+                    if let Some(s) = step {
+                        span { class: "today-micro-step", "First 2-min step: {s}" }
+                    }
+                }
                 button {
-                    class: "today-chip-btn",
+                    class: "today-more-btn",
                     r#type: "button",
-                    disabled: shrinking(),
-                    onclick: on_shrink,
-                    if shrinking() { "…" } else { "Shrink it" }
+                    title: "Reminder actions",
+                    "aria-label": "Reminder actions",
+                    onclick: move |_| open_sheet.set(Some(TodaySheetTarget::Reminder(rem_for_menu.clone()))),
+                    "⋯"
                 }
             }
         }

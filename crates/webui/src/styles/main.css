@@ -4883,3 +4883,193 @@ body {
     font-size: 0.78rem;
     opacity: 0.85;
 }
+
+.today-status-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+}
+
+.today-undo-btn {
+    padding: 0.2rem 0.55rem;
+    border-radius: 0.35rem;
+    border: 1px solid var(--lib-accent, #f5a623);
+    background: transparent;
+    color: var(--lib-accent, #f5a623);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.today-gesture-hint {
+    margin: -0.25rem 0 0.35rem;
+    font-size: 0.72rem;
+    opacity: 0.55;
+}
+
+.today-swipe-wrap {
+    position: relative;
+    overflow: hidden;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 0.4rem;
+}
+
+.today-swipe-wrap:last-child {
+    border-bottom: none;
+}
+
+.today-swipe-bg {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0.85rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity 120ms ease;
+    pointer-events: none;
+}
+
+.today-swipe-bg.swipe-right {
+    opacity: 1;
+    background: rgba(34, 197, 94, 0.22);
+    color: #4ade80;
+}
+
+.today-swipe-bg.swipe-left {
+    opacity: 1;
+    background: rgba(245, 158, 11, 0.22);
+    color: #fbbf24;
+}
+
+.today-swipe-bg.swipe-right .today-swipe-label.right,
+.today-swipe-bg.swipe-left .today-swipe-label.left {
+    opacity: 0;
+}
+
+.today-swipe-fg {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.2rem;
+    background: var(--lib-surface, #16181d);
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    transition: transform 180ms ease;
+}
+
+.today-swipe-fg.dragging {
+    transition: none;
+}
+
+.today-more-btn {
+    flex-shrink: 0;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.4rem;
+    border: none;
+    background: transparent;
+    color: inherit;
+    opacity: 0.6;
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.today-more-btn:hover,
+.today-more-btn:focus-visible {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.today-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0.75rem;
+}
+
+.today-sheet {
+    width: 100%;
+    max-width: 26rem;
+    background: var(--lib-surface, #1b1e25);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 0.85rem;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.today-sheet-title {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+    line-height: 1.35;
+    word-break: break-word;
+}
+
+.today-sheet-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.today-sheet-btn {
+    width: 100%;
+    padding: 0.65rem 0.85rem;
+    border-radius: 0.5rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    font-size: 0.9rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.today-sheet-btn.primary {
+    border-color: rgba(34, 197, 94, 0.45);
+    background: rgba(34, 197, 94, 0.14);
+    color: #86efac;
+    font-weight: 600;
+}
+
+.today-sheet-btn.accent {
+    border-color: rgba(245, 166, 35, 0.45);
+    background: rgba(245, 166, 35, 0.14);
+    color: var(--lib-accent, #f5a623);
+    font-weight: 600;
+}
+
+.today-sheet-btn.danger {
+    border-color: rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+}
+
+.today-sheet-btn.subtle {
+    border-color: transparent;
+    background: transparent;
+    opacity: 0.7;
+    text-align: center;
+}
+
+@media (min-width: 720px) {
+    .today-sheet-backdrop {
+        align-items: center;
+    }
+}

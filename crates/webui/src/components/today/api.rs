@@ -41,6 +41,22 @@ pub async fn complete_task(api_base: &str, id: &str) -> Result<(), String> {
     .await
 }
 
+pub async fn reopen_task(api_base: &str, id: &str) -> Result<(), String> {
+    post_ok(
+        &format!("{api_base}/api/life/tasks/{id}/reopen"),
+        &json!({}),
+    )
+    .await
+}
+
+pub async fn archive_task(api_base: &str, id: &str) -> Result<(), String> {
+    post_ok(
+        &format!("{api_base}/api/life/tasks/{id}/archive"),
+        &json!({}),
+    )
+    .await
+}
+
 pub async fn snooze_task(api_base: &str, id: &str, due_date: &str) -> Result<(), String> {
     post_ok(
         &format!("{api_base}/api/life/tasks/{id}/snooze"),

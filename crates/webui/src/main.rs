@@ -165,6 +165,7 @@ fn App() -> Element {
     // view and back.
     let incognito = use_signal(|| false);
     let new_chat_nonce = use_signal(|| 0u64);
+    let pending_chat_prompt = use_signal(|| None::<String>);
     let list_epoch = use_signal(u64::default);
     // Pickers, kept here because Chat owns where they're opened from — they're owned here so the
     // Back-gesture layer stack stays in one place.
@@ -346,6 +347,8 @@ fn App() -> Element {
                                     api_base: base.clone(),
                                     route,
                                     active_conv_id,
+                                    new_chat_nonce,
+                                    pending_chat_prompt,
                                 }
                             }
                         },
@@ -365,6 +368,7 @@ fn App() -> Element {
                                 active_surface,
                                 list_epoch,
                                 active_project,
+                                pending_chat_prompt,
                                 phone_scroll_header: if is_narrow() {
                                     Some(rsx! {
                                         GrokAppHeader {
