@@ -574,7 +574,14 @@ profile = "full"
         let nodes = build_runtime_nodes(&runtime_topology());
         assert!(nodes.windows(2).all(|pair| pair[0].id <= pair[1].id));
 
-        let vault = node(&nodes, "vault");
+        assert_vault_and_provider_nodes(&nodes);
+        assert_mcp_transport_nodes(&nodes);
+        assert_profile_and_project_nodes(&nodes);
+        assert_schedule_hook_and_notifier_nodes(&nodes);
+    }
+
+    fn assert_vault_and_provider_nodes(nodes: &[MapNode]) {
+        let vault = node(nodes, "vault");
         assert_eq!(vault.layer.as_str(), "store");
         assert_eq!(
             vault.meta.get("path").map(String::as_str),
@@ -582,17 +589,19 @@ profile = "full"
         );
         assert!(vault.enabled);
 
-        let alpha = node(&nodes, "provider:alpha");
+        let alpha = node(nodes, "provider:alpha");
         assert_eq!(alpha.layer.as_str(), "foundation");
         assert_eq!(
             alpha.meta.get("base_url").map(String::as_str),
             Some("https://alpha.example")
         );
         assert_eq!(alpha.meta.get("active").map(String::as_str), Some("true"));
-        let beta = node(&nodes, "provider:beta");
+        let beta = node(nodes, "provider:beta");
         assert!(!beta.meta.contains_key("active"));
+    }
 
-        let stdio = node(&nodes, "mcp:stdio");
+    fn assert_mcp_transport_nodes(nodes: &[MapNode]) {
+        let stdio = node(nodes, "mcp:stdio");
         assert_eq!(
             stdio.meta.get("transport").map(String::as_str),
             Some("stdio")
@@ -611,7 +620,7 @@ profile = "full"
             Some("true")
         );
 
-        let http = node(&nodes, "mcp:http");
+        let http = node(nodes, "mcp:http");
         assert_eq!(http.description, "MCP server");
         assert_eq!(http.meta.get("transport").map(String::as_str), Some("http"));
         assert_eq!(
@@ -623,7 +632,7 @@ profile = "full"
             Some("false")
         );
 
-        let docker = node(&nodes, "mcp:docker");
+        let docker = node(nodes, "mcp:docker");
         assert_eq!(
             docker.meta.get("transport").map(String::as_str),
             Some("docker")
@@ -633,7 +642,7 @@ profile = "full"
             Some("ghcr.io/example/tools:latest")
         );
 
-        let managed = node(&nodes, "mcp:managed");
+        let managed = node(nodes, "mcp:managed");
         assert_eq!(
             managed.meta.get("transport").map(String::as_str),
             Some("managed")
@@ -642,12 +651,14 @@ profile = "full"
             managed.meta.get("managed").map(String::as_str),
             Some("true")
         );
+    }
 
-        let pool = node(&nodes, "pool:workers");
+    fn assert_profile_and_project_nodes(nodes: &[MapNode]) {
+        let pool = node(nodes, "pool:workers");
         assert_eq!(pool.layer.as_str(), "kernel");
         assert!(!pool.enabled);
 
-        let full = node(&nodes, "profile:full");
+        let full = node(nodes, "profile:full");
         assert_eq!(full.layer.as_str(), "kernel");
         assert_eq!(full.meta.get("domain").map(String::as_str), Some("life"));
         assert_eq!(
@@ -659,10 +670,10 @@ profile = "full"
             Some("full profile")
         );
         assert!(!full.enabled);
-        let bare = node(&nodes, "profile:bare");
+        let bare = node(nodes, "profile:bare");
         assert!(bare.meta.is_empty());
 
-        let project = node(&nodes, "project:repo");
+        let project = node(nodes, "project:repo");
         assert_eq!(project.layer.as_str(), "pack");
         assert_eq!(
             project.meta.get("root").map(String::as_str),
@@ -674,8 +685,10 @@ profile = "full"
         );
         assert_eq!(project.meta.get("name").map(String::as_str), Some("repo"));
         assert!(!project.enabled);
+    }
 
-        let schedule = node(&nodes, "schedule:nightly");
+    fn assert_schedule_hook_and_notifier_nodes(nodes: &[MapNode]) {
+        let schedule = node(nodes, "schedule:nightly");
         assert_eq!(schedule.layer.as_str(), "kernel");
         assert_eq!(
             schedule.meta.get("days").map(String::as_str),
@@ -696,7 +709,7 @@ profile = "full"
         );
         assert!(!schedule.enabled);
 
-        let hook = node(&nodes, "hook:deploy");
+        let hook = node(nodes, "hook:deploy");
         assert_eq!(hook.layer.as_str(), "service");
         assert_eq!(
             hook.meta.get("secret_ref").map(String::as_str),
@@ -706,7 +719,7 @@ profile = "full"
         assert_eq!(hook.meta.get("profile").map(String::as_str), Some("full"));
         assert!(!hook.enabled);
 
-        let notifier = node(&nodes, "notifier:telegram");
+        let notifier = node(nodes, "notifier:telegram");
         assert_eq!(notifier.layer.as_str(), "foundation");
         assert!(notifier.enabled);
         assert!(notifier.meta.is_empty());
