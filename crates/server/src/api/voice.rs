@@ -639,4 +639,48 @@ mod tests {
         assert_eq!(parsed.notes_appended, vec!["Clinic closes at 5pm"]);
         assert_eq!(parsed.summary, "Saved 1 task, 1 note.");
     }
+
+    #[tokio::test]
+    async fn voice_error_maps_each_variant_to_expected_http_status() {
+        let cases = [
+            (
+                VoiceError::BadRequest("bad".into()),
+                StatusCode::BAD_REQUEST,
+                "bad",
+            ),
+            (
+                VoiceError::SpendBlocked("cap".into()),
+                StatusCode::TOO_MANY_REQUESTS,
+                "cap",
+            ),
+            (
+                VoiceError::Unavailable("missing key".into()),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "missing key",
+            ),
+            (
+                VoiceError::Upstream("timeout".into()),
+                StatusCode::BAD_GATEWAY,
+                "timeout",
+            ),
+        ];
+        for (err, expected_status, expected_msg) in cases {
+            let resp = err.into_response();
+            assert_eq!(resp.status(), expected_status);
+            let body = axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap();
+            let parsed: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(parsed["error"], expected_msg);
+        }
+
+        assert!(matches!(
+            validate_audio_input("   ", "audio/webm"),
+            Err(VoiceError::BadRequest(_))
+        ));
+        assert!(matches!(
+            validate_audio_input("AAAA", "text/plain"),
+            Err(VoiceError::BadRequest(_))
+        ));
+    }
 }
