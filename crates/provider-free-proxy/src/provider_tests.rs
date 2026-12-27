@@ -508,5 +508,72 @@ async fn malformed_body_after_200_cools_candidate_instead_of_making_it_sticky() 
     assert_eq!(turn2.content.as_deref(), Some("healthy second"));
 }
 
+#[tokio::test]
+async fn spend_guard_skips_capped_gemini_candidate_and_falls_over_to_free_provider() {
+    let gemini_server = MockServer::start().await;
+    let groq_server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1beta/openai/chat/completions"))
+        .respond_with(completion("should not call capped gemini"))
+        .expect(0)
+        .mount(&gemini_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/openai/v1/chat/completions"))
+        .respond_with(completion("from groq"))
+        .expect(1)
+        .mount(&groq_server)
+        .await;
+
+    let guard = Arc::new(liberado_provider::SpendGuard::new_utc(
+        vec![liberado_provider::SpendBucketRule {
+            bucket: "gemini".into(),
+            monthly_limit_usd: 0.01,
+            reset_day: 25,
+            safety_multiplier: 1.0,
+        }],
+        liberado_provider::PricingCatalog::default(),
+        None,
+    ));
+    // Exhaust the $0.01 gemini bucket before the turn.
+    guard.record_usage("gemini", "gemini-decision-2", 100_000, 0, 0);
+
+    let first = FreeModel::fixture("gemini-2.5-flash", 1_000_000, true).with_provider("gemini");
+    let second = FreeModel::fixture("llama-3.1-8b-instant", 64_000, true).with_provider("groq");
+    let resolver = Arc::new(BestFreeModelResolver::new(
+        Arc::new(FixedDiscovery(vec![first, second])),
+        Arc::new(FailingBenchmarks),
+        Arc::new(EmptyScrapes),
+        Duration::from_secs(3600),
+    ));
+    let config = ProxyConfig {
+        max_attempts: 3,
+        attempt_timeout: DEFAULT_ATTEMPT_TIMEOUT,
+        registry: providers::UpstreamRegistry::from_upstreams([
+            providers::Upstream::new_for_tests(
+                "gemini",
+                format!("{}/v1beta/openai", gemini_server.uri()),
+                "gm-key",
+                providers::BillingKind::RateLimitedFree,
+            ),
+            providers::Upstream::new_for_tests(
+                "groq",
+                format!("{}/openai/v1", groq_server.uri()),
+                "gq-key",
+                providers::BillingKind::RateLimitedFree,
+            ),
+        ]),
+    };
+    let provider = FreeRouterProvider::from_service(ProxyService::new(resolver, config), "auto")
+        .with_spend_guard(guard);
+
+    let reply = provider
+        .complete(one_turn())
+        .await
+        .expect("must skip capped gemini and serve groq");
+    assert_eq!(reply.content.as_deref(), Some("from groq"));
+}
+
 #[allow(dead_code)]
 fn _name_map_is_same_shape(_: ToolNameMap) {}

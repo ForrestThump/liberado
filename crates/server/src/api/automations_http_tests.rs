@@ -55,6 +55,7 @@ fn app_with_topology(schedules: Vec<CronSchedule>, hooks: Vec<HookConfig>) -> Ro
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
         surfaces: crate::surfaces::LiveSurfaces::inert(),
     });
     Router::new()

@@ -168,8 +168,12 @@ async fn assemble_daemon(
     // the daemon/chat get the role-specific providers via `providers`.
     let latency_recorder: Arc<dyn liberado_provider::LatencyRecorder> =
         crate::latency::JsonlLatencyRecorder::spawn();
-    let providers =
-        liberado_bootstrap::role_providers_from_config(&config, Arc::clone(&latency_recorder));
+    let spend_guard = liberado_bootstrap::build_spend_guard(&config, &liberado_config::data_dir());
+    let providers = liberado_bootstrap::role_providers_from_config_with_spend_guard(
+        &config,
+        Arc::clone(&latency_recorder),
+        Some(&spend_guard),
+    );
     let provider = providers.primary.clone();
     let dispatcher_attached = provider.is_some();
     let model_name = provider.as_ref().map(|p| p.model().to_string());
@@ -221,6 +225,7 @@ async fn assemble_daemon(
             goals: goals.clone(),
             surfaces: surfaces.clone(),
             tool_journal: latency_recorder,
+            spend_guard: Arc::clone(&spend_guard),
         },
     )
     .await;
@@ -325,6 +330,7 @@ async fn assemble_daemon(
         outbox_delivery,
         spending: None,
         life: open_life_service(&vault_path, outbox_for_life, &config).await,
+        spend_guard: Some(spend_guard),
     });
 
     if let Some(chat) = &state.chat {
@@ -782,6 +788,8 @@ struct SessionEngine {
     surfaces: crate::surfaces::LiveSurfaces,
     /// Same journal as the LLM rows. Attached to the face executor only.
     tool_journal: Arc<dyn liberado_provider::LatencyRecorder>,
+    /// Shared monthly API spend guard across providers and Gemini Decision 2 surfacing.
+    spend_guard: Arc<liberado_provider::SpendGuard>,
 }
 
 async fn build_chat(
@@ -798,6 +806,7 @@ async fn build_chat(
         goals,
         surfaces,
         tool_journal,
+        spend_guard,
     } = engine;
     // The chat face runs on the `main_agent` role provider; its `delegate` classifier uses the
     // `dispatcher` role provider (falling back to the face provider if somehow unset).
@@ -913,9 +922,9 @@ async fn build_chat(
     );
 
     sessions = sessions.with_agent_workspace(workspace);
-    sessions = crate::profile_providers::attach(sessions, config);
+    sessions = crate::profile_providers::attach(sessions, config, Some(&spend_guard));
     sessions = crate::profile_budgets::attach(sessions, config, &surfaces.profiles.renamed_pairs());
-    sessions = attach_tool_surfacing(sessions, config, vault_path);
+    sessions = attach_tool_surfacing(sessions, config, vault_path, &spend_guard);
 
     log_chat_boot_summary(&ChatBootLog {
         compact_enabled,
@@ -961,6 +970,7 @@ fn attach_tool_surfacing(
     sessions: ChatSessions,
     config: &liberado_config::Config,
     vault_path: &Path,
+    spend_guard: &Arc<liberado_provider::SpendGuard>,
 ) -> ChatSessions {
     let cfg = &config.topology.main_agent.tool_surfacing;
     let policy = liberado_main_agent::SurfacingPolicy {
@@ -970,8 +980,10 @@ fn attach_tool_surfacing(
         max_skills: cfg.max_skills,
         always_surface: cfg.always_surface.clone(),
     };
-    let surfacer: Arc<dyn liberado_main_agent::ToolSurfacer> =
-        Arc::new(tool_surfacer::GeminiDecisionSurfacer::from_config(cfg));
+    let surfacer: Arc<dyn liberado_main_agent::ToolSurfacer> = Arc::new(
+        tool_surfacer::GeminiDecisionSurfacer::from_config(cfg)
+            .with_spend_guard(Arc::clone(spend_guard)),
+    );
     let skill_dirs = resolve_skill_dirs(cfg, vault_path);
     info!(
         enabled = cfg.enabled,

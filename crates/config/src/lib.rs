@@ -51,7 +51,7 @@ pub use liberado_config_loader::{
     ModelCompactionSettings, Policy, PoolConfig, ProjectConfig, ProviderFallback, ProviderKind,
     ProviderProfile, RemindersConfig, ResolvedProfile, RoleOverride, ScheduleCatchUpSpec,
     ScheduleTiming, SessionProfile, ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig,
-    ShepherdReviewConfig, SubagentIsolation, TelegramApprovalsTuning, ToolImpact,
+    ShepherdReviewConfig, SpendLimitConfig, SubagentIsolation, TelegramApprovalsTuning, ToolImpact,
     ToolSurfacingConfig, Topology, Tuning, UnmappedPolicy, VaultRemindersConfig,
     WEEKLY_SPENDING_JOB, WebAuthnConfig, WeeklySpendingConfig, ZonePolicy,
     has_enabled_weekly_schedule, managed_binary_path, resolve_declared_zone, weekly_open_clock,

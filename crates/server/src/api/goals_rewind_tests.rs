@@ -193,6 +193,7 @@ fn rewind_app() -> (Router, Arc<GoalSessionHub>, Arc<GoalSessionStore>) {
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
     });
 
     let app = Router::new()

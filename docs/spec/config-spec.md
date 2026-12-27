@@ -101,4 +101,26 @@ from `skills/personal/` (working directory or beside the installed binary), `<co
 `skills_dirs`, and `<vault>/skills/`. Surfacing only narrows within the session grant;
 `tool_search` and `load_skill` remain available to activate remaining granted tools on demand.
 
+## Monthly API spend limits (`[[spend_limits]]`)
+
+Optional `[[spend_limits]]` entries in `topology.toml` enforce local monthly USD hard cutoffs per
+provider bucket (persisted to `<data_dir>/spend/events.jsonl` across restarts and reset at `00:00`
+in `[topology].timezone` on `reset_day`):
+
+```toml
+[[spend_limits]]
+provider = "gemini"
+monthly_limit_usd = 9.50
+reset_day = 25               # 1..=31 (clamped to shorter months)
+safety_multiplier = 1.0      # optional conservative multiplier (>= 1.0)
+```
+
+A `"gemini"` bucket is shared across all Gemini call sites: any `[[providers]]` entry targeting
+`generativelanguage.googleapis.com` or `GEMINI_API_KEY`, `[main_agent.tool_surfacing]` using
+`provider = "gemini_decisions"`, and `free-router`'s `gemini` adapter. Built-in Gemini token rates
+match `https://aistudio.google.com/docs/pricing`, and any `[[models]]` `prices` entry overrides
+them. Once spend reaches `monthly_limit_usd`, outbound LLM calls fail fast before hitting the
+endpoint, `gemini_decisions` falls back cleanly to local keyword surfacing, and `free-router` skips
+`gemini/*` candidates. Live cycle status is exposed at `GET /api/spend`.
+
 

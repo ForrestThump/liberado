@@ -23,6 +23,7 @@ impl Default for Topology {
             providers: default_providers(),
             acp: AcpConfig::default(),
             api: super::ApiConfig::default(),
+            spend_limits: Vec::new(),
             models: Vec::new(),
             model_roles: HashMap::new(),
             mcps: Vec::new(),

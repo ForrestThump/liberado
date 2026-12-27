@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use super::life::LifeConfig;
 pub use super::schedule_form::CronSchedule;
 use super::shepherd::ShepherdConfig;
+use super::spend_limits::SpendLimitConfig;
 use super::vault_reminders::VaultRemindersConfig;
 use super::weekly_spending::WeeklySpendingConfig;
 use liberado_common::{
@@ -55,6 +56,10 @@ pub struct Topology {
     /// shape that needs none.
     #[serde(default)]
     pub api: crate::model::ApiConfig,
+    /// Monthly API spend limits keyed by provider bucket (e.g. `provider = "gemini"`,
+    /// `monthly_limit_usd = 9.50`, `reset_day = 25`). Absent = no local spend cap.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spend_limits: Vec<SpendLimitConfig>,
     /// Declared model profiles available to the system.
     pub models: Vec<ModelProfile>,
     /// Which model (by name) fills each role. Validated against the capability floors.

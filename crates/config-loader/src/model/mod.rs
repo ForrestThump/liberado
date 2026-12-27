@@ -22,6 +22,7 @@ mod reminders;
 mod schedule_form;
 mod schedule_rules;
 mod shepherd;
+mod spend_limits;
 mod topology;
 mod topology_default;
 mod tuning;
@@ -42,6 +43,7 @@ pub use schedule_form::{ScheduleCatchUpSpec, ScheduleTiming};
 pub use shepherd::{
     ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig, ShepherdReviewConfig,
 };
+pub use spend_limits::SpendLimitConfig;
 pub use topology::{
     AcpConfig, COMPACTION_TRIGGER_PCT_DEFAULT, COMPACTION_TRIGGER_TOKENS_FALLBACK,
     CompactionSettings, CompactionTriggerSource, CronSchedule, DEFAULT_GEMINI_DECISION_MODEL,

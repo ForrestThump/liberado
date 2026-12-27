@@ -9,6 +9,7 @@
 //! transparently to [`LocalKeywordSurfacer`] so chat never stalls or breaks offline.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,6 +17,7 @@ use liberado_config::ToolSurfacingConfig;
 use liberado_main_agent::{
     LocalKeywordSurfacer, SurfacingCandidate, SurfacingInput, SurfacingOutput, ToolSurfacer,
 };
+use liberado_provider::SpendGuard;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -26,6 +28,7 @@ pub struct GeminiDecisionSurfacer {
     model: String,
     api_key: Option<String>,
     use_remote: bool,
+    spend_guard: Option<Arc<SpendGuard>>,
 }
 
 impl GeminiDecisionSurfacer {
@@ -47,7 +50,15 @@ impl GeminiDecisionSurfacer {
             model: cfg.model.clone(),
             api_key,
             use_remote,
+            spend_guard: None,
         }
+    }
+
+    /// Attach the shared [`SpendGuard`] so Gemini Decisions calls count against the `"gemini"`
+    /// monthly budget and fall back locally once the cap is hit.
+    pub fn with_spend_guard(mut self, guard: Arc<SpendGuard>) -> Self {
+        self.spend_guard = Some(guard);
+        self
     }
 
     /// Construct explicitly for unit and integration tests (pointing at a mock HTTP server).
@@ -63,6 +74,7 @@ impl GeminiDecisionSurfacer {
             model,
             api_key,
             use_remote,
+            spend_guard: None,
         }
     }
 
@@ -70,7 +82,13 @@ impl GeminiDecisionSurfacer {
         let Some(api_key) = self.api_key.as_deref() else {
             return Err("missing Gemini API key".into());
         };
+        if let Some(guard) = &self.spend_guard {
+            guard
+                .check_allowed("gemini", &self.model)
+                .map_err(|blocked| blocked.to_string())?;
+        }
         let batch = build_decisions_payload(&self.model, input);
+        let fallback_in_tokens = ((batch.payload.to_string().len() / 4).max(1)) as u32;
         let resp = self
             .client
             .post(&self.endpoint)
@@ -86,6 +104,14 @@ impl GeminiDecisionSurfacer {
             .json()
             .await
             .map_err(|e| format!("invalid decisions response JSON: {e}"))?;
+        if let Some(guard) = &self.spend_guard {
+            let (in_tok, out_tok) = body
+                .usage
+                .as_ref()
+                .map(|u| (u.input_tokens(fallback_in_tokens), u.output_tokens()))
+                .unwrap_or((fallback_in_tokens, 0));
+            guard.record_usage("gemini", &self.model, in_tok, 0, out_tok);
+        }
         Ok(parse_decisions_answers(
             &body.answers,
             &batch.tool_keys,
@@ -124,6 +150,38 @@ impl ToolSurfacer for GeminiDecisionSurfacer {
 struct DecisionsResponse {
     #[serde(default)]
     answers: HashMap<String, NoulAnswer>,
+    #[serde(default, alias = "usageMetadata", alias = "usage_metadata")]
+    usage: Option<DecisionsUsage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DecisionsUsage {
+    #[serde(
+        default,
+        alias = "totalInputTokens",
+        alias = "promptTokenCount",
+        alias = "prompt_token_count",
+        alias = "prompt_tokens"
+    )]
+    total_input_tokens: Option<u32>,
+    #[serde(
+        default,
+        alias = "totalOutputTokens",
+        alias = "candidatesTokenCount",
+        alias = "candidates_token_count",
+        alias = "completion_tokens"
+    )]
+    total_output_tokens: Option<u32>,
+}
+
+impl DecisionsUsage {
+    fn input_tokens(&self, fallback: u32) -> u32 {
+        self.total_input_tokens.unwrap_or(fallback)
+    }
+
+    fn output_tokens(&self) -> u32 {
+        self.total_output_tokens.unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,6 +385,51 @@ mod tests {
             None,
         );
         let out2 = keyless.surface(&sample_input()).await;
+        assert!(out2.used_fallback);
+        assert_eq!(out2.tool_names, vec!["liberado-life:life_create_task"]);
+    }
+
+    #[tokio::test]
+    async fn spend_limit_blocks_remote_decisions_and_falls_back_locally() {
+        let guard = Arc::new(SpendGuard::new_utc(
+            vec![liberado_provider::SpendBucketRule {
+                bucket: "gemini".into(),
+                monthly_limit_usd: 0.01,
+                reset_day: 25,
+                safety_multiplier: 1.0,
+            }],
+            liberado_provider::PricingCatalog::default(),
+            None,
+        ));
+        let endpoint = spawn_mock_decisions_server(
+            200,
+            json!({
+                "answers": {
+                    "t_0": { "type": "noul", "noul": 0.94 },
+                    "t_1": { "type": "noul", "noul": 0.05 },
+                    "s_0": { "type": "noul", "noul": 0.88 }
+                },
+                "usage": {
+                    "total_input_tokens": 100_000,
+                    "total_output_tokens": 0
+                }
+            }),
+        )
+        .await;
+        let surfacer = GeminiDecisionSurfacer::with_endpoint(
+            endpoint,
+            "gemini-decision-2".into(),
+            Some("test-key".into()),
+        )
+        .with_spend_guard(Arc::clone(&guard));
+
+        // Call 1 succeeds and consumes 100k input tokens @ $0.10/1M = $0.01 -> hits $0.01 cap.
+        let out1 = surfacer.surface(&sample_input()).await;
+        assert!(!out1.used_fallback);
+        assert!(guard.statuses()[0].blocked);
+
+        // Call 2 must fall back locally without hitting the network.
+        let out2 = surfacer.surface(&sample_input()).await;
         assert!(out2.used_fallback);
         assert_eq!(out2.tool_names, vec!["liberado-life:life_create_task"]);
     }

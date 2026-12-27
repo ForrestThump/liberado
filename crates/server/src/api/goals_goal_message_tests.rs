@@ -98,6 +98,7 @@ fn goals_app() -> (Router, Arc<GoalSessionHub>) {
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
     });
 
     let app = Router::new()
@@ -174,6 +175,7 @@ async fn goals_app_with_chat() -> (
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
     });
 
     let app = Router::new()
@@ -657,6 +659,7 @@ async fn fork_app(
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
     });
 
     let app = Router::new()

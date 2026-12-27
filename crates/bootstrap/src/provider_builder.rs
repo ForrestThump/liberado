@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use liberado_config::{Config, ProviderKind, ProviderProfile, RoleOverride};
-use liberado_provider::Provider;
+use liberado_provider::{Provider, SpendGuard};
 use liberado_provider_free_proxy::FreeRouterProvider;
 use liberado_provider_openai_compat::OpenAiCompatibleProvider;
 
@@ -80,6 +80,22 @@ pub fn build_provider(
     profile: &ProviderProfile,
     role_override: Option<&RoleOverride>,
 ) -> Result<Arc<dyn Provider>, ProviderBuildError> {
+    let guard = if config.topology.spend_limits.is_empty() {
+        None
+    } else {
+        Some(super::spend::build_spend_guard(config, &super::data_dir()))
+    };
+    build_provider_with_spend_guard(config, profile, role_override, guard.as_ref())
+}
+
+/// Same as [`build_provider`], attaching a caller-owned shared [`SpendGuard`] so every role,
+/// profile, and tool surfacer counts toward the same monthly bucket.
+pub fn build_provider_with_spend_guard(
+    config: &Config,
+    profile: &ProviderProfile,
+    role_override: Option<&RoleOverride>,
+    spend_guard: Option<&Arc<SpendGuard>>,
+) -> Result<Arc<dyn Provider>, ProviderBuildError> {
     match profile.kind {
         ProviderKind::OpenAiCompat => {
             let provider = OpenAiCompatibleProvider::from_env(
@@ -103,7 +119,11 @@ pub fn build_provider(
                 provider
             };
             let provider = super::fallback_builder::attach_fallback(config, profile, provider);
-            Ok(Arc::new(provider))
+            Ok(super::spend::wrap_openai_provider(
+                Arc::new(provider),
+                profile,
+                spend_guard,
+            ))
         }
         ProviderKind::FreeRouter => {
             let provider =
@@ -122,6 +142,10 @@ pub fn build_provider(
                 )
             } else {
                 provider
+            };
+            let provider = match spend_guard {
+                Some(guard) => provider.with_spend_guard(Arc::clone(guard)),
+                None => provider,
             };
             Ok(Arc::new(provider))
         }

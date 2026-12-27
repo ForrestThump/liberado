@@ -79,6 +79,7 @@ fn app(vault: &Path, config: liberado_bootstrap::Config) -> Router {
         outbox_delivery: None,
         spending: None,
         life: None,
+        spend_guard: None,
         surfaces: crate::surfaces::LiveSurfaces::inert(),
     });
     Router::new()
