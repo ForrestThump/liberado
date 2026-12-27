@@ -81,16 +81,27 @@ pub async fn life_tomorrow_reminder(
 }
 
 async fn compute_first_step(state: &AppState, text: &str, context: Option<&str>) -> ShrinkResponse {
-    if let Some(provider) = state.provider.as_ref() {
-        let user_prompt = match context.map(str::trim).filter(|c| !c.is_empty()) {
-            Some(ctx) => format!("Item: {text}\nContext: {ctx}"),
-            None => format!("Item: {text}"),
+    let user_prompt = match context.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(ctx) => format!("Item: {text}\nContext: {ctx}"),
+        None => format!("Item: {text}"),
+    };
+    if let Some(raw) =
+        super::voice::gemini_flash_complete(state, SHRINK_SYSTEM_PROMPT, &user_prompt, false, 160)
+            .await
+        && let Some(step) = clean_single_step(&raw)
+    {
+        return ShrinkResponse {
+            first_step: step,
+            estimated_minutes: 2,
+            source: "gemini".into(),
         };
+    }
+    if let Some(provider) = state.provider.as_ref() {
         let mut req = CompletionRequest::new(vec![
             Message::system(SHRINK_SYSTEM_PROMPT),
             Message::user(user_prompt),
         ]);
-        req.max_tokens = Some(80);
+        req.max_tokens = Some(512);
         req.temperature = Some(0.2);
         if let Ok(resp) = provider.complete(req).await
             && let Some(step) = resp.content.as_deref().and_then(clean_single_step)

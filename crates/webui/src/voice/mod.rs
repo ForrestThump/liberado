@@ -173,6 +173,18 @@ pub async fn brain_dump_text(api_base: &str, text: &str) -> Result<BrainDumpResp
     post_brain_dump(api_base, &json!({ "text": text.trim() })).await
 }
 
+/// Extract actionable tasks and reminders from an existing daily note without duplicating the note.
+pub async fn extract_tasks_from_note(
+    api_base: &str,
+    text: &str,
+) -> Result<BrainDumpResponse, String> {
+    post_brain_dump(
+        api_base,
+        &json!({ "text": text.trim(), "extract_only": true }),
+    )
+    .await
+}
+
 async fn post_brain_dump(
     api_base: &str,
     body: &serde_json::Value,
