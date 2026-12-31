@@ -43,6 +43,14 @@ test:
 test-p name:
     cargo test --locked -p liberado-{{name}}
 
+# Run the default workspace test suite via cargo-nextest (opt-in faster local runner).
+nextest *args:
+    cargo nextest run --locked --no-fail-fast {{args}}
+
+# Run tests for one crate via cargo-nextest: `just nextest-p server`
+nextest-p name *args:
+    cargo nextest run --locked -p liberado-{{name}} {{args}}
+
 # Run just the Tier-1 conformance suite (server, MockProvider, no network).
 test-t1:
     cargo test --locked -p liberado-server -- t1_conformance
