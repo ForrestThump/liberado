@@ -236,6 +236,16 @@ turbomcp-core = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893
 turbomcp-server = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
 turbomcp-types = { git = "https://github.com/ForrestThump/turbomcp", rev = "bb893b7390bad503e063bd54ee6087d604d8d1a5" }
 
+# Line-table debug info keeps full file:line backtraces while cutting dev/test
+# binary debug payloads and link times substantially on Windows, Linux, and CI.
+# Third-party dependencies rarely need local-variable DWARF/PDB symbols in
+# day-to-day builds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 lto = true
 codegen-units = 1
