@@ -368,8 +368,16 @@ pub async fn voice_fast_turn(
         let oai_msgs = build_openai_messages(&hint, &history, &msg);
         let mut last_err = "no fast voice LLM provider available".to_string();
         for p in &state.config.topology.voice.llm {
+            let started = std::time::Instant::now();
             match stream_one_llm(p, &oai_msgs, &tx).await {
                 Ok(reply) => {
+                    tracing::info!(
+                        provider = %p.name,
+                        model = %p.model,
+                        chars = reply.len(),
+                        latency_ms = started.elapsed().as_millis() as u64,
+                        "fast voice LLM completed"
+                    );
                     persist_fast_reply(&state, session_id, &reply, &p.model).await;
                     let _ = tx
                         .send(sse_event(
@@ -380,14 +388,28 @@ pub async fn voice_fast_turn(
                     return;
                 }
                 Err(err) => {
-                    tracing::warn!(provider = %p.name, error = %err, "fast voice LLM failed; trying next fallback");
+                    tracing::warn!(
+                        provider = %p.name,
+                        model = %p.model,
+                        latency_ms = started.elapsed().as_millis() as u64,
+                        error = %err,
+                        "fast voice LLM failed; trying next fallback"
+                    );
                     last_err = err;
                 }
             }
         }
         if let Some(fallback) = state.utility_provider.as_ref().or(state.provider.as_ref()) {
+            let started = std::time::Instant::now();
             match fallback_to_daemon_provider(fallback, &hint, &history, &msg, &tx).await {
                 Ok((reply, model)) => {
+                    tracing::info!(
+                        provider = "daemon-fallback",
+                        model = %model,
+                        chars = reply.len(),
+                        latency_ms = started.elapsed().as_millis() as u64,
+                        "fast voice LLM completed"
+                    );
                     persist_fast_reply(&state, session_id, &reply, &model).await;
                     let _ = tx
                         .send(sse_event(
