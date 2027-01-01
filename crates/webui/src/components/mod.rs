@@ -35,3 +35,4 @@ pub mod slash_palette;
 pub mod stuck_sessions;
 pub mod today;
 pub mod vault;
+pub mod voice_mode;

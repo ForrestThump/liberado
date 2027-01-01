@@ -3,6 +3,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod bindgen;
+pub mod chunker;
+pub mod speech;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,6 +33,8 @@ struct DictationResult {
 pub struct TranscribeResponse {
     pub text: String,
     pub model: String,
+    #[serde(default)]
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +54,7 @@ pub struct BrainDumpResponse {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn js_err(err: wasm_bindgen::JsValue) -> String {
+pub(super) fn js_err(err: wasm_bindgen::JsValue) -> String {
     if let Some(s) = err.as_string() {
         return s;
     }

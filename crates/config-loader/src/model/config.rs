@@ -355,6 +355,7 @@ impl Config {
         self.validate_profile_stamp()?;
         self.validate_projects()?;
         self.validate_model_routes()?;
+        super::voice::validate_voice_config(&self.topology.voice)?;
         Ok(())
     }
 

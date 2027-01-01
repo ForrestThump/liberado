@@ -27,6 +27,7 @@ mod topology;
 mod topology_default;
 mod tuning;
 mod vault_reminders;
+mod voice;
 mod weekly_spending;
 
 pub use api::{ApiClientConfig, ApiConfig, CredentialRef, DEFAULT_BIND, WebAuthnConfig};
@@ -59,6 +60,11 @@ pub use tuning::{
     ProposalTuning, SubagentIsolation, TelegramApprovalsTuning, Tuning,
 };
 pub use vault_reminders::VaultRemindersConfig;
+pub use voice::{
+    DEFAULT_LLM_TIMEOUT_SECS, DEFAULT_STT_TIMEOUT_SECS, DEFAULT_TTS_TIMEOUT_SECS,
+    DEFAULT_VOICE_NAME, DEFAULT_VOICE_SYSTEM_HINT, VoiceConfig, VoiceLlmProvider, VoiceSttKind,
+    VoiceSttProvider, VoiceTtsKind, VoiceTtsProvider, validate_voice_config,
+};
 pub use weekly_spending::{
     UnmappedPolicy, WEEKLY_SPENDING_JOB, WeeklySpendingConfig, has_enabled_weekly_schedule,
     weekly_open_clock,

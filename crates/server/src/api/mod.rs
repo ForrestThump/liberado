@@ -43,6 +43,12 @@ mod status;
 mod today;
 mod vault_task_line;
 mod voice;
+mod voice_fast_chat;
+mod voice_speech;
+#[cfg(test)]
+mod voice_speech_tests;
+mod voice_stt;
+mod voice_tts;
 
 pub use approvals::{list_approvals, list_pending_approvals, resolve_approval};
 pub use auth::{
@@ -93,6 +99,8 @@ pub use spend::spend_status;
 pub use status::{catalog, models, reactions, reload_mcp_peers, select_model, status, vault};
 pub use today::life_today;
 pub use voice::{voice_brain_dump, voice_transcribe};
+pub use voice_fast_chat::voice_fast_turn;
+pub use voice_speech::{voice_speak, voice_status};
 
 #[cfg(test)]
 #[path = "auth_router_http_tests.rs"]

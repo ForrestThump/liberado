@@ -139,6 +139,9 @@ pub struct Topology {
     /// changes what an agent may do, which is why it sits outside `main_agent`.
     #[serde(default)]
     pub webui: WebUiConfig,
+    /// `[voice]` — STT, TTS, and Fast-mode LLM provider fallback chains for live WebUI Speech Mode.
+    #[serde(default)]
+    pub voice: super::VoiceConfig,
     /// Per-role provider/model/sampling overrides (the execution-path tuning knobs). Keyed by
     /// [`ModelRole`] (`main_agent` = chat face, `dispatcher` = router, `subagent` = orchestrator/
     /// worker). Each field is optional and falls back to [`Self::provider`] + that provider's
