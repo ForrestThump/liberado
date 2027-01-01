@@ -64,7 +64,7 @@ fn shared_client() -> Client {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn csrf_token_from_cookie() -> Option<String> {
+pub fn csrf_token_from_cookie() -> Option<String> {
     use wasm_bindgen::JsCast;
     let window = web_sys::window()?;
     let doc = window
@@ -84,7 +84,7 @@ fn csrf_token_from_cookie() -> Option<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn csrf_token_from_cookie() -> Option<String> {
+pub fn csrf_token_from_cookie() -> Option<String> {
     None
 }
 

@@ -158,5 +158,39 @@ model = "gemini-3.5-flash-lite"
 reasoning = "off"
 ```
 
+## Speech Mode (`[voice]`)
+
+`[voice]` in `topology.toml` configures ordered local-first fallback chains for WebUI Speech Mode
+(`POST /api/voice/transcribe`, `POST /api/voice/speak`, `GET /api/voice/status`, and
+`POST /api/voice/fast-turn`). Each stage tries backends in order and falls through on connection
+error, timeout, or non-2xx upstream status. When `[[voice.stt]]` is empty, `/api/voice/transcribe`
+keeps the default Gemini audio fallback (`GEMINI_API_KEY`).
+
+```toml
+[voice]
+default_voice = "af_heart"
+
+[[voice.stt]]
+name = "local-gpu"
+kind = "openai"          # openai | gemini | openrouter
+base_url = "http://192.168.0.94:8400/v1"
+model = "parakeet-tdt-0.6b-v3"
+timeout_secs = 8
+
+[[voice.tts]]
+name = "local-gpu"
+kind = "openai"          # openai | gemini
+base_url = "http://192.168.0.94:8400/v1"
+model = "kokoro-v1"
+voice = "af_heart"
+timeout_secs = 12
+
+[[voice.llm]]
+name = "local-gpu"
+base_url = "http://192.168.0.94:8400/v1"
+model = "qwen3.5:9b"
+timeout_secs = 20
+```
+
 
 

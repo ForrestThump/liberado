@@ -157,6 +157,10 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::get(api::chat_stream_get).post(api::chat_stream_post),
         )
         .route("/api/goals", axum::routing::post(api::goals_start))
+        .route(
+            "/api/voice/fast-turn",
+            axum::routing::post(api::voice_fast_turn),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             shutdown::refuse_new_turns_if_draining,
@@ -318,6 +322,8 @@ pub(crate) fn build_app_router(state: &Arc<AppState>, guard: &Arc<auth::ApiGuard
             axum::routing::post(api::voice_brain_dump)
                 .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
         )
+        .route("/api/voice/speak", axum::routing::post(api::voice_speak))
+        .route("/api/voice/status", axum::routing::get(api::voice_status))
         .route(
             "/api/life/habits",
             axum::routing::get(api::life_list_habits),

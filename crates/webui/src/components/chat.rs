@@ -257,6 +257,7 @@ pub fn Chat(
     let mut voice_recording = use_signal(|| false);
     let mut voice_busy = use_signal(|| false);
     let mut voice_status = use_signal(|| None::<String>);
+    let mut speech_mode_open = use_signal(|| false);
     // `mut` is required by the wasm-only slash-command block below, which reassigns this. On a
     // native build those call sites are cfg'd out and the binding only looks immutable.
     #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
@@ -273,6 +274,7 @@ pub fn Chat(
     let base_for_models = api_base.clone();
     let base_for_profiles = api_base.clone();
     let base_for_voice = api_base.clone();
+    let base_for_speech = api_base.clone();
     // Cloned before `stop_stream`. That closure is `move` and, on wasm, takes `api_base`.
     let base_for_cards = api_base.clone();
 
@@ -993,36 +995,17 @@ pub fn Chat(
                             crate::icons::IconMic {}
                         }
                         button {
-                            class: "toolbar-icon-btn",
+                            class: if speech_mode_open() { "toolbar-icon-btn active" } else { "toolbar-icon-btn" },
                             r#type: "button",
                             disabled: voice_busy() || voice_recording(),
-                            title: "Dictation",
-                            "aria-label": "Dictation",
+                            title: "Speech mode",
+                            "aria-label": "Speech mode",
                             onclick: move |_| {
                                 if voice_busy() || voice_recording() {
                                     return;
                                 }
-                                #[cfg(target_arch = "wasm32")]
-                                wasm_bindgen_futures::spawn_local(async move {
-                                    voice_busy.set(true);
-                                    voice_status.set(Some("Listening…".into()));
-                                    match crate::voice::dictate_once().await {
-                                        Ok(spoken) if !spoken.trim().is_empty() => {
-                                            let merged = crate::voice::append_spoken_text(&input(), &spoken);
-                                            input.set(merged);
-                                            chat_input::resize_input_to_content();
-                                            chat_input::focus_chat_input();
-                                            voice_status.set(None);
-                                        }
-                                        Ok(_) => voice_status.set(Some("No speech captured.".into())),
-                                        Err(e) => voice_status.set(Some(e)),
-                                    }
-                                    voice_busy.set(false);
-                                });
-                                #[cfg(not(target_arch = "wasm32"))]
-                                {
-                                    let _ = (&mut voice_busy, &mut voice_status);
-                                }
+                                crate::voice::speech::unlock_speech_audio();
+                                speech_mode_open.set(true);
                             },
                             crate::icons::IconVoice {}
                         }
@@ -1048,6 +1031,33 @@ pub fn Chat(
                             }
                         }
                     }
+                    }
+                }
+                if speech_mode_open() {
+                    crate::components::voice_mode::VoiceModeOverlay {
+                        api_base: base_for_speech.clone(),
+                        session,
+                        active_conv_id,
+                        incognito,
+                        active_profile,
+                        pending_model,
+                        on_close: {
+                            let close_base = base_for_speech.clone();
+                            move |_| {
+                                speech_mode_open.set(false);
+                                if let Some(id) = session.read().clone() {
+                                    let base = close_base.clone();
+                                    #[cfg(target_arch = "wasm32")]
+                                    wasm_bindgen_futures::spawn_local(async move {
+                                        if let Ok(loaded) = fetch_conversation(&base, &id).await {
+                                            messages.set(loaded.messages);
+                                        }
+                                    });
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    let _ = (base, id);
+                                }
+                            }
+                        },
                     }
                 }
             }

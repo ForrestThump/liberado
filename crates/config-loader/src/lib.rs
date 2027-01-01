@@ -48,7 +48,8 @@ pub use model::{
     ProviderProfile, RemindersConfig, ResolvedProfile, RoleOverride, ScheduleCatchUpSpec,
     ScheduleTiming, SessionProfile, ShepherdAuthConfig, ShepherdConfig, ShepherdProjectConfig,
     ShepherdReviewConfig, SpendLimitConfig, SubagentIsolation, TelegramApprovalsTuning, ToolImpact,
-    ToolSurfacingConfig, Topology, Tuning, UnmappedPolicy, VaultRemindersConfig,
+    ToolSurfacingConfig, Topology, Tuning, UnmappedPolicy, VaultRemindersConfig, VoiceConfig,
+    VoiceLlmProvider, VoiceSttKind, VoiceSttProvider, VoiceTtsKind, VoiceTtsProvider,
     WEEKLY_SPENDING_JOB, WebAuthnConfig, WebUiConfig, WeeklySpendingConfig, ZonePolicy,
     has_enabled_weekly_schedule, managed_binary_path, resolve_declared_zone, weekly_open_clock,
 };

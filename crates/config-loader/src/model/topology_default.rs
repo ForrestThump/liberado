@@ -38,6 +38,7 @@ impl Default for Topology {
             shepherd: ShepherdConfig::default(),
             main_agent: MainAgentConfig::default(),
             webui: WebUiConfig::default(),
+            voice: super::VoiceConfig::default(),
             roles: HashMap::new(),
         }
     }

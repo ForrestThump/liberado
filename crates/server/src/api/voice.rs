@@ -6,6 +6,7 @@
 //! also pass plain text (typed or browser Web Speech API dictation) directly to `/api/voice/brain-dump`.
 
 use std::sync::Arc;
+#[cfg(test)]
 use std::time::Duration;
 
 use axum::Json;
@@ -27,9 +28,8 @@ use crate::state::AppState;
 use super::life::{life_err_response, provenance_for_principal, require_life};
 
 const GEMINI_AUDIO_MODEL: &str = "gemini-3.5-flash-lite";
-const GEMINI_AUDIO_ENDPOINT: &str =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
 const MAX_AUDIO_BASE64_BYTES: usize = 12 * 1024 * 1024;
+#[cfg(test)]
 const TRANSCRIBE_TIMEOUT_SECS: u64 = 30;
 
 const BRAIN_DUMP_SYSTEM_PROMPT: &str = "You extract structured items from a personal brain dump \
@@ -63,6 +63,8 @@ fn default_audio_mime() -> String {
 pub struct TranscribeResponse {
     pub text: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,7 +136,7 @@ struct ExtractedReminder {
     due_at: String,
 }
 
-enum VoiceError {
+pub(super) enum VoiceError {
     BadRequest(String),
     SpendBlocked(String),
     Unavailable(String),
@@ -142,7 +144,7 @@ enum VoiceError {
 }
 
 impl VoiceError {
-    fn into_response(self) -> Response {
+    pub(super) fn into_response(self) -> Response {
         let (status, msg) = match self {
             Self::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             Self::SpendBlocked(m) => (StatusCode::TOO_MANY_REQUESTS, m),
@@ -153,26 +155,21 @@ impl VoiceError {
     }
 }
 
-/// Transcribe an uploaded audio clip (`audio/webm`, `audio/mp4`, etc.) via Gemini audio.
+/// Transcribe an uploaded audio clip (`audio/webm`, `audio/mp4`, etc.) via the configured
+/// `[voice.stt]` fallback chain (local OpenAI-compatible -> Gemini -> OpenRouter).
 pub async fn voice_transcribe(
     State(state): State<Arc<AppState>>,
     Json(req): Json<TranscribeRequest>,
 ) -> Response {
-    let api_key = gemini_api_key(&state);
-    match transcribe_audio_with_endpoint(
-        GEMINI_AUDIO_ENDPOINT,
-        api_key.as_deref(),
-        state.spend_guard.as_deref(),
-        &req.audio_base64,
-        &req.mime_type,
-    )
-    .await
+    match super::voice_stt::transcribe_with_fallback(&state, &req.audio_base64, &req.mime_type)
+        .await
     {
-        Ok(text) => (
+        Ok(out) => (
             StatusCode::OK,
             Json(TranscribeResponse {
-                text,
-                model: GEMINI_AUDIO_MODEL.into(),
+                text: out.text,
+                model: out.model,
+                provider: out.provider,
             }),
         )
             .into_response(),
@@ -201,7 +198,7 @@ pub async fn voice_brain_dump(
     (StatusCode::OK, Json(outcome)).into_response()
 }
 
-fn gemini_api_key(state: &AppState) -> Option<String> {
+pub(super) fn gemini_api_key(state: &AppState) -> Option<String> {
     let env_name = state
         .config
         .topology
@@ -250,18 +247,12 @@ async fn resolve_transcript(
         ));
     };
     let mime = req.mime_type.as_deref().unwrap_or("audio/webm");
-    let api_key = gemini_api_key(state);
-    transcribe_audio_with_endpoint(
-        GEMINI_AUDIO_ENDPOINT,
-        api_key.as_deref(),
-        state.spend_guard.as_deref(),
-        audio,
-        mime,
-    )
-    .await
+    super::voice_stt::transcribe_with_fallback(state, audio, mime)
+        .await
+        .map(|out| out.text)
 }
 
-fn validate_audio_input<'a>(
+pub(super) fn validate_audio_input<'a>(
     audio_b64: &'a str,
     mime: &'a str,
 ) -> Result<(&'a str, &'a str), VoiceError> {
@@ -285,6 +276,7 @@ fn validate_audio_input<'a>(
     Ok((trimmed, clean_mime))
 }
 
+#[cfg(test)]
 async fn transcribe_audio_with_endpoint(
     endpoint: &str,
     api_key: Option<&str>,
@@ -336,7 +328,7 @@ async fn transcribe_audio_with_endpoint(
     extract_gemini_text(&body).ok_or_else(|| VoiceError::Upstream("empty transcription".into()))
 }
 
-fn record_gemini_audio_spend(guard: Option<&SpendGuard>, b64_len: usize, body: &Value) {
+pub(super) fn record_gemini_audio_spend(guard: Option<&SpendGuard>, b64_len: usize, body: &Value) {
     let Some(guard) = guard else {
         return;
     };
@@ -358,7 +350,7 @@ fn record_gemini_audio_spend(guard: Option<&SpendGuard>, b64_len: usize, body: &
     guard.record_usage("gemini", GEMINI_AUDIO_MODEL, prompt, 0, output);
 }
 
-fn extract_gemini_text(body: &Value) -> Option<String> {
+pub(super) fn extract_gemini_text(body: &Value) -> Option<String> {
     let text = body
         .get("candidates")?
         .as_array()?
