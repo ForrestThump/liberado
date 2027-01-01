@@ -29,9 +29,19 @@ pub(super) struct VoiceLoopSignals {
     pub pending_model: Signal<Option<String>>,
 }
 
+/// Stop all browser mic/stream/playback handles without touching Dioxus signals (safe in `use_drop`).
+pub(super) fn teardown_browser_audio() {
+    speech::abort_vad_capture();
+    voice::cancel_recording();
+    speech::abort_voice_stream();
+    speech::stop_playback();
+    speech::release_hands_free_mic();
+}
+
 /// Immediately cancel active capture, SSE stream, and TTS playback (barge-in or close).
+/// Uses `.peek()` for every signal read so calling this inside hooks/effects never subscribes them.
 pub(super) fn cancel_all(mut sigs: VoiceLoopSignals, api_base: &str) -> u64 {
-    let next_gen = sigs.generation.read().wrapping_add(1);
+    let next_gen = sigs.generation.peek().wrapping_add(1);
     sigs.generation.set(next_gen);
     speech::abort_vad_capture();
     voice::cancel_recording();
@@ -39,8 +49,8 @@ pub(super) fn cancel_all(mut sigs: VoiceLoopSignals, api_base: &str) -> u64 {
     speech::stop_playback();
     sigs.mic_level.set(0.0);
     sigs.active_tool.set(None);
-    if matches!(*sigs.brain_mode.read(), BrainMode::Agent)
-        && let Some(id) = sigs.session.read().clone()
+    if matches!(*sigs.brain_mode.peek(), BrainMode::Agent)
+        && let Some(id) = sigs.session.peek().clone()
     {
         let cancel_url = format!("{api_base}/api/conversations/{id}/cancel");
         #[cfg(target_arch = "wasm32")]
@@ -71,7 +81,7 @@ pub(super) fn process_recorded_turn(
 ) {
     wasm_bindgen_futures::spawn_local(async move {
         let _ = run_single_turn(&api_base, audio, sigs, expected_gen).await;
-        if *sigs.generation.read() == expected_gen && *sigs.phase.read() != VoicePhase::Error {
+        if *sigs.generation.peek() == expected_gen && *sigs.phase.peek() != VoicePhase::Error {
             let _ = set_if_alive(&mut { sigs.phase }, VoicePhase::Idle);
         }
     });
@@ -79,13 +89,13 @@ pub(super) fn process_recorded_turn(
 
 #[cfg(target_arch = "wasm32")]
 fn is_alive(sigs: VoiceLoopSignals, expected_gen: u64) -> bool {
-    *sigs.generation.read() == expected_gen
+    *sigs.generation.peek() == expected_gen
 }
 
 #[cfg(target_arch = "wasm32")]
 async fn run_hands_free_loop(api_base: String, mut sigs: VoiceLoopSignals, expected_gen: u64) {
     loop {
-        if !is_alive(sigs, expected_gen) || *sigs.turn_taking.read() != TurnTaking::HandsFree {
+        if !is_alive(sigs, expected_gen) || *sigs.turn_taking.peek() != TurnTaking::HandsFree {
             return;
         }
         let _ = set_if_alive(&mut sigs.error_note, None);
@@ -169,12 +179,12 @@ async fn stream_and_speak(
 
     let (url, body_json) = build_turn_request(
         api_base,
-        *sigs.brain_mode.read(),
+        *sigs.brain_mode.peek(),
         spoken,
-        sigs.session.read().as_deref(),
-        *sigs.incognito.read(),
-        sigs.active_profile.read().as_deref(),
-        sigs.pending_model.read().as_deref(),
+        sigs.session.peek().as_deref(),
+        *sigs.incognito.peek(),
+        sigs.active_profile.peek().as_deref(),
+        sigs.pending_model.peek().as_deref(),
     );
 
     let queue: Rc<RefCell<VecDeque<String>>> = Rc::new(RefCell::new(VecDeque::new()));
@@ -213,7 +223,7 @@ async fn stream_and_speak(
     let mut s_active = sigs.active_conv_id;
     let mut s_text = sigs.assistant_text;
     let mut s_tool = sigs.active_tool;
-    let incognito = *sigs.incognito.read();
+    let incognito = *sigs.incognito.peek();
 
     let stream_res = speech::post_sse_stream(&url, &body_json, move |ev, data| {
         if !is_alive(sigs, expected_gen) {
@@ -230,7 +240,7 @@ async fn stream_and_speak(
                 *l_cb.borrow_mut() = provider;
             }
             VoiceTurnEvent::Token(delta) => {
-                let mut cur = s_text.read().clone();
+                let mut cur = s_text.peek().clone();
                 cur.push_str(&delta);
                 let _ = set_if_alive(&mut s_text, cur);
                 for sentence in c_cb.borrow_mut().push(&delta) {
@@ -300,7 +310,7 @@ async fn drain_tts_queue(
             sleep_ms(50).await;
             continue;
         };
-        let voice_id = sigs.selected_voice.read().clone();
+        let voice_id = sigs.selected_voice.peek().clone();
         let voice_opt = if voice_id.trim().is_empty() {
             None
         } else {

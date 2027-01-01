@@ -238,16 +238,14 @@ async fn stream_one_llm(
         .timeout(Duration::from_secs(provider.timeout_secs.max(1)))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
-    let mut body = json!({
+    let body = json!({
         "model": provider.model,
         "messages": messages,
         "stream": true,
         "max_tokens": 350,
         "temperature": 0.7,
+        "reasoning_effort": "none",
     });
-    if provider.base_url.contains("googleapis.com") {
-        body["reasoning_effort"] = json!("none");
-    }
     let mut req = client.post(&url).json(&body);
     if let Some(key) = resolve_env_key(provider.api_key_env.as_deref()) {
         req = req.bearer_auth(key);
