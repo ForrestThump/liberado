@@ -6,7 +6,7 @@ use super::state::{BrainMode, TurnTaking, VoicePhase};
 #[cfg(target_arch = "wasm32")]
 use super::state::{VoiceTurnEvent, build_turn_request, parse_turn_event};
 #[cfg(target_arch = "wasm32")]
-use crate::signal_alive::set_if_alive;
+use crate::signal_alive::{set_if_alive, with_mut_if_alive};
 use crate::voice::{self, speech};
 
 #[derive(Clone, Copy)]
@@ -81,7 +81,13 @@ pub(super) fn process_recorded_turn(
 ) {
     wasm_bindgen_futures::spawn_local(async move {
         let _ = run_single_turn(&api_base, audio, sigs, expected_gen).await;
-        if *sigs.generation.peek() == expected_gen && *sigs.phase.peek() != VoicePhase::Error {
+        if is_alive(sigs, expected_gen)
+            && sigs
+                .phase
+                .try_peek()
+                .map(|p| *p != VoicePhase::Error)
+                .unwrap_or(false)
+        {
             let _ = set_if_alive(&mut { sigs.phase }, VoicePhase::Idle);
         }
     });
@@ -89,13 +95,22 @@ pub(super) fn process_recorded_turn(
 
 #[cfg(target_arch = "wasm32")]
 fn is_alive(sigs: VoiceLoopSignals, expected_gen: u64) -> bool {
-    *sigs.generation.peek() == expected_gen
+    sigs.generation
+        .try_peek()
+        .map(|g| *g == expected_gen)
+        .unwrap_or(false)
 }
 
 #[cfg(target_arch = "wasm32")]
 async fn run_hands_free_loop(api_base: String, mut sigs: VoiceLoopSignals, expected_gen: u64) {
     loop {
-        if !is_alive(sigs, expected_gen) || *sigs.turn_taking.peek() != TurnTaking::HandsFree {
+        if !is_alive(sigs, expected_gen)
+            || sigs
+                .turn_taking
+                .try_peek()
+                .map(|t| *t != TurnTaking::HandsFree)
+                .unwrap_or(true)
+        {
             return;
         }
         let _ = set_if_alive(&mut sigs.error_note, None);
@@ -177,14 +192,23 @@ async fn stream_and_speak(
     use std::collections::VecDeque;
     use std::rc::Rc;
 
+    let (Ok(brain_mode), Ok(session_val), Ok(incognito), Ok(profile_val), Ok(model_val)) = (
+        sigs.brain_mode.try_peek().map(|v| *v),
+        sigs.session.try_peek().map(|v| v.clone()),
+        sigs.incognito.try_peek().map(|v| *v),
+        sigs.active_profile.try_peek().map(|v| v.clone()),
+        sigs.pending_model.try_peek().map(|v| v.clone()),
+    ) else {
+        return false;
+    };
     let (url, body_json) = build_turn_request(
         api_base,
-        *sigs.brain_mode.peek(),
+        brain_mode,
         spoken,
-        sigs.session.peek().as_deref(),
-        *sigs.incognito.peek(),
-        sigs.active_profile.peek().as_deref(),
-        sigs.pending_model.peek().as_deref(),
+        session_val.as_deref(),
+        incognito,
+        profile_val.as_deref(),
+        model_val.as_deref(),
     );
 
     let queue: Rc<RefCell<VecDeque<String>>> = Rc::new(RefCell::new(VecDeque::new()));
@@ -223,7 +247,6 @@ async fn stream_and_speak(
     let mut s_active = sigs.active_conv_id;
     let mut s_text = sigs.assistant_text;
     let mut s_tool = sigs.active_tool;
-    let incognito = *sigs.incognito.peek();
 
     let stream_res = speech::post_sse_stream(&url, &body_json, move |ev, data| {
         if !is_alive(sigs, expected_gen) {
@@ -240,9 +263,7 @@ async fn stream_and_speak(
                 *l_cb.borrow_mut() = provider;
             }
             VoiceTurnEvent::Token(delta) => {
-                let mut cur = s_text.peek().clone();
-                cur.push_str(&delta);
-                let _ = set_if_alive(&mut s_text, cur);
+                let _ = with_mut_if_alive(&mut s_text, |cur| cur.push_str(&delta));
                 for sentence in c_cb.borrow_mut().push(&delta) {
                     q_cb.borrow_mut().push_back(sentence);
                 }
@@ -310,7 +331,9 @@ async fn drain_tts_queue(
             sleep_ms(50).await;
             continue;
         };
-        let voice_id = sigs.selected_voice.peek().clone();
+        let Ok(voice_id) = sigs.selected_voice.try_peek().map(|v| v.clone()) else {
+            return;
+        };
         let voice_opt = if voice_id.trim().is_empty() {
             None
         } else {

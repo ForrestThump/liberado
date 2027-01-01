@@ -11,6 +11,8 @@ use self::runner::process_recorded_turn;
 use self::runner::{VoiceLoopSignals, cancel_all, start_hands_free_loop, teardown_browser_audio};
 use self::state::{BrainMode, TurnTaking, VoicePhase, orb_class, phase_label};
 #[cfg(target_arch = "wasm32")]
+use crate::signal_alive::set_if_alive;
+#[cfg(target_arch = "wasm32")]
 use crate::voice;
 use crate::voice::speech;
 
@@ -72,9 +74,9 @@ pub fn VoiceModeOverlay(
             wasm_bindgen_futures::spawn_local(async move {
                 if let Ok(st) = speech::fetch_voice_status(&base).await {
                     if !st.default_voice.is_empty() {
-                        selected_voice.set(st.default_voice.clone());
+                        let _ = set_if_alive(&mut selected_voice, st.default_voice.clone());
                     }
-                    status_info.set(st);
+                    let _ = set_if_alive(&mut status_info, st);
                 }
             });
         }
@@ -117,10 +119,12 @@ pub fn VoiceModeOverlay(
                 #[cfg(target_arch = "wasm32")]
                 wasm_bindgen_futures::spawn_local(async move {
                     match voice::start_recording().await {
-                        Ok(()) => phase.set(VoicePhase::Recording),
+                        Ok(()) => {
+                            let _ = set_if_alive(&mut phase, VoicePhase::Recording);
+                        }
                         Err(e) => {
-                            error_note.set(Some(e));
-                            phase.set(VoicePhase::Error);
+                            let _ = set_if_alive(&mut error_note, Some(e));
+                            let _ = set_if_alive(&mut phase, VoicePhase::Error);
                         }
                     }
                 });
@@ -133,8 +137,8 @@ pub fn VoiceModeOverlay(
                     match voice::stop_recording().await {
                         Ok(audio) => process_recorded_turn(base, audio, sigs, turn_gen),
                         Err(e) => {
-                            error_note.set(Some(e));
-                            phase.set(VoicePhase::Error);
+                            let _ = set_if_alive(&mut error_note, Some(e));
+                            let _ = set_if_alive(&mut phase, VoicePhase::Error);
                         }
                     }
                 });
