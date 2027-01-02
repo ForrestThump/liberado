@@ -144,6 +144,15 @@ pub(super) enum VoiceError {
 }
 
 impl VoiceError {
+    pub(super) fn detail(&self) -> &str {
+        match self {
+            Self::BadRequest(m)
+            | Self::SpendBlocked(m)
+            | Self::Unavailable(m)
+            | Self::Upstream(m) => m.as_str(),
+        }
+    }
+
     pub(super) fn into_response(self) -> Response {
         let (status, msg) = match self {
             Self::BadRequest(m) => (StatusCode::BAD_REQUEST, m),

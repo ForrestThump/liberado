@@ -563,3 +563,67 @@ async fn gemini_and_openrouter_adapters_and_error_paths_work() {
     assert!(st.local_healthy);
     assert_eq!(st.voices, vec!["af_heart", "ef_dora"]);
 }
+
+#[tokio::test]
+async fn empty_primary_stt_transcript_is_treated_as_silence_without_fallback() {
+    let silent_primary = spawn_mock_server(Router::new().route(
+        "/v1/audio/transcriptions",
+        post(|| async { Json(json!({ "text": "   " })) }),
+    ))
+    .await;
+    let secondary_should_not_run = spawn_mock_server(Router::new().route(
+        "/v1/audio/transcriptions",
+        post(|| async { Json(json!({ "text": "should not fall back" })) }),
+    ))
+    .await;
+
+    let mut cfg = liberado_bootstrap::Config::default();
+    cfg.topology.voice = VoiceConfig {
+        stt: vec![
+            VoiceSttProvider {
+                name: "local-gpu".into(),
+                kind: VoiceSttKind::Openai,
+                base_url: Some(format!("{silent_primary}/v1")),
+                model: "parakeet-tdt-0.6b-v3".into(),
+                api_key_env: None,
+                timeout_secs: 5,
+            },
+            VoiceSttProvider {
+                name: "backup-stt".into(),
+                kind: VoiceSttKind::Openai,
+                base_url: Some(format!("{secondary_should_not_run}/v1")),
+                model: "whisper-1".into(),
+                api_key_env: None,
+                timeout_secs: 5,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let app = Router::new()
+        .route("/api/voice/transcribe", post(voice_transcribe))
+        .with_state(Arc::new(AppState::inert_for_test(cfg)));
+    let b64 = base64::engine::general_purpose::STANDARD.encode(b"quiet-room-bytes");
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/voice/transcribe")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "audio_base64": b64, "mime_type": "audio/webm" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let parsed: TranscribeResponse = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(parsed.provider, "local-gpu");
+    assert_eq!(parsed.text, "");
+}

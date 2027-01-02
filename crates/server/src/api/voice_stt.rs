@@ -1,7 +1,7 @@
 //! Local-first STT provider adapters with ordered fallback chain
 //! (OpenAI-compatible `/audio/transcriptions` -> Gemini -> OpenRouter).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use liberado_config::{VoiceSttKind, VoiceSttProvider};
@@ -98,13 +98,11 @@ pub(super) fn build_openai_multipart(
 }
 
 fn parse_openai_stt_text(raw: &str) -> Option<String> {
-    if let Ok(val) = serde_json::from_str::<Value>(raw)
-        && let Some(t) = val.get("text").and_then(Value::as_str)
-    {
-        let trimmed = t.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
+    if let Ok(val) = serde_json::from_str::<Value>(raw) {
+        return val
+            .get("text")
+            .and_then(Value::as_str)
+            .map(|t| t.trim().to_string());
     }
     let trimmed = raw.trim();
     if !trimmed.is_empty() && !trimmed.starts_with('{') {
@@ -295,6 +293,7 @@ pub(super) async fn transcribe_with_fallback(
     let fallback_gemini_key = gemini_api_key(state);
     let mut last_err = VoiceError::Unavailable("no STT providers configured".into());
     for provider in &chain {
+        let started = Instant::now();
         let attempt = match provider.kind {
             VoiceSttKind::Openai => run_openai_stt(provider, data, clean_mime).await,
             VoiceSttKind::Gemini => {
@@ -311,8 +310,16 @@ pub(super) async fn transcribe_with_fallback(
                 run_openrouter_stt(provider, state.spend_guard.as_deref(), data, clean_mime).await
             }
         };
+        let latency_ms = started.elapsed().as_millis() as u64;
         match attempt {
             Ok(text) => {
+                tracing::info!(
+                    provider = %provider.name,
+                    model = %provider.model,
+                    chars = text.len(),
+                    latency_ms,
+                    "voice STT completed"
+                );
                 return Ok(TranscribeOutcome {
                     text,
                     model: provider.model.clone(),
@@ -321,7 +328,13 @@ pub(super) async fn transcribe_with_fallback(
             }
             Err(VoiceError::BadRequest(msg)) => return Err(VoiceError::BadRequest(msg)),
             Err(err) => {
-                tracing::warn!(provider = %provider.name, "STT provider failed; trying next fallback");
+                tracing::warn!(
+                    provider = %provider.name,
+                    model = %provider.model,
+                    latency_ms,
+                    error = %err.detail(),
+                    "STT provider failed; trying next fallback"
+                );
                 last_err = err;
             }
         }

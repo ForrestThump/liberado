@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use std::time::Instant;
+
 use base64::Engine as _;
 use liberado_config::{VoiceTtsKind, VoiceTtsProvider};
 use liberado_provider::SpendGuard;
@@ -334,6 +336,7 @@ pub(super) async fn synthesize_with_fallback(
     let default_voice = state.config.topology.voice.default_voice.as_str();
     let mut last_err = VoiceError::Unavailable("all TTS providers failed".into());
     for provider in &chain {
+        let started = Instant::now();
         let voice = pick_tts_voice(provider, requested_voice, default_voice);
         let attempt = match provider.kind {
             VoiceTtsKind::Openai => run_openai_tts(provider, &text, voice, speed).await,
@@ -348,8 +351,17 @@ pub(super) async fn synthesize_with_fallback(
                 .await
             }
         };
+        let latency_ms = started.elapsed().as_millis() as u64;
         match attempt {
             Ok((bytes, content_type)) => {
+                tracing::info!(
+                    provider = %provider.name,
+                    model = %provider.model,
+                    voice,
+                    bytes = bytes.len(),
+                    latency_ms,
+                    "voice TTS completed"
+                );
                 return Ok(SpeakOutcome {
                     bytes,
                     content_type,
@@ -358,7 +370,13 @@ pub(super) async fn synthesize_with_fallback(
                 });
             }
             Err(err) => {
-                tracing::warn!(provider = %provider.name, "TTS provider failed; trying next fallback");
+                tracing::warn!(
+                    provider = %provider.name,
+                    model = %provider.model,
+                    latency_ms,
+                    error = %err.detail(),
+                    "TTS provider failed; trying next fallback"
+                );
                 last_err = err;
             }
         }
