@@ -667,7 +667,8 @@ export async function postSseStream(url, bodyJson, csrfHeader, csrfToken, onEven
         } else if (line.startsWith("event:")) {
           eventName = line.slice(6).trim();
         } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trimStart());
+          const rest = line.slice(5);
+          dataLines.push(rest.startsWith(" ") ? rest.slice(1) : rest);
         }
       }
     }

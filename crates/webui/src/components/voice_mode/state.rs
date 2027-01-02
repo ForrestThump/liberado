@@ -102,18 +102,80 @@ pub fn build_turn_request(
     }
 }
 
+/// Streaming stripper for inline `<think>...</think>` reasoning spans in Agent SSE tokens.
+#[derive(Debug, Default)]
+pub struct ThinkStripper {
+    in_think: bool,
+    buf: String,
+}
+
+impl ThinkStripper {
+    pub fn push(&mut self, delta: &str) -> String {
+        self.buf.push_str(delta);
+        let mut out = String::new();
+        loop {
+            if self.in_think {
+                if let Some(end) = self.buf.find("</think>") {
+                    self.buf.drain(..end + "</think>".len());
+                    self.in_think = false;
+                } else {
+                    let mut keep = self.buf.len().saturating_sub(8);
+                    while keep > 0 && !self.buf.is_char_boundary(keep) {
+                        keep -= 1;
+                    }
+                    self.buf.drain(..keep);
+                    break;
+                }
+            } else if let Some(start) = self.buf.find("<think>") {
+                out.push_str(&self.buf[..start]);
+                self.buf.drain(..start + "<think>".len());
+                self.in_think = true;
+            } else {
+                let safe = self.buf.len().saturating_sub(7);
+                let mut cut = safe;
+                while cut > 0 && !self.buf.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                if cut > 0 {
+                    out.push_str(&self.buf[..cut]);
+                    self.buf.drain(..cut);
+                }
+                break;
+            }
+        }
+        out
+    }
+
+    pub fn finish(&mut self) -> String {
+        if self.in_think {
+            self.buf.clear();
+            String::new()
+        } else {
+            std::mem::take(&mut self.buf)
+        }
+    }
+}
+
 pub fn parse_turn_event(event_name: &str, payload: &str) -> VoiceTurnEvent {
-    let val: Value = match serde_json::from_str(payload) {
-        Ok(v) => v,
-        Err(_) => return VoiceTurnEvent::Ignore,
-    };
+    let parsed = serde_json::from_str::<Value>(payload).ok();
     match event_name {
-        "session" => val
-            .get("id")
-            .and_then(Value::as_str)
-            .map(|s| VoiceTurnEvent::Session(s.to_string()))
-            .unwrap_or(VoiceTurnEvent::Ignore),
+        "session" => {
+            let id = parsed
+                .as_ref()
+                .and_then(|v| v.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or(payload)
+                .trim();
+            if id.is_empty() {
+                VoiceTurnEvent::Ignore
+            } else {
+                VoiceTurnEvent::Session(id.to_string())
+            }
+        }
         "meta" => {
+            let Some(val) = parsed else {
+                return VoiceTurnEvent::Ignore;
+            };
             let provider = val
                 .get("provider")
                 .and_then(Value::as_str)
@@ -126,30 +188,45 @@ pub fn parse_turn_event(event_name: &str, payload: &str) -> VoiceTurnEvent {
                 .to_string();
             VoiceTurnEvent::Meta { provider, model }
         }
-        "token" => val
-            .get("text")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|s| VoiceTurnEvent::Token(s.to_string()))
-            .unwrap_or(VoiceTurnEvent::Ignore),
-        "tool_started" => val
-            .get("name")
+        "token" => {
+            let text = parsed
+                .as_ref()
+                .and_then(|v| v.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or(payload);
+            if text.is_empty() {
+                VoiceTurnEvent::Ignore
+            } else {
+                VoiceTurnEvent::Token(text.to_string())
+            }
+        }
+        "tool_started" => parsed
+            .as_ref()
+            .and_then(|v| v.get("name"))
             .and_then(Value::as_str)
             .map(|s| VoiceTurnEvent::ToolStarted(s.to_string()))
             .unwrap_or(VoiceTurnEvent::Ignore),
-        "tool_finished" => val
-            .get("name")
+        "tool_finished" => parsed
+            .as_ref()
+            .and_then(|v| v.get("name"))
             .and_then(Value::as_str)
             .map(|s| VoiceTurnEvent::ToolFinished(s.to_string()))
             .unwrap_or(VoiceTurnEvent::Ignore),
         "session_finished" | "done" => VoiceTurnEvent::Finished,
-        "failed" | "error" => VoiceTurnEvent::Failed(
-            val.get("message")
-                .or_else(|| val.get("error"))
+        "failed" | "error" => {
+            let msg = parsed
+                .as_ref()
+                .and_then(|v| v.get("message").or_else(|| v.get("error")))
                 .and_then(Value::as_str)
-                .unwrap_or("Voice turn failed.")
-                .to_string(),
-        ),
+                .unwrap_or_else(|| {
+                    if payload.trim().is_empty() {
+                        "Voice turn failed."
+                    } else {
+                        payload.trim()
+                    }
+                });
+            VoiceTurnEvent::Failed(msg.to_string())
+        }
         _ => VoiceTurnEvent::Ignore,
     }
 }
@@ -218,9 +295,26 @@ mod tests {
             VoiceTurnEvent::Failed("boom".into())
         );
         assert_eq!(
+            parse_turn_event("session", "01RAWULID"),
+            VoiceTurnEvent::Session("01RAWULID".into())
+        );
+        assert_eq!(
+            parse_turn_event("token", " world"),
+            VoiceTurnEvent::Token(" world".into())
+        );
+        assert_eq!(
+            parse_turn_event("failed", "plain error"),
+            VoiceTurnEvent::Failed("plain error".into())
+        );
+        assert_eq!(
             parse_turn_event("unknown", "not-json"),
             VoiceTurnEvent::Ignore
         );
+        let mut stripper = ThinkStripper::default();
+        let mut spoken = stripper.push("Hello <thi");
+        spoken.push_str(&stripper.push("nk>internal reasoning</think> world!"));
+        spoken.push_str(&stripper.finish());
+        assert_eq!(spoken, "Hello  world!");
         assert_eq!(orb_class(VoicePhase::Speaking), "voice-orb speaking");
         assert!(phase_label(VoicePhase::Listening, TurnTaking::HandsFree).contains("Listening"));
     }

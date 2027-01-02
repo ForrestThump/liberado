@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 
 use super::state::{BrainMode, TurnTaking, VoicePhase};
 #[cfg(target_arch = "wasm32")]
-use super::state::{VoiceTurnEvent, build_turn_request, parse_turn_event};
+use super::state::{ThinkStripper, VoiceTurnEvent, build_turn_request, parse_turn_event};
 #[cfg(target_arch = "wasm32")]
 use crate::signal_alive::{set_if_alive, with_mut_if_alive};
 use crate::voice::{self, speech};
@@ -214,6 +214,7 @@ async fn stream_and_speak(
     let queue: Rc<RefCell<VecDeque<String>>> = Rc::new(RefCell::new(VecDeque::new()));
     let stream_done: Rc<RefCell<bool>> = Rc::new(RefCell::new(false));
     let chunker = Rc::new(RefCell::new(voice::chunker::SentenceChunker::new()));
+    let think_stripper = Rc::new(RefCell::new(ThinkStripper::default()));
     let failed_msg: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let llm_label: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
 
@@ -241,6 +242,7 @@ async fn stream_and_speak(
 
     let q_cb = Rc::clone(&queue);
     let c_cb = Rc::clone(&chunker);
+    let t_cb = Rc::clone(&think_stripper);
     let f_cb = Rc::clone(&failed_msg);
     let l_cb = Rc::clone(&llm_label);
     let mut s_session = sigs.session;
@@ -263,9 +265,12 @@ async fn stream_and_speak(
                 *l_cb.borrow_mut() = provider;
             }
             VoiceTurnEvent::Token(delta) => {
-                let _ = with_mut_if_alive(&mut s_text, |cur| cur.push_str(&delta));
-                for sentence in c_cb.borrow_mut().push(&delta) {
-                    q_cb.borrow_mut().push_back(sentence);
+                let visible = t_cb.borrow_mut().push(&delta);
+                if !visible.is_empty() {
+                    let _ = with_mut_if_alive(&mut s_text, |cur| cur.push_str(&visible));
+                    for sentence in c_cb.borrow_mut().push(&visible) {
+                        q_cb.borrow_mut().push_back(sentence);
+                    }
                 }
             }
             VoiceTurnEvent::ToolStarted(name) => {
@@ -282,6 +287,13 @@ async fn stream_and_speak(
     })
     .await;
 
+    let leftover = think_stripper.borrow_mut().finish();
+    if !leftover.is_empty() {
+        let _ = with_mut_if_alive(&mut sigs.assistant_text, |cur| cur.push_str(&leftover));
+        for sentence in chunker.borrow_mut().push(&leftover) {
+            queue.borrow_mut().push_back(sentence);
+        }
+    }
     if let Some(tail) = chunker.borrow_mut().flush() {
         queue.borrow_mut().push_back(tail);
     }
